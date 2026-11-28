@@ -1,11 +1,18 @@
-import { Flame, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
 import { Button } from '../../../components/ui/button';
 import { useMemberWorkloadDetail } from '../hooks/useMemberWorkloadDetail';
-import { formatLoadPoints } from '../selectors/workloadProjection';
+import { formatCapacityPercent, formatWorkloadReason } from '../selectors/workloadProjection';
 import { WorkloadCommitmentList } from './WorkloadCommitmentList';
 import { WorkloadStatusTag } from './WorkloadStatusTag';
 import '../workload.css';
+
+function formatSubParts(entries: Array<[number, string]>): string {
+  return entries
+    .filter(([count]) => count > 0)
+    .map(([count, label]) => `${count} ${label}`)
+    .join(', ');
+}
 
 export function MemberWorkloadModal({
   userId,
@@ -28,18 +35,50 @@ export function MemberWorkloadModal({
   const member = detail.data?.member;
   const displayName = member?.fullName || userName || 'Team member';
   const tier = summary?.tier ?? 'balanced';
+  const pct = summary?.utilizationPercent ?? 0;
+
+  const totalProjects = summary
+    ? summary.activeProjectsLed + summary.planningProjectsLed + (summary.projectMemberships ?? 0)
+    : 0;
+  const totalTasks = summary ? summary.taskLeads + summary.taskContributions : 0;
+  const totalSubtasks = summary ? summary.subtaskLeads + summary.subtaskContributions : 0;
+
+  const projectSub = summary
+    ? formatSubParts([
+        [summary.activeProjectsLed, 'active lead'],
+        [summary.planningProjectsLed, 'planning'],
+        [summary.projectMemberships ?? 0, 'member'],
+      ])
+    : '';
+  const taskSub = summary
+    ? formatSubParts([
+        [summary.taskLeads, 'lead'],
+        [summary.taskContributions, 'member'],
+      ])
+    : '';
+  const deadlineValue = !summary
+    ? '—'
+    : summary.overdueCount > 0
+      ? `${summary.overdueCount} overdue`
+      : summary.dueSoonCount > 0
+        ? `${summary.dueSoonCount} due soon`
+        : 'On track';
+  const deadlineSub =
+    summary && summary.overdueCount > 0 && summary.dueSoonCount > 0
+      ? `${summary.dueSoonCount} due soon`
+      : '';
 
   return (
     <Modal
       isOpen={open}
       onClose={onClose}
-      title={`${displayName} — Current Workload`}
+      title={`${displayName} — Workload`}
       description={
         member?.orgName
           ? `${member.orgName}${member.isOfficeHead ? ' · Office Head' : ''}`
-          : 'Live active projects, tasks, subtasks, and pending reviews (Philippine Time).'
+          : undefined
       }
-      width="max-w-3xl"
+      width="max-w-2xl"
       footer={
         <div className="flex w-full justify-end">
           <Button type="button" variant="outline" onClick={onClose}>
@@ -49,82 +88,55 @@ export function MemberWorkloadModal({
       }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {tier === 'overloaded' ? (
-              <Flame size={18} className="text-red-600" aria-hidden="true" />
-            ) : tier === 'heavy' ? (
-              <AlertTriangle size={18} className="text-amber-600" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 size={18} className="text-emerald-700" aria-hidden="true" />
-            )}
-            <WorkloadStatusTag tier={tier} loadPoints={summary?.loadPoints} />
+        {summary && (
+          <div className="wl-modal-summary">
+            <div className="wl-modal-summary__top">
+              <WorkloadStatusTag tier={tier} utilizationPercent={pct} compact />
+              <span className="wl-modal-summary__pct">
+                <strong>{formatCapacityPercent(pct)}</strong> capacity
+              </span>
+            </div>
+
+            <div className="wl-meter__track" aria-hidden="true">
+              <div
+                className={`wl-meter__fill wl-meter__fill--${summary.tier}`}
+                style={{ width: `${Math.min(100, pct)}%` }}
+              />
+            </div>
+
+            <div className="wl-stat-strip">
+              <div className="wl-stat-cell">
+                <span className="wl-stat-cell__label">Projects</span>
+                <strong className="wl-stat-cell__value">{totalProjects}</strong>
+                {projectSub && <span className="wl-stat-cell__sub">{projectSub}</span>}
+              </div>
+              <div className="wl-stat-cell">
+                <span className="wl-stat-cell__label">Tasks</span>
+                <strong className="wl-stat-cell__value">{totalTasks}</strong>
+                {taskSub && <span className="wl-stat-cell__sub">{taskSub}</span>}
+              </div>
+              <div className="wl-stat-cell">
+                <span className="wl-stat-cell__label">Subtasks</span>
+                <strong className="wl-stat-cell__value">{totalSubtasks}</strong>
+                {summary.pendingReviews > 0 && (
+                  <span className="wl-stat-cell__sub">
+                    {summary.pendingReviews} {summary.pendingReviews === 1 ? 'review' : 'reviews'}
+                  </span>
+                )}
+              </div>
+              <div className={`wl-stat-cell${summary.overdueCount > 0 ? ' wl-stat-cell--danger' : ''}`}>
+                <span className="wl-stat-cell__label">Deadlines</span>
+                <strong className="wl-stat-cell__value">{deadlineValue}</strong>
+                {deadlineSub && <span className="wl-stat-cell__sub">{deadlineSub}</span>}
+              </div>
+            </div>
           </div>
-          {summary && thresholds && (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              Overload threshold: {formatLoadPoints(thresholds.overloadPoints)} pts · Max{' '}
-              {thresholds.maxActiveProjectLeads} active project leads · Max {thresholds.maxActiveTaskLeads} task leads
-            </span>
-          )}
-        </div>
-
-        {summary && thresholds && (
-          <>
-            <div className="wl-meter">
-              <div className="wl-meter__labels">
-                <span>
-                  Current load: <strong>{formatLoadPoints(summary.loadPoints)}</strong> /{' '}
-                  {formatLoadPoints(thresholds.overloadPoints)} pts
-                </span>
-                <span>{summary.utilizationPercent}% of overload limit</span>
-              </div>
-              <div className="wl-meter__track" aria-hidden="true">
-                <div
-                  className={`wl-meter__fill wl-meter__fill--${summary.tier}`}
-                  style={{ width: `${Math.min(100, summary.utilizationPercent)}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="wl-metrics">
-              <div className="wl-metric-card">
-                <small>Projects led</small>
-                <strong>{summary.activeProjectsLed + summary.planningProjectsLed}</strong>
-                <span>
-                  {summary.activeProjectsLed} active · {summary.planningProjectsLed} planning
-                </span>
-              </div>
-              <div className="wl-metric-card">
-                <small>Tasks</small>
-                <strong>{summary.taskLeads + summary.taskContributions}</strong>
-                <span>
-                  {summary.taskLeads} lead · {summary.taskContributions} support
-                </span>
-              </div>
-              <div className="wl-metric-card">
-                <small>Subtasks &amp; reviews</small>
-                <strong>
-                  {summary.subtaskLeads + summary.subtaskContributions + summary.pendingReviews}
-                </strong>
-                <span>
-                  {summary.subtaskLeads + summary.subtaskContributions} subtasks · {summary.pendingReviews} reviews
-                </span>
-              </div>
-              <div className={`wl-metric-card${summary.overdueCount > 0 ? ' wl-metric-card--danger' : ''}`}>
-                <small>Deadline risk</small>
-                <strong>{summary.overdueCount} overdue</strong>
-                <span>
-                  {summary.dueSoonCount} due in {thresholds.dueSoonBusinessDays} biz days
-                </span>
-              </div>
-            </div>
-          </>
         )}
 
         {summary?.reasons && summary.reasons.length > 0 && (
-          <ul className="wl-reasons" aria-label="Overload triggers">
+          <ul className="wl-reasons" aria-label="Overload reasons">
             {summary.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
+              <li key={reason}>{formatWorkloadReason(reason, pct)}</li>
             ))}
           </ul>
         )}
@@ -132,6 +144,7 @@ export function MemberWorkloadModal({
         <WorkloadCommitmentList
           items={detail.data?.items ?? []}
           hiddenCounts={detail.data?.hiddenCounts}
+          overloadPoints={thresholds?.overloadPoints}
           loading={detail.loading}
           error={detail.error}
         />
@@ -139,37 +152,46 @@ export function MemberWorkloadModal({
         {detail.data?.alternatives && detail.data.alternatives.length > 0 && (
           <div className="wl-alternatives">
             <h4 className="wl-alternatives__title flex items-center gap-1.5">
-              <Users size={14} aria-hidden="true" />
-              Lighter-loaded teammates in this office
+              <Users size={13} aria-hidden="true" />
+              Available teammates
             </h4>
             <div className="wl-alternatives__grid">
-              {detail.data.alternatives.map((alt) => (
-                <div key={alt.userId} className="wl-alt-card">
-                  <div className="wl-alt-card__info">
-                    <strong title={alt.fullName}>{alt.fullName}</strong>
-                    <small>
-                      {formatLoadPoints(alt.loadPoints)} pts ·{' '}
-                      {alt.activeProjectsLed + alt.planningProjectsLed} proj ·{' '}
-                      {alt.taskLeads + alt.taskContributions} tasks
-                    </small>
-                    <div className="pt-0.5">
-                      <WorkloadStatusTag tier={alt.tier} compact />
+              {detail.data.alternatives.map((alt) => {
+                const altProjects =
+                  alt.activeProjectsLed + alt.planningProjectsLed + (alt.projectMemberships ?? 0);
+                const altTasks = alt.taskLeads + alt.taskContributions;
+                return (
+                  <div key={alt.userId} className="wl-alt-card">
+                    <div className="wl-alt-card__info">
+                      <div className="wl-alt-card__top">
+                        <strong title={alt.fullName}>{alt.fullName}</strong>
+                        <WorkloadStatusTag
+                          tier={alt.tier}
+                          utilizationPercent={alt.utilizationPercent}
+                          compact
+                          showPercent
+                        />
+                      </div>
+                      <small>
+                        {altProjects} {altProjects === 1 ? 'project' : 'projects'} · {altTasks}{' '}
+                        {altTasks === 1 ? 'task' : 'tasks'}
+                      </small>
                     </div>
+                    {onSelectAlternative && (
+                      <button
+                        type="button"
+                        className="wl-alt-card__btn"
+                        onClick={() => {
+                          onSelectAlternative(alt.userId);
+                          onClose();
+                        }}
+                      >
+                        Select
+                      </button>
+                    )}
                   </div>
-                  {onSelectAlternative && (
-                    <button
-                      type="button"
-                      className="wl-alt-card__btn"
-                      onClick={() => {
-                        onSelectAlternative(alt.userId);
-                        onClose();
-                      }}
-                    >
-                      Select
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

@@ -7,11 +7,14 @@ import { acceptInvitation, createInvitedAccount, validateInvitation } from '../s
 import {acceptProjectInvitation,createProjectGuest,validateProjectInvitation} from '../../project-invitations';
 import type { InvitationMetadata } from '../types';
 import { SkillTagSelector } from '../../../components/ui/SkillTagSelector';
+import { useToast } from '../../../components/ui/Toast';
+import { readableUiError } from '../../../shared/userFacingError';
 import { updateProfessionalProfile } from '../../professional-profile';
 import '../invitations.css';
 import {ProjectInviteOnboarding} from './ProjectInviteOnboarding';
 
 export function AcceptInvitationPage() {
+  const { toast } = useToast();
   const [projectGuest] = useState(()=>window.location.pathname==='/accept-project-invite');
   const accept = projectGuest ? acceptProjectInvitation : acceptInvitation;
   const create = projectGuest ? createProjectGuest : createInvitedAccount;
@@ -22,7 +25,7 @@ export function AcceptInvitationPage() {
   const [joined,setJoined]=useState(false);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [name, setName] = useState(''); const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [email, setEmail] = useState<string>();
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [switchingAccount, setSwitchingAccount] = useState(false); const [email, setEmail] = useState<string>();
   useEffect(() => {
     // Keep the token only in this page's memory; never cache it or send it as referrer.
     window.history.replaceState({}, '', projectGuest?'/accept-project-invite':'/accept-invite');
@@ -63,15 +66,22 @@ export function AcceptInvitationPage() {
       }
       setPassword('');setConfirm('');
       if (!projectGuest && selectedSkills.length > 0) {
-        await updateProfessionalProfile({
-          skills: selectedSkills,
-          education: [],
-          trainings: [],
-          certifications: [],
-          work_experience: [],
-          specializations: [],
-          competency_summary: '',
-        }).catch(() => undefined);
+        try {
+          await updateProfessionalProfile({
+            skills: selectedSkills,
+            education: [],
+            trainings: [],
+            certifications: [],
+            work_experience: [],
+            specializations: [],
+            competency_summary: '',
+          });
+        } catch {
+          toast(
+            'Account ready, but skills could not be saved. You can update them in Profile.',
+            'warning',
+          );
+        }
       }
       if(projectGuest)setJoined(true);else openProject();
     } catch (reason) { setError((reason as Error).message); }
@@ -163,13 +173,30 @@ export function AcceptInvitationPage() {
                     <button
                       type="button"
                       className="eflow-primary-button"
+                      disabled={switchingAccount}
                       onClick={async () => {
-                        await supabase.auth.signOut();
-                        setEmail(undefined);
-                        setPassword('');
+                        if (switchingAccount) return;
+                        setSwitchingAccount(true);
+                        setError('');
+                        try {
+                          const res = await supabase.auth.signOut();
+                          if (res?.error) throw res.error;
+                          setEmail(undefined);
+                          setPassword('');
+                        } catch (reason) {
+                          const message = readableUiError(
+                            reason,
+                            'Could not sign out of the current account. Try again.',
+                            'write',
+                          );
+                          setError(message);
+                          toast(message, 'error');
+                        } finally {
+                          setSwitchingAccount(false);
+                        }
                       }}
                     >
-                      Switch account
+                      {switchingAccount ? 'Switching account…' : 'Switch account'}
                     </button>
                   </>
                 ) : (

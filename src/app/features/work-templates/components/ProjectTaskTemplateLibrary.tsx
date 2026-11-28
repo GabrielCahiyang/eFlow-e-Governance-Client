@@ -1,5 +1,4 @@
 import { readableUiError } from '../../../shared/userFacingError';
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
@@ -9,6 +8,7 @@ import { Copy, Edit3, Layers, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
+import { useToast } from '../../../components/ui/Toast';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import {
   listProjectTaskTemplates,
@@ -103,6 +103,7 @@ export function ProjectTaskTemplateLibrary({
   initialCreate = false,
   compactHeader = false,
 }: ProjectTaskTemplateLibraryProps = {}) {
+  const { toast } = useToast();
   const formId = useId();
   const confirmation = useConfirmation();
   const [templates, setTemplates] = useState<ProjectTaskTemplate[]>([]);
@@ -113,12 +114,14 @@ export function ProjectTaskTemplateLibrary({
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [errorSource, setErrorSource] = useState<'load' | 'write' | null>(null);
 
   const openEditor = (next: ProjectTaskTemplate | undefined) => {
     setEditorState(next);
     setTouched({});
     setSubmitted(false);
     setError('');
+    setErrorSource(null);
   };
 
   const markTouched = (key: string) => {
@@ -128,11 +131,13 @@ export function ProjectTaskTemplateLibrary({
   const loadTemplates = useCallback(async () => {
     setBusy(true);
     setError('');
+    setErrorSource(null);
     try {
       const rows = await listProjectTaskTemplates();
       setTemplates(rows);
     } catch (reason) {
       setError(readableUiError(reason, "Templates could not load.", 'read'));
+      setErrorSource('load');
     } finally {
       setBusy(false);
     }
@@ -148,6 +153,7 @@ export function ProjectTaskTemplateLibrary({
     if (issue) return;
     setBusy(true);
     setError('');
+    setErrorSource(null);
     try {
       const normalizedGroups = draft.groups.map(group => ({
         ...group,
@@ -160,9 +166,13 @@ export function ProjectTaskTemplateLibrary({
       openEditor(undefined);
       const rows = await listProjectTaskTemplates();
       setTemplates(rows);
+      toast('Template saved.', 'success');
       onTemplatesChanged?.(saved);
     } catch (reason) {
-      setError(readableUiError(reason, "Could not update the template library.", 'write'));
+      const message = readableUiError(reason, "Could not update the template library.", 'write');
+      setError(message);
+      setErrorSource('write');
+      toast(message, 'error');
     } finally {
       setBusy(false);
     }
@@ -178,13 +188,18 @@ export function ProjectTaskTemplateLibrary({
     if (!confirmed) return;
     setBusy(true);
     setError('');
+    setErrorSource(null);
     try {
       await retireProjectTaskTemplate(template.id);
       const rows = await listProjectTaskTemplates();
       setTemplates(rows);
+      toast('Template deleted.', 'success');
       onTemplatesChanged?.();
     } catch (reason) {
-      setError(readableUiError(reason, "Could not delete this template.", 'write'));
+      const message = readableUiError(reason, "Could not delete this template.", 'write');
+      setError(message);
+      setErrorSource('write');
+      toast(message, 'error');
     } finally {
       setBusy(false);
     }
@@ -198,10 +213,7 @@ export function ProjectTaskTemplateLibrary({
     : '';
   const visibleTemplateNameError = touched['template-name'] || submitted ? templateNameError : '';
 
-  const addGroupBlockers = [
-    totalGroups >= MAX_GROUPS ? `Maximum of ${MAX_GROUPS} groups per template reached.` : '',
-    totalTasks >= MAX_TOTAL_TASKS ? `Maximum of ${MAX_TOTAL_TASKS} total tasks per template reached.` : '',
-  ].filter(Boolean);
+  const addGroupDisabled = busy || totalGroups >= MAX_GROUPS || totalTasks >= MAX_TOTAL_TASKS;
 
   return (
     <section className="eflow-tpl-library" aria-label="Project starter templates">
@@ -227,7 +239,7 @@ export function ProjectTaskTemplateLibrary({
       </header>
 
       {error && (
-        <FeedbackState tone="error" title="Template library issue" onRetry={() => void loadTemplates()} pending={busy}>
+        <FeedbackState tone="error" title="Template library issue" onRetry={errorSource === 'load' ? () => void loadTemplates() : undefined} pending={busy}>
           {error}
         </FeedbackState>
       )}
@@ -283,10 +295,7 @@ export function ProjectTaskTemplateLibrary({
               textLengthError(group.title, 'Group name', { required: true, max: INPUT_LIMITS.GROUP_TITLE }) ||
               duplicateGroup;
             const visibleGroupError = touched[groupKey] || submitted || Boolean(duplicateGroup) ? groupError : '';
-            const addTaskBlocker =
-              totalTasks >= MAX_TOTAL_TASKS
-                ? `Maximum of ${MAX_TOTAL_TASKS} total tasks per template reached.`
-                : '';
+            const addTaskDisabled = busy || totalTasks >= MAX_TOTAL_TASKS;
 
             const editGroup = (next: typeof group) =>
               setEditorState({
@@ -344,10 +353,7 @@ export function ProjectTaskTemplateLibrary({
                     textLengthError(task.title, `Task ${taskIndex + 1}`, { required: true, max: INPUT_LIMITS.TASK_TITLE }) ||
                     duplicateTask;
                   const visibleTaskError = touched[taskKey] || submitted || Boolean(duplicateTask) ? taskError : '';
-                  const addSubtaskBlocker =
-                    task.subtasks.length >= MAX_SUBTASKS_PER_TASK
-                      ? `Maximum of ${MAX_SUBTASKS_PER_TASK} subtasks per task reached.`
-                      : '';
+                  const addSubtaskDisabled = busy || task.subtasks.length >= MAX_SUBTASKS_PER_TASK;
 
                   const editTask = (next: typeof task) =>
                     editGroup({
@@ -428,23 +434,15 @@ export function ProjectTaskTemplateLibrary({
                           );
                         })}
                         <div className="eflow-tpl-row-actions">
-                          <ActionBlockerGroup
-                            actionLabel="Add subtask"
-                            blockers={addSubtaskBlocker}
-                            busy={busy}
-                            compact
-                            size="sm"
+                          <button
+                            type="button"
+                            className="eflow-tpl-link-btn"
+                            disabled={addSubtaskDisabled}
+                            onClick={() => editTask({ ...task, subtasks: [...task.subtasks, ''] })}
                           >
-                            <button
-                              type="button"
-                              className="eflow-tpl-link-btn"
-                              disabled={busy || Boolean(addSubtaskBlocker)}
-                              onClick={() => editTask({ ...task, subtasks: [...task.subtasks, ''] })}
-                            >
-                              <Plus size={13} />
-                              Add subtask
-                            </button>
-                          </ActionBlockerGroup>
+                            <Plus size={13} />
+                            Add subtask
+                          </button>
                           {group.tasks.length > 1 && (
                             <WorkspaceTooltip content="Removes this task and its subtasks from the group.">
                               <button
@@ -469,64 +467,42 @@ export function ProjectTaskTemplateLibrary({
                 })}
 
                 <div>
-                  <ActionBlockerGroup
-                    actionLabel="Add task to group"
-                    blockers={addTaskBlocker}
-                    busy={busy}
-                    compact
-                    size="sm"
+                  <button
+                    type="button"
+                    className="eflow-tpl-link-btn"
+                    disabled={addTaskDisabled}
+                    onClick={() => editGroup({ ...group, tasks: [...group.tasks, { title: '', subtasks: [] }] })}
                   >
-                    <button
-                      type="button"
-                      className="eflow-tpl-link-btn"
-                      disabled={busy || Boolean(addTaskBlocker)}
-                      onClick={() => editGroup({ ...group, tasks: [...group.tasks, { title: '', subtasks: [] }] })}
-                    >
-                      <Plus size={13} />
-                      Add task to group
-                    </button>
-                  </ActionBlockerGroup>
+                    <Plus size={13} />
+                    Add task to group
+                  </button>
                 </div>
               </fieldset>
             );
           })}
 
           <div className="eflow-tpl-row-actions">
-            <ActionBlockerGroup
-              actionLabel="Add group"
-              blockers={addGroupBlockers}
-              busy={busy}
-              size="sm"
+            <Button
+              type="button"
+              kind="secondary"
+              size="small"
+              disabled={addGroupDisabled}
+              onClick={() =>
+                setEditorState({
+                  ...editor,
+                  groups: [...editor.groups, { title: '', tasks: [{ title: '', subtasks: [] }] }],
+                })
+              }
             >
-              <Button
-                type="button"
-                kind="secondary"
-                size="small"
-                disabled={busy || addGroupBlockers.length > 0}
-                onClick={() =>
-                  setEditorState({
-                    ...editor,
-                    groups: [...editor.groups, { title: '', tasks: [{ title: '', subtasks: [] }] }],
-                  })
-                }
-              >
-                Add group
-              </Button>
-            </ActionBlockerGroup>
+              Add group
+            </Button>
             <div className="eflow-tpl-card-actions">
               <Button type="button" kind="tertiary" size="small" disabled={busy} onClick={() => openEditor(undefined)}>
                 Cancel
               </Button>
-              <ActionBlockerGroup
-                actionLabel="Save template"
-                blockers={editorValidationError}
-                busy={busy}
-                size="sm"
-              >
-                <Button type="submit" kind="primary" size="small" disabled={busy || Boolean(editorValidationError)}>
-                  Save template
-                </Button>
-              </ActionBlockerGroup>
+              <Button type="submit" kind="primary" size="small" disabled={busy || Boolean(editorValidationError)}>
+                {busy ? 'Saving…' : 'Save template'}
+              </Button>
             </div>
           </div>
         </form>

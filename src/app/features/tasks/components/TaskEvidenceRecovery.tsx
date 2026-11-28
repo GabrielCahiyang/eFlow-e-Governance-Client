@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useToast } from '../../../components/ui/Toast';
 import { usePendingAction } from '../../../shared/usePendingAction';
 import { readableUiError } from '../../../shared/userFacingError';
 import {
@@ -9,6 +10,7 @@ import {
 } from '../services/taskEvidenceSubmission';
 
 export function TaskEvidenceRecovery({ task, actor, verifyOnly, onSaved }: { task: string; actor: string; verifyOnly: boolean; onSaved?: () => void }) {
+  const { toast } = useToast();
   const attempt = usePendingAction<TaskEvidenceAttempt>(taskEvidenceActionKey(actor, task));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'check' | 'discard' | null>(null);
@@ -20,9 +22,15 @@ export function TaskEvidenceRecovery({ task, actor, verifyOnly, onSaved }: { tas
     inFlight.current = true;
     setBusy('check');
     setError('');
-    try { await recoverTaskEvidence(task, actor, verifyOnly); onSaved?.(); }
-    catch (reason) { setError(readableUiError(reason, 'The saved submission could not be checked.', 'write')); }
-    finally { inFlight.current = false; setBusy(null); }
+    try {
+      await recoverTaskEvidence(task, actor, verifyOnly);
+      toast('Saved evidence submission verified.', 'success');
+      onSaved?.();
+    } catch (reason) {
+      const message = readableUiError(reason, 'The saved submission could not be checked.', 'write');
+      setError(message);
+      toast(message, 'error');
+    } finally { inFlight.current = false; setBusy(null); }
   }
 
   async function discard() {
@@ -32,9 +40,16 @@ export function TaskEvidenceRecovery({ task, actor, verifyOnly, onSaved }: { tas
     setError('');
     try {
       const outcome = await discardTaskEvidenceAttempt(task, actor);
-      if (outcome === 'recovered') onSaved?.();
+      if (outcome === 'recovered') {
+        toast('Saved evidence submission verified.', 'success');
+        onSaved?.();
+      } else {
+        toast('Unsent draft discarded.', 'success');
+      }
     } catch (reason) {
-      setError(readableUiError(reason, 'The saved submission could not be cleared.', 'write'));
+      const message = readableUiError(reason, 'The saved submission could not be cleared.', 'write');
+      setError(message);
+      toast(message, 'error');
     } finally {
       inFlight.current = false;
       setBusy(null);

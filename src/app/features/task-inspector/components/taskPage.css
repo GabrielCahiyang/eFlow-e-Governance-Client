@@ -36,6 +36,18 @@
 .task-page__stack{display:grid;gap:18px;min-width:0}
 .task-page__work{display:grid;gap:18px}
 .task-page__card{min-width:0;border:1px solid var(--eflow-border);border-radius:12px;background:var(--eflow-surface);padding:20px 22px;box-shadow:0 1px 2px rgb(12 36 33 / 4%)}
+.task-page__card--kickoff{border:0;background:transparent;padding:0;box-shadow:none}
+.task-start-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px;border-radius:12px;border:1px solid color-mix(in srgb,var(--eflow-primary) 18%,var(--eflow-border));background:color-mix(in srgb,var(--eflow-selected) 48%,var(--eflow-surface));box-shadow:0 1px 2px rgb(12 36 33 / 4%)}
+.task-start-banner--rework{border-color:color-mix(in srgb,var(--eflow-warning-text) 28%,var(--eflow-border));background:var(--eflow-warning-bg)}
+.task-start-banner__lead{display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1 1 260px}
+.task-start-banner__icon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:var(--eflow-selected);color:var(--eflow-primary);flex-shrink:0}
+.task-start-banner--rework .task-start-banner__icon{background:color-mix(in srgb,var(--eflow-warning-text) 14%,transparent);color:var(--eflow-warning-text)}
+.task-start-banner__copy{display:grid;gap:2px;min-width:0}
+.task-start-banner__copy strong{font-size:14px;font-weight:600;line-height:1.35;color:var(--eflow-text)}
+.task-start-banner--rework .task-start-banner__copy strong{color:var(--eflow-warning-text)}
+.task-start-banner__copy p{margin:0;font-size:12.5px;line-height:1.5;color:var(--eflow-text-secondary);white-space:pre-wrap;overflow-wrap:anywhere}
+.task-start-banner__action{display:flex;align-items:center;flex-shrink:0}
+.task-start-btn-label{display:inline-flex;align-items:center;gap:6px}
 .task-page__card h2,.task-page__card h3{font-size:16px;line-height:1.4;font-weight:600;color:var(--eflow-text);margin:0}
 .task-page__card-heading{margin-bottom:16px}.task-page__card-heading p,.task-page__staffing p{font-size:13px;line-height:1.5;color:var(--eflow-text-muted);margin:4px 0 0}
 .task-page__readonly-banner{display:inline-flex;align-items:center;padding:6px 12px;margin:0 0 14px;border-radius:8px;border:1px solid color-mix(in srgb,var(--eflow-info-text) 22%,var(--eflow-border));background:var(--eflow-info-bg);color:var(--eflow-info-text);font-size:12px;font-weight:500}
@@ -106,6 +118,7 @@
 .task-page__team .r7-root-owner>.r7-work>div{line-height:1.65}.task-page__team .r7-root-owner>.r7-work strong{display:block;font-size:12px;font-weight:500;color:var(--eflow-text-muted);margin-bottom:2px}
 .task-page__subitems>.r7-work>h3{font-size:15px;font-weight:600;margin-bottom:4px;color:var(--eflow-text)}.task-page__subitems>.r7-work>p{line-height:1.55;margin-bottom:12px;color:var(--eflow-text-muted);font-size:13px}
 .task-page__subitems .nw-hierarchy-surface{border:1px solid var(--eflow-border);border-radius:12px;background:var(--eflow-surface);overflow:hidden}
+.task-page__subitems .eflow-illustrated-empty[data-size=compact]{padding:28px 20px;gap:14px}
 .task-page__subitems .nw-hierarchy-table{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
 .task-page__subitems .nw-hierarchy-table th{background:var(--eflow-subtle);color:var(--eflow-text-secondary);font-size:12px;font-weight:600;white-space:nowrap}
 .task-page__subitems .nw-hierarchy-table td,.task-page__subitems .nw-hierarchy-table th{padding:10px 12px;vertical-align:middle;border-bottom:1px solid var(--eflow-border);text-align:left}

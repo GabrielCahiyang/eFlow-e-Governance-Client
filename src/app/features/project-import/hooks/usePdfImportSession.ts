@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../../../lib/supabase';
+import { useToast } from '../../../components/ui/Toast';
+import { readableUiError } from '../../../shared/userFacingError';
 import { readProjectDocument } from '../services/documentService';
 import { generatePdfProjectDraft } from '../services/pdfProjectDraft';
 import { extractPdfOffices,officeAliases } from '../services/pdfOffices';
@@ -15,6 +17,7 @@ export function usePdfImportSession(
   onImported:(result:ProjectImportResult)=>void,
   fallbackProjectContext?:PdfEnrichmentProjectContext,
 ){
+ const { toast } = useToast();
  const [session,setSession]=useState<PdfImportSession|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[result,setResult]=useState<ProjectImportResult|null>(null);
  const [loadedProjectContext,setLoadedProjectContext]=useState<PdfEnrichmentProjectContext|undefined>(fallbackProjectContext);
  const runner=useRef(crypto.randomUUID()),current=useRef<PdfImportSession|null>(null),inFlight=useRef(false),alive=useRef(true);
@@ -113,18 +116,48 @@ export function usePdfImportSession(
  const upload=async(file:File,anchor:string,addOffices:boolean,autoAssign:boolean,options?:Pick<PdfSessionState,'addBudget'|'addSubtasks'>)=>{
   if(inFlight.current)return;
   if(!/\.pdf$/i.test(file.name)||file.size>20*1024*1024){setError('Choose a PDF up to 20 MB.');return;}
-  if(current.current){await cacheImportFile(current.current.id,file);void run();return;}
+  if(current.current){
+   try{
+    inFlight.current=true;setBusy(true);setError('');
+    await cacheImportFile(current.current.id,file);
+   }catch(reason){
+    const msg=readableUiError(reason,'Could not cache the selected PDF file.','write');
+    if(alive.current)setError(msg);
+    toast(msg,'error');
+    return;
+   }finally{inFlight.current=false;if(alive.current)setBusy(false);}
+   void run();
+   return;
+  }
   const id=crypto.randomUUID();
   try{
-   setBusy(true);inFlight.current=true;await cacheImportFile(id,file);
+   setBusy(true);inFlight.current=true;setError('');await cacheImportFile(id,file);
    show(await checkpointPdfImport({id,project_id:projectId,revision:0,state:{} as PdfSessionState,result:null,runner:null,lease_until:null},runner.current,{stage:'reading',sourceName:file.name,anchor,addOffices,autoAssign,...options,assignments:[],events:[]}));
-  }catch(reason){setError((reason as Error).message);return;}finally{inFlight.current=false;setBusy(false);}
+  }catch(reason){
+   const msg=readableUiError(reason,'Could not start PDF import.','write');
+   if(alive.current)setError(msg);
+   toast(msg,'error');
+   return;
+  }finally{inFlight.current=false;if(alive.current)setBusy(false);}
   void run();
  };
  const confirmOffices=async(offices:NonNullable<PdfSessionState['draft']>['offices'])=>{
   const state=current.current!.state,keys=new Set(offices.map(office=>office.key));
   try{await save({...state,officesReviewed:true,draft:{...state.draft!,offices:offices.map(office=>({...office,confirmed:true})),groups:state.draft!.groups.map(group=>({...group,tasks:group.tasks.map(task=>({...task,officeKey:keys.has(task.officeKey)?task.officeKey:''}))}))}});void run();}catch(reason){setError((reason as Error).message);}
  };
- const discard=async()=>{if(inFlight.current||!current.current)return;await save({...current.current.state,stage:'discarded',sourceText:undefined,draft:undefined,review:undefined});await clearImportFile(current.current.id).catch(()=>{});current.current=null;setSession(null);setError('');};
+ const discard=async():Promise<boolean>=>{
+  if(inFlight.current||!current.current)return false;
+  inFlight.current=true;if(alive.current)setBusy(true);
+  try{
+   const sessionId=current.current.id;
+   await save({...current.current.state,stage:'discarded',sourceText:undefined,draft:undefined,review:undefined});
+   await clearImportFile(sessionId).catch(()=>{});
+   current.current=null;
+   if(alive.current){setSession(null);setError('');}
+   return true;
+  }finally{
+   inFlight.current=false;if(alive.current)setBusy(false);
+  }
+ };
  return {session,busy,loading,error,message,result,projectContext:loadedProjectContext,upload,resume:run,confirmOffices,discard};
 }

@@ -17,7 +17,7 @@ export function UndoNotifications({ items, onUndo, onDismiss }: UndoNotification
   return (
     <>
 {/* Stacked Undo Notifications */}
-        <div className="absolute top-4 right-4 z-[100] flex flex-col gap-2.5 pointer-events-none w-80">
+        <div className="absolute bottom-4 right-4 z-[100] flex flex-col gap-2.5 pointer-events-none w-80">
           {items.map((item) => (
             <div
               key={item.id}

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { useToast } from '../../../../../components/ui/Toast';
+import { readableUiError } from '../../../../../shared/userFacingError';
 import { getChannelForTask, markChannelRead, sendMessageWithMentions, subscribeToChannelMessages, updateMessageContent, type ChatMessage } from '../../../../../services/chatService';
 import { parseMessage } from './messageCodec';
 
 export function useTaskChat(taskId: string, currentUserId?: string, currentUserName?: string) {
-const [channelId, setChannelId] = useState<string | null>(null);
+  const { toast } = useToast();
+  const [channelId, setChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [sendError, setSendError] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [activeReactionMenuFor, setActiveReactionMenuFor] = useState<string | null>(null);
@@ -22,7 +26,8 @@ const [channelId, setChannelId] = useState<string | null>(null);
     getChannelForTask(taskId).then(setChannelId);
   }, [taskId]);
 
-  useEffect(() => {if (!channelId) return;
+  useEffect(() => {
+    if (!channelId) return;
     const unsub = subscribeToChannelMessages(channelId, setMessages);
     if (currentUserId) markChannelRead(channelId, currentUserId);
     return unsub;
@@ -34,7 +39,8 @@ const [channelId, setChannelId] = useState<string | null>(null);
   }, [messages]);
 
   const handleSend = async () => {
-    if (!channelId || !draft.trim() || !currentUserId) return;
+    if (sending || sendingRef.current || !channelId || !draft.trim() || !currentUserId) return;
+    sendingRef.current = true;
     setSending(true);
     setSendError("");
     try {
@@ -44,7 +50,7 @@ const [channelId, setChannelId] = useState<string | null>(null);
           text: draft,
           replyToId: replyingTo.id,
           replyToName: replyingTo.senderName,
-          replyToText: parseMessage(replyingTo.content).text
+          replyToText: parseMessage(replyingTo.content).text,
         };
         contentToSend = JSON.stringify(payload);
       }
@@ -52,8 +58,11 @@ const [channelId, setChannelId] = useState<string | null>(null);
       setDraft("");
       setReplyingTo(null);
     } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Message could not be sent.");
+      const message = readableUiError(error, "Message could not be sent.", "write");
+      setSendError(message);
+      toast(message, "error");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -63,44 +72,39 @@ const [channelId, setChannelId] = useState<string | null>(null);
     const reactions = parsed.reactions || {};
     const users = reactions[emoji] || [];
     const displayName = currentUserName || "Someone";
-    
-    console.log("[MondayBoard] Reacting to message:", msg.id, "with emoji:", emoji, "as user:", displayName);
-    
+
     let newUsers: string[];
     if (users.includes(displayName)) {
       newUsers = users.filter((u) => u !== displayName);
     } else {
       newUsers = [...users, displayName];
     }
-    
+
     const newReactions = { ...reactions, [emoji]: newUsers };
     const updatedContent = JSON.stringify({
       ...parsed,
       reactions: newReactions,
     });
-    
-    console.log("[MondayBoard] Calculated new reactions payload:", newReactions);
-    
+
     // Optimistic UI Update: update state instantly
     setMessages((prev) =>
       prev.map((m) =>
         m.id === msg.id ? { ...m, content: updatedContent } : m
       )
     );
-    
+
     try {
       await updateMessageContent(msg.id, updatedContent);
-      console.log("[MondayBoard] Reaction successfully saved to Supabase!");
     } catch (err) {
-      console.error("[MondayBoard] Failed to save reaction to Supabase:", err);
       // Rollback on error
       setMessages((prev) =>
         prev.map((m) =>
           m.id === msg.id ? { ...m, content: msg.content } : m
         )
       );
+      toast(readableUiError(err, "Could not update reaction.", "write"), "error");
     }
-    
+
     setActiveReactionMenuFor(null);
   };
 

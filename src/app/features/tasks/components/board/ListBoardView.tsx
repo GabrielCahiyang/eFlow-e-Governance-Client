@@ -187,6 +187,7 @@ export function ListBoardView({
             getTaskMemberIds(listAssignModal.task)[0] ||
             null
           }
+          toastOnSuccess={Boolean(onUpdateTask)}
           onConfirm={async (memberIds, leadId) => {
             if (!listAssignModal.task) return;
             const normalizedMemberIds = uniqueValues(memberIds);
@@ -236,7 +237,7 @@ export function ListBoardView({
             }
 
             if (onAssign && lead && listAssignModal.task) {
-              onAssign(listAssignModal.task.id, lead.id, lead.name, {
+              await onAssign(listAssignModal.task.id, lead.id, lead.name, {
                 teamMemberIds: normalizedMemberIds,
                 teamMemberNames,
               });

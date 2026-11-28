@@ -4,6 +4,7 @@ import { Announcement, Calendar, Check, Completed, Email, Globe, Inbox, Info, Na
 import type { Audience } from '../../../../services/announcementService';
 import { PageHeader, SectionEmpty, StatCard, formatDate } from '../../../../components/workflow/primitives';
 import { WorkspaceLoadingSkeleton } from '../../../../components/workflow/WorkspaceLoadingSkeleton';
+import { FeedbackState } from '../../../../components/ui/FeedbackState';
 import { Modal } from '../../../../components/ui/Modal';
 import { formatManilaDate, formatManilaDateTime } from '../../../../shared/calendarDisplay';
 import { useNotificationNavigationIntent } from '../../../notifications';
@@ -31,7 +32,28 @@ const AUDIENCE_META: Record<Audience, { label: string; icon: ReactNode; color: s
 };
 
 export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { eyebrow?: string }) {
-  const { audienceFilter, filter, filteredItems, items, loading, markAllRead, openAnnouncement, readList, searchQuery, selectedAnnouncement, setAudienceFilter, setFilter, setSearchQuery, setSelectedAnnouncement, unreadList } = useAnnouncementCenter();
+  const {
+    audienceFilter,
+    failedReadId,
+    filter,
+    filteredItems,
+    items,
+    loadError,
+    loading,
+    markAllRead,
+    markingAll,
+    markingReadId,
+    openAnnouncement,
+    readIds,
+    readList,
+    searchQuery,
+    selectedAnnouncement,
+    setAudienceFilter,
+    setFilter,
+    setSearchQuery,
+    setSelectedAnnouncement,
+    unreadList,
+  } = useAnnouncementCenter();
 
   useNotificationNavigationIntent(
     (intent) => intent.kind === "announcement",
@@ -98,10 +120,25 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
           <VibeSearch className="min-w-0 flex-1 sm:w-64" clearIconLabel="Clear announcement search" inputAriaLabel="Search announcements" onChange={setSearchQuery} onClear={() => setSearchQuery("")} placeholder="Search announcements…" showClearIcon size="small" value={searchQuery} />
 
           {unreadList.length > 0 && (
-            <Button color="positive" kind="secondary" leftIcon={Completed} onClick={markAllRead} size="small">Mark all read</Button>
+            <Button
+              color="positive"
+              disabled={markingAll}
+              kind="secondary"
+              leftIcon={Completed}
+              onClick={markAllRead}
+              size="small"
+            >
+              {markingAll ? "Marking…" : "Mark all read"}
+            </Button>
           )}
         </div>
       </div>
+
+      {loadError && (
+        <FeedbackState tone="error" title="Could not load announcements">
+          {loadError}
+        </FeedbackState>
+      )}
 
       {/* ─── Announcements List ─── */}
       {loading ? (
@@ -117,7 +154,7 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
       ) : (
         <div className="grid gap-3">
           {filteredItems.map((a) => {
-            const isUnread = !a.readAt;
+            const isUnread = !a.readAt && !readIds.has(a.id);
             const aud = AUDIENCE_META[a.audience] || AUDIENCE_META.all;
 
             return (
@@ -161,7 +198,7 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
                         )}
 
                         {/* Read Badge */}
-                        {a.readAt && (
+                        {!isUnread && (
                           <Label color="positive" text="Read" />
                         )}
                       </div>
@@ -215,9 +252,23 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
         footer={
           selectedAnnouncement ? (
             <div className="flex w-full items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                <Check size={15} /> Marked as read
-              </div>
+              {markingReadId === selectedAnnouncement.id ? (
+                <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                  Marking as read…
+                </div>
+              ) : failedReadId === selectedAnnouncement.id ? (
+                <div role="alert" className="flex items-center gap-1.5 text-xs font-medium text-red-700">
+                  <Info size={15} /> Could not mark as read
+                </div>
+              ) : selectedAnnouncement.readAt || readIds.has(selectedAnnouncement.id) ? (
+                <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <Check size={15} /> Marked as read
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                  Unread
+                </div>
+              )}
               <Button kind="primary" onClick={() => setSelectedAnnouncement(null)} size="small">
                 Close
               </Button>

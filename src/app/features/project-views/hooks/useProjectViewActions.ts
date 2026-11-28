@@ -1,4 +1,5 @@
 import { useConfirmation } from '../../../components/ui/useConfirmation';
+import { useToast } from '../../../components/ui/Toast';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import { useRef, useState } from 'react';
 import { patchWorkspaceTask, timelineDraft, timelineError, type WorkspaceTaskPatch } from '../../project-table';
@@ -9,6 +10,7 @@ import { canEditProjectTask } from '../selectors';
 import { useProjectOfficeContext } from '../../project-offices';
 
 export function useProjectViewActions(project: { orgId?: string; status: string }, canManage: boolean) {
+  const { toast } = useToast();
   const { userProfile } = useAuth();
   const officeState = useProjectOfficeContext();
   const [notice, setNotice] = useState('');
@@ -25,7 +27,7 @@ export function useProjectViewActions(project: { orgId?: string; status: string 
   const structuralEdit = !readOnly && ((canManage && project.orgId === officeId) || (isHeadWorkspaceRole(userProfile?.role) && !!officeAccess));
   const canEditDates = (task: Task) => canEditProjectTask(task, structuralEdit, officeId);
   const latestDateAccess = useRef(canEditDates); latestDateAccess.current = canEditDates;
-  const saveDates = async (task: Task, patch: WorkspaceTaskPatch) => {
+  const saveDates = async (task: Task, patch: WorkspaceTaskPatch): Promise<boolean> => {
     if (!canEditDates(task)) throw new Error('Only the responsible Office Head can change this task schedule.');
     const dateError = timelineError(task, timelineDraft({ ...task,
       startDate: patch.start_date === undefined ? task.startDate : patch.start_date || '',
@@ -38,15 +40,19 @@ export function useProjectViewActions(project: { orgId?: string; status: string 
     try {
       const oldEnd = task.deadline || task.dueDate || '';
       const changed = (patch.start_date ?? '') !== (task.startDate || '') || patch.deadline !== oldEnd;
-      if (!changed) return;
+      if (!changed) return true;
       // The brief gives no numeric threshold. Every change to an established schedule gets Level 2 impact review.
-      if ((task.startDate || oldEnd) && !await confirm({ title: 'Change task schedule?', description: `${task.title}: the updated dates appear in every project view. Dependent task dates are not moved automatically.`, actionLabel: 'Apply schedule', impact: `${task.startDate || 'No start'} → ${oldEnd || 'No due date'} becomes ${patch.start_date || 'No start'} → ${patch.deadline || 'No due date'}` })) throw new Error('Schedule change cancelled. Your dates remain unchanged.');
+      if ((task.startDate || oldEnd) && !await confirm({ title: 'Change task schedule?', description: `${task.title}: the updated dates appear in every project view. Dependent task dates are not moved automatically.`, actionLabel: 'Apply schedule', impact: `${task.startDate || 'No start'} → ${oldEnd || 'No due date'} becomes ${patch.start_date || 'No start'} → ${patch.deadline || 'No due date'}` })) {
+        return false;
+      }
       if (!latestDateAccess.current(task)) throw new Error('Schedule editing access changed. Reopen this task.');
       await patchWorkspaceTask(task.id, patch);
+      toast('Task dates saved.', 'success');
+      return true;
     } finally { schedulePending.current = false; }
 
   };
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<unknown>) => {
     if (inFlight.current || schedulePending.current) return;
     inFlight.current = true;
     setBusy(true); setNotice('');

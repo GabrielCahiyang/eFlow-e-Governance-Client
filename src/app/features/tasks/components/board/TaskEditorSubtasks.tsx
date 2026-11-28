@@ -1,7 +1,6 @@
 import {createContext,useContext,type ReactNode} from 'react';
 import {useAuth} from '../../../../contexts/AuthContext';
 import {Button} from '../../../../components/ui/button';
-import {ActionBlockerGroup} from '../../../../components/ui/action-blockers';
 import type {Employee} from '../../../../services/employeeService';
 import {getCachedProjects} from '../../../../services/projectService';
 import type {Task} from '../../../../services/taskService';
@@ -12,16 +11,14 @@ import {TaskSubtasksWidget} from '../../../subtasks';
 interface Props {task:Task;employees:Employee[];readOnly:boolean}
 const EditorWorkContext=createContext<WorkTreeController|undefined>(undefined);
 export interface LegacyEditorStaffingScope {rootId:string;actorId:string;code:'PGRST202'}
-export function TaskEditorSaveButton({task,saving,disabled=false,disabledReason='',onSave}:{task:Task;saving:boolean;disabled?:boolean;disabledReason?:string;onSave:(legacy?:LegacyEditorStaffingScope)=>void}){
+export function TaskEditorSaveButton({task,saving,disabled=false,onSave}:{task:Task;saving:boolean;disabled?:boolean;disabledReason?:string;onSave:(legacy?:LegacyEditorStaffingScope)=>void}){
  const controller=useContext(EditorWorkContext),{user}=useAuth();
  const legacy=controller?.unavailable&&!controller.loading&&!controller.pending&&!controller.error&&controller.rootId===task.id&&user?.id&&controller.actorId===user.id?{rootId:task.id,actorId:user.id,code:'PGRST202' as const}:undefined;
  const isDisabled=saving||disabled;
  return (
-  <ActionBlockerGroup actionLabel="Save changes" blockers={disabled?disabledReason:[]} busy={saving}>
-   <Button type="button" disabled={isDisabled} onClick={()=>legacy?onSave(legacy):onSave()}>
-    {saving?'Saving...':'Save changes'}
-   </Button>
-  </ActionBlockerGroup>
+  <Button type="button" disabled={isDisabled} onClick={()=>legacy?onSave(legacy):onSave()}>
+   {saving?'Saving...':'Save changes'}
+  </Button>
  );
 }
 export function TaskEditorWorkOwner({task,children}:{task:Task;children:ReactNode}){

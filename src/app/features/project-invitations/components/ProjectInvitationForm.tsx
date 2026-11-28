@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type MutableRefObject } from 'react';
 import { Mail, Plus, ShieldCheck, UserRoundPlus } from 'lucide-react';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { getPhilippineCalendarDate, scheduledDateError } from '../../../shared/calendarDates';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
@@ -53,23 +52,16 @@ export function ProjectInvitationForm({ project, office, root, node, timezone, c
   };
 
   const unsentFilledRows = rows.filter((row) => row.email.trim() && !receipts[row.id]);
-  const blockingReasons: string[] = [];
-  if (!unsentFilledRows.length) {
-    blockingReasons.push('Enter at least one recipient email address.');
-  } else {
-    for (const row of unsentFilledRows) {
-      if (!EMAIL_PATTERN.test(row.email.trim())) {
-        blockingReasons.push(`Enter a valid email address for “${row.email.trim()}”.`);
-      }
-      const dateErr = rowDateError(row);
-      if (dateErr) blockingReasons.push(dateErr);
-    }
-  }
-  const submitDisabled = busy || blockingReasons.length > 0;
+  const hasInvalidSubmission =
+    !unsentFilledRows.length ||
+    unsentFilledRows.some(
+      (row) => !EMAIL_PATTERN.test(row.email.trim()) || Boolean(rowDateError(row)),
+    );
+  const submitDisabled = busy || hasInvalidSubmission;
 
   async function send() {
     setSubmitAttempted(true);
-    if (guard.pendingRef.current || blockingReasons.length > 0) return;
+    if (guard.pendingRef.current || hasInvalidSubmission) return;
     guard.pendingRef.current = true; setBusy(true); setError(''); const failures: string[] = [], next = { ...receipts };
     try {
       for (const row of rows.filter(row => row.email.trim())) {
@@ -155,13 +147,7 @@ export function ProjectInvitationForm({ project, office, root, node, timezone, c
       {error && <p role="alert">{error} Successful invitations are excluded from retry. Saved request details are retained to prevent duplicates.</p>}
       <footer>
         <button type="button" disabled={busy} onClick={() => void close()}>{canSend ? 'Close invitation form' : 'Close request form'}</button>
-        <ActionBlockerGroup
-          actionLabel={canSend ? 'Send invitations' : 'Submit requests for Head approval'}
-          blockers={blockingReasons}
-          busy={busy}
-        >
-          <button type="submit" className="r8-send-primary" disabled={submitDisabled}><Mail size={16} aria-hidden="true" />{busy ? canSend ? 'Sending…' : 'Submitting…' : canSend ? 'Send invitations' : 'Submit requests for Head approval'}</button>
-        </ActionBlockerGroup>
+        <button type="submit" className="r8-send-primary" disabled={submitDisabled}><Mail size={16} aria-hidden="true" />{busy ? canSend ? 'Sending…' : 'Submitting…' : canSend ? 'Send invitations' : 'Submit requests for Head approval'}</button>
       </footer>
     </form>{confirmation.dialog}
   </div>;

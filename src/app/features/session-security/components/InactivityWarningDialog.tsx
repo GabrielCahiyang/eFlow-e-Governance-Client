@@ -8,6 +8,7 @@ export interface InactivityWarningDialogProps {
   remainingMs: number;
   warningLeadMs?: number;
   timeoutMinutes?: number;
+  signingOut?: boolean;
   onStaySignedIn: () => void;
   onSignOut: () => void;
 }
@@ -16,6 +17,7 @@ export function InactivityWarningDialog({
   remainingMs,
   warningLeadMs = SESSION_WARNING_LEAD_MS,
   timeoutMinutes = 60,
+  signingOut = false,
   onStaySignedIn,
   onSignOut,
 }: InactivityWarningDialogProps) {
@@ -115,17 +117,20 @@ export function InactivityWarningDialog({
         <div className="flex flex-col-reverse gap-2.5 border-t border-[#e6ecf6] bg-[#f8faff] px-6 py-4 sm:flex-row sm:justify-end">
           <button
             type="button"
+            disabled={signingOut}
+            aria-busy={signingOut || undefined}
             onClick={onSignOut}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#505c77] transition-colors hover:border-[#b8c6e0] hover:bg-[#f0f4fb] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#505c77] transition-colors hover:border-[#b8c6e0] hover:bg-[#f0f4fb] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <LogOut size={14} aria-hidden="true" />
-            <span>Sign out now</span>
+            <span>{signingOut ? "Signing out…" : "Sign out now"}</span>
           </button>
           <button
             type="button"
             autoFocus
+            disabled={signingOut}
             onClick={onStaySignedIn}
-            className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+            className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b] disabled:cursor-not-allowed disabled:opacity-60"
           >
             Stay signed in
           </button>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AttentionBox, Button, Tab, TabList, TabsContext } from "@vibe/core";
-import { AlertTriangle, CircleAlert, Clock3, ListFilter, UserPlus } from "lucide-react";
+import { AlertTriangle, CircleAlert, Clock3, ListFilter, ShieldCheck } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { StatCard, WSelect } from "../../../../components/workflow/primitives";
@@ -48,8 +48,9 @@ export function TeamSupervisionWorkspace() {
     setView("people");
   };
 
+  // Switches to the office Identity & Access panel (renamed from the legacy "Add member" label).
   return (
-    <PeopleWorkspaceShell title="Team Supervision" subtitle="Review your team roster, current work, delivery risk, and safe assignment changes from one live workspace." actions={<><span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[12px] font-medium text-emerald-700"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" /> Live workflow data</span><Button kind="primary" onClick={() => setView("identity")} size="small"><UserPlus size={14} /> Add member</Button></>}>
+    <PeopleWorkspaceShell title="Team Supervision" subtitle="Review your team roster, current work, delivery risk, and safe assignment changes from one live workspace." actions={<><span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[12px] font-medium text-emerald-700"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" /> Live workflow data</span>{canManageIdentity && <Button kind="primary" onClick={() => setView("identity")} size="small"><ShieldCheck size={14} /> Manage access</Button>}</>}>
 
       {analytics.error && <AttentionBox className="mb-4" text={`Some workflow details could not be loaded: ${analytics.error}. Task-level data remains available.`} type="warning" />}
 

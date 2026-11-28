@@ -33,6 +33,7 @@ import { Button } from '../../../components/ui/button';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { useToast } from '../../../components/ui/Toast';
 import {
   PERSONAL_SETTINGS_CHANGED_EVENT,
   readPersonalSettings,
@@ -66,6 +67,9 @@ function UpdatesFeedSkeleton() {
 
 export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) => void }) {
   const { user, userProfile } = useAuth();
+  const { toast } = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const [filters, setFilters] = useState<NotificationInboxFilters>(() => {
     const saved = readPersonalSettings(user?.id);
     return {
@@ -177,7 +181,9 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
       }
     } catch {
       if (scopeRef.current === recipient) {
-        setError('We couldn’t mark this notification as read. Try again.');
+        const message = 'We couldn’t mark this notification as read. Try again.';
+        setError(message);
+        toastRef.current(message, 'error');
       }
     } finally {
       if (scopeRef.current === recipient) {
@@ -201,7 +207,9 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
       }
     } catch {
       if (scopeRef.current === recipient) {
-        setError('We couldn’t mark your notifications as read. Try again.');
+        const message = 'We couldn’t mark your notifications as read. Try again.';
+        setError(message);
+        toastRef.current(message, 'error');
       }
     } finally {
       if (scopeRef.current === recipient) setMarkingAll(false);
@@ -360,7 +368,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
 
       {error && (
         <FeedbackState tone="error" title="Couldn’t mark notifications as read">
-          {error} Try again.
+          {error}
         </FeedbackState>
       )}
       {feed.error && (

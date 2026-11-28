@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {useAuth} from '../../../contexts/AuthContext';
 import {FeatureDialog} from '../../../components/ui/FeatureDialog';
 import {Modal} from '../../../components/ui/Modal';
-import {ActionBlockerGroup} from '../../../components/ui/action-blockers';
+import {useToast} from '../../../components/ui/Toast';
 import {useWorkImpactConfirmation} from '../hooks/useWorkImpactConfirmation';
 import {useExplicitDraft} from '../../../shared/useExplicitDraft';
 import {WorkPeoplePicker} from './WorkPeoplePicker';
@@ -57,6 +57,7 @@ function ControlledWorkStaffingDialog(props:Omit<WorkStaffingDialogProps,'contro
 }
 function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBlocked=false,contributorsOnly=false,preselectedLeadId,projectLeadId,onClose,onChanged}:Omit<WorkStaffingDialogProps,'controller'> & {controller:WorkStaffingController}) {
  const {userProfile}=useAuth();
+ const {toast}=useToast();
  const data=controller.data,context:WorkCapabilityContext={actorId:controller.actorId,rootId:controller.rootId,projectId:data.root.project,officeId:data.root.office,kind:data.root.kind,revision:data.revision,readOnly,executionBlocked};
  const effectiveProjectLeadId=projectLeadId??data.root.project_lead_id??null;
  const excludedLeadIds=!nodeId&&data.root.kind==='office'&&effectiveProjectLeadId?[effectiveProjectLeadId]:undefined;
@@ -148,7 +149,7 @@ function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBl
   try{
    if(request.current&&await hasWorkCommandReceipt(controller.rootId,request.current)){
     confirmed.current=true;recovery.clear();setSaved(true);guard.markClean();
-    try{const savedTree=await fetchWorkTree(controller.rootId);if(active.current)await latest.current.onChanged(savedTree);}catch{setError('People were saved, but the view could not refresh. Close and reload; do not submit again.');}
+    try{const savedTree=await fetchWorkTree(controller.rootId);if(active.current)await latest.current.onChanged(savedTree);toast('People saved.','success');}catch{setError('People were saved, but the view could not refresh. Close and reload; do not submit again.');toast('People saved, but the view could not refresh.','warning');}
     return;
    }
    const current=latest.current;
@@ -213,7 +214,7 @@ function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBl
       projectedTier:savedState.leadProjection.projectedTier,
       reasons:savedState.leadProjection.reasons,
      },
-    });
+    }).catch(()=>{toast('People saved, but the workload override note could not be recorded.','warning');});
    }
    if(savedState.primaryOverloadedContributor?.projection?.requiresOverride){
     const cp=savedState.primaryOverloadedContributor.projection;
@@ -230,7 +231,7 @@ function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBl
       projectedTier:cp.projectedTier,
       reasons:cp.reasons,
      },
-    });
+    }).catch(()=>{toast('People saved, but the workload override note could not be recorded.','warning');});
    }
    invalidateWorkloadCache();
   }catch(reason){if(active.current){
@@ -242,7 +243,9 @@ function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBl
   }}
   finally{guard.pendingRef.current=false;if(active.current)setBusy(false);}
   if(receipt&&active.current){
-   try{await latest.current.onChanged(receipt);}catch{if(active.current)setError('People were saved, but the view could not refresh. Close and reload; do not submit again.');}
+   try{await latest.current.onChanged(receipt);toast('People saved.','success');}catch{if(active.current)setError('People were saved, but the view could not refresh. Close and reload; do not submit again.');toast('People saved, but the view could not refresh.','warning');}
+  }else if(receipt){
+   toast('People saved.','success');
   }
  }
  const title=nodeId?'Subtask Lead and contributors':'Task lead and contributors';
@@ -296,11 +299,7 @@ function WorkStaffingDialogContent({controller,nodeId,readOnly=false,executionBl
    {recovery.recovered&&<p role="status" className="nw-staffing-banner nw-staffing-banner--info">{recovery.stale?"Task details changed after this team draft was saved. Review the current Lead and contributors before saving.":'People draft recovered after current access verification.'}</p>}
    {recovery.storageFailed&&<p role="alert" className="nw-staffing-banner nw-staffing-banner--error">Draft recovery could not be stored in this tab. Keep the editor open to retain your changes.</p>}
    <div className="nw-staffing-footer"><button type="button" className="nw-staffing-btn nw-staffing-btn--secondary" disabled={busy} onClick={close}>{saved?'Close':'Cancel changes'}</button>
-    {!saved&&(()=>{
-     const submitDisabled=busy||(!request.current&&!!draftError);
-     const submitBlocker=!request.current&&draftError?draftError:'';
-     return <ActionBlockerGroup actionLabel={request.current?'Try again':'Save changes'} blockers={submitBlocker} busy={busy}><button type="submit" className="nw-staffing-btn nw-staffing-btn--primary" disabled={submitDisabled}>{busy?'Saving…':request.current?'Try again':'Save changes'}</button></ActionBlockerGroup>;
-    })()}
+    {!saved&&<button type="submit" className="nw-staffing-btn nw-staffing-btn--primary" disabled={busy||(!request.current&&!!draftError)}>{busy?'Saving…':request.current?'Try again':'Save changes'}</button>}
    </div>
    {confirmation.dialog}
    {inspectUserId&&(

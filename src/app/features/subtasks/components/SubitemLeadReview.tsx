@@ -1,7 +1,8 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
+import { useToast } from '../../../components/ui/Toast';
+import { ActionBlockerGroup, ActionBlockerStopButton, ActionBlockersModal, normalizeBlockers } from '../../../components/ui/action-blockers';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
 import { attachmentError, EVIDENCE_ACCEPT } from '../../../shared/fileValidation';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
@@ -23,9 +24,11 @@ type ReviewProps = {
 };
 
 export function SubitemLeadReview({ root, node, actor, readOnly, pending, blocked, completionBlocked, reviewerName, onChanged, status='in_progress', initialBlocker='', currentProgress }: ReviewProps) {
+  const { toast } = useToast();
   const normalizedNode = node ?? null;
   const [review, setReview] = useState<LeadReview>();
   const [selectedKind, setSelectedKind] = useState<ReviewKind>();
+  const [proposalBlockersOpen, setProposalBlockersOpen] = useState(false);
   const recovery = usePendingAction<SavedProposal>(proposalActionKey(actor, root, normalizedNode));
   const [recovering, setRecovering] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
@@ -73,8 +76,11 @@ export function SubitemLeadReview({ root, node, actor, readOnly, pending, blocke
       await recoverSubitemProposal(root, normalizedNode, actor);
       setSelectedKind(undefined);
       await changed();
+      toast('Saved proposal checked and synced.', 'success');
     } catch (reason) {
-      setRecoveryError(readableUiError(reason, 'Could not check the saved proposal.', 'write'));
+      const message = readableUiError(reason, 'Could not check the saved proposal.', 'write');
+      setRecoveryError(message);
+      toast(message, 'error');
     } finally { setRecovering(false); }
   }
   return <section className="work-execution space-y-3" aria-label="Lead review">
@@ -88,17 +94,31 @@ export function SubitemLeadReview({ root, node, actor, readOnly, pending, blocke
       </button>
     )}
     {chooseKind && !readOnly && !awaitingReview && !selectedKind && recovery.ready && !recovery.value && (() => {
-      const progressBlockers = [error ? 'Reload Lead review before proposing.' : '', blocked || ''].filter(Boolean);
-      const completionBlockers = [error ? 'Reload Lead review before proposing.' : '', blocked || '', completionBlocked || ''].filter(Boolean);
-      const progressDisabled = pending || progressBlockers.length > 0;
-      const completionDisabled = pending || completionBlockers.length > 0;
-      return <div className="flex flex-wrap gap-2">
-        <ActionBlockerGroup actionLabel="Propose a progress update" blockers={progressBlockers} busy={pending} size="sm" onRefresh={error ? () => void load() : undefined}>
-          <button type="button" disabled={progressDisabled} onClick={() => setSelectedKind('progress')}>Propose a progress update</button>
-        </ActionBlockerGroup>
-        <ActionBlockerGroup actionLabel="Propose completion" blockers={completionBlockers} busy={pending} size="sm" onRefresh={error ? () => void load() : undefined}>
-          <button type="button" disabled={completionDisabled} onClick={() => setSelectedKind('completion')}>Propose completion</button>
-        </ActionBlockerGroup>
+      const progressDisabled = pending || Boolean(error) || Boolean(blocked);
+      const completionDisabled = pending || Boolean(error) || Boolean(blocked) || Boolean(completionBlocked);
+      const workflowBlockers = !pending
+        ? normalizeBlockers(Array.from(new Set([blocked || '', completionBlocked || ''].filter(Boolean))))
+        : [];
+      return <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={progressDisabled} onClick={() => setSelectedKind('progress')}>Propose a progress update</button>
+        <button type="button" disabled={completionDisabled} onClick={() => setSelectedKind('completion')}>Propose completion</button>
+        {workflowBlockers.length > 0 && (
+          <>
+            <ActionBlockerStopButton
+              actionLabel="Lead review proposal"
+              count={workflowBlockers.length}
+              size="sm"
+              onClick={() => setProposalBlockersOpen(true)}
+            />
+            <ActionBlockersModal
+              open={proposalBlockersOpen}
+              actionLabel="Lead review proposal"
+              blockers={workflowBlockers}
+              onClose={() => setProposalBlockersOpen(false)}
+              onRefresh={error ? () => void load() : undefined}
+            />
+          </>
+        )}
       </div>;
     })()}
     {chooseKind && selectedKind && !readOnly && !awaitingReview && !recovery.value &&
@@ -125,6 +145,7 @@ function ProgressReviewForm({root,node,actor,status,initialBlocker,currentProgre
   const [retry,setRetry]=useState(false);
   const input=useRef<WorkUpdate|undefined>(undefined);
   return <><p>Your update goes to your lead for review.</p><WorkExecutionForm status={status} initialBlocker={initialBlocker}
+    successToastMessage={{ save: 'Update sent for Lead review.', blocker: 'Blocker sent for Lead review.', start: 'Update sent for Lead review.' }}
     disabled={disabled} loading={loading} disabledReason={disabledReason} blockedBy={blocked} freezeFields={retry} onSave={async update=>{
       attempt.current??={id:crypto.randomUUID(),uploaded:[]};input.current??=update;setRetry(true);
       try {
@@ -138,10 +159,11 @@ function ProgressReviewForm({root,node,actor,status,initialBlocker,currentProgre
     }}/></>;
 }
 
-function ReviewForm({ root, node, actor, kind, reviewerName, supersedes, disabled, pending = false, loadError = '', blocked, onSubmitted }: {
+function ReviewForm({ root, node, actor, kind, reviewerName, supersedes, disabled, pending = false, loadError: _loadError = '', blocked, onSubmitted }: {
   root: string; node: string | null; actor: string; kind: ReviewKind; reviewerName?: string; supersedes?: string;
   disabled: boolean; pending?: boolean; loadError?: string; blocked?: string; onSubmitted: (item: LeadSubmission) => void;
 }) {
+  const { toast } = useToast();
   const noteId = useId();
   const filesId = useId();
   const [open, setOpen] = useState(false);
@@ -159,14 +181,7 @@ function ReviewForm({ root, node, actor, kind, reviewerName, supersedes, disable
 
   const noteError = textLengthError(note, 'Work note', { required: true, max: INPUT_LIMITS.FUNDING_REASON });
   const visibleNoteError = noteTouched || submitted ? noteError : '';
-  const openBlockers = disabled && !pending
-    ? [loadError, blocked || '', (!loadError && !blocked) ? 'Submission is currently unavailable.' : ''].filter(Boolean)
-    : [];
-  const submitBlockers = [
-    ...openBlockers,
-    noteError,
-    fileError,
-  ].filter(Boolean);
+  const openBlockers = disabled && !pending && blocked ? [blocked] : [];
   const submitDisabled = busy || disabled || Boolean(noteError) || Boolean(fileError);
 
   async function submit() {
@@ -180,9 +195,17 @@ function ReviewForm({ root, node, actor, kind, reviewerName, supersedes, disable
     try {
       const item = await proposeSubitemWork({ root, node, actor, kind, note: note.trim(), files, attempt: attempt.current, supersedes });
       guard.markClean();
+      toast(
+        kind === 'completion'
+          ? (reviewerName ? `Submitted to ${reviewerName} for Lead review.` : 'Submitted for Lead review.')
+          : 'Update sent for Lead review.',
+        'success',
+      );
       onSubmitted(item);
     } catch (reason) {
-      setError(readableUiError(reason, "Could not submit work for review.", 'write'));
+      const message = readableUiError(reason, "Could not submit work for review.", 'write');
+      setError(message);
+      toast(message, 'error');
     } finally { guard.pendingRef.current = false; setBusy(false); }
   }
   const label = kind === 'completion' ? 'Submit for Lead review' : 'Send update for Lead review';
@@ -232,17 +255,17 @@ function ReviewForm({ root, node, actor, kind, reviewerName, supersedes, disable
       {fileError && <p role="alert" className="eflow-field-error mt-1 text-xs">{fileError}</p>}
     </div>
     {error && <p role="alert">{error}</p>}
-    <ActionBlockerGroup actionLabel={label} blockers={submitDisabled ? submitBlockers : []} busy={busy || pending} size="md">
-      <button type="submit" className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={submitDisabled}>{busy ? 'Submitting…' : label}</button>
-    </ActionBlockerGroup>
+    <button type="submit" className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={submitDisabled}>{busy ? 'Submitting…' : label}</button>
   </form>;
 }
 
-function SubmissionReview({ root, node, actor, item, disabled, pending = false, readOnly = false, loadError = '', onChanged }: { root: string; node: string | null; actor: string; item: LeadSubmission; disabled: boolean; pending?: boolean; readOnly?: boolean; loadError?: string; onChanged: () => Promise<void> }) {
+function SubmissionReview({ root, node, actor, item, disabled, pending: _pending = false, readOnly: _readOnly = false, loadError: _loadError = '', onChanged }: { root: string; node: string | null; actor: string; item: LeadSubmission; disabled: boolean; pending?: boolean; readOnly?: boolean; loadError?: string; onChanged: () => Promise<void> }) {
+  const { toast } = useToast();
   const reviewNoteId = useId();
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'approve' | 'return' | 'recover' | null>(null);
+  const busy = busyAction !== null;
   const [result, setResult] = useState<LeadSubmission['state']>();
   const recovery = usePendingAction<SavedProposalDecision>(proposalDecisionKey(actor, root, node, item.id));
   const inFlight = useRef(false);
@@ -251,7 +274,7 @@ function SubmissionReview({ root, node, actor, item, disabled, pending = false, 
     if (disabled || !recovery.ready || item.author_id === actor || inFlight.current || result ||
         (!recovering && (!item.canDecide || recovery.value || (!approve && !note.trim())))) return;
     inFlight.current = true;
-    setBusy(true); setError('');
+    setBusyAction(recovering ? 'recover' : approve ? 'approve' : 'return'); setError('');
     try {
       if (approve && acceptsWork && !recovering) {
         await assertWorkAcceptanceAvailable(root, node);
@@ -260,23 +283,21 @@ function SubmissionReview({ root, node, actor, item, disabled, pending = false, 
         id: crypto.randomUUID(), approve, note: note.trim(),
       });
       setResult(decision.state);
+      const isApproved = recovering ? decision.state === 'approved' : approve;
+      toast(
+        isApproved ? (acceptsWork ? 'Work approved.' : 'Update approved.') : 'Changes requested.',
+        isApproved ? 'success' : 'warning',
+      );
       await onChanged();
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : 'Could not save the review.';
-      setError(readableUiError(reason, message, 'write'));
+      const fallback = reason instanceof Error ? reason.message : 'Could not save the review.';
+      const message = readableUiError(reason, fallback, 'write');
+      setError(message);
+      toast(message, 'error');
     }
-    finally { inFlight.current = false; setBusy(false); }
+    finally { inFlight.current = false; setBusyAction(null); }
   }
   const state = result ?? item.state;
-  const actionBusy = busy || pending;
-  const baseUnavailableReason = disabled && !pending
-    ? (loadError || (readOnly ? 'Review actions are read-only.' : 'Review actions are currently unavailable.'))
-    : '';
-  const approveBlockers = [baseUnavailableReason].filter(Boolean);
-  const changesBlockers = [
-    baseUnavailableReason,
-    !note.trim() ? 'Enter a review note explaining the requested changes.' : '',
-  ].filter(Boolean);
   return <article className="space-y-2 rounded-md border p-3">
     <strong>{item.kind === 'completion' ? 'Completion' : 'Work update'} · {state === 'pending' ? 'Awaiting Lead review' : state === 'approved' ? 'Approved' : 'Changes requested'}</strong>
     <p className="whitespace-pre-wrap">{item.terms.note}</p>
@@ -285,7 +306,7 @@ function SubmissionReview({ root, node, actor, item, disabled, pending = false, 
     {item.terms.attachments?.map(file => <ReviewEvidence key={file.filePath} name={file.fileName} path={file.filePath}/>)}
     {item.decision_note && <p>{item.decision_note}</p>}
     {recovery.value && !disabled && !result &&
-      <button type="button" disabled={busy} onClick={() => void decide(recovery.value!.approve, true)}>Check saved decision</button>}
+      <button type="button" disabled={busy} onClick={() => void decide(recovery.value!.approve, true)}>{busyAction === 'recover' ? 'Checking…' : 'Check saved decision'}</button>}
     {item.canDecide && item.author_id !== actor && state === 'pending' && recovery.ready && !recovery.value && <div className="space-y-2">
       <div>
         <label htmlFor={reviewNoteId} className="block text-sm font-medium">Review note</label>
@@ -301,12 +322,8 @@ function SubmissionReview({ root, node, actor, item, disabled, pending = false, 
         />
       </div>
       <div className="flex flex-wrap gap-2">
-        <ActionBlockerGroup actionLabel={acceptsWork ? 'Approve work' : 'Approve update'} blockers={disabled ? approveBlockers : []} busy={actionBusy} size="md">
-          <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={disabled || busy} onClick={() => void decide(true)}>{acceptsWork ? 'Approve work' : 'Approve update'}</button>
-        </ActionBlockerGroup>
-        <ActionBlockerGroup actionLabel="Request changes" blockers={disabled || !note.trim() ? changesBlockers : []} busy={actionBusy} size="md">
-          <button type="button" className="rounded-md border px-3 py-2 disabled:opacity-50" disabled={disabled || busy || !note.trim()} onClick={() => void decide(false)}>Request changes</button>
-        </ActionBlockerGroup>
+        <button type="button" className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={disabled || busy} onClick={() => void decide(true)}>{busyAction === 'approve' ? 'Saving…' : acceptsWork ? 'Approve work' : 'Approve update'}</button>
+        <button type="button" className="rounded-md border px-3 py-2 disabled:opacity-50" disabled={disabled || busy || !note.trim()} onClick={() => void decide(false)}>{busyAction === 'return' ? 'Saving…' : 'Request changes'}</button>
       </div>
     </div>}
     {(error || recovery.error) && <p role="alert">{error || recovery.error}</p>}

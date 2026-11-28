@@ -2,7 +2,7 @@ import { calendarMinDate, getPhilippineCalendarDate, scheduleRangeError, schedul
 import { formatManilaDate } from '../../../../shared/calendarDisplay';
 import { DateInput } from '../../../../components/ui/DateInput';
 import { INPUT_LIMITS } from '../../../../shared/inputLimits';
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Avatar,
   Button,
@@ -15,6 +15,8 @@ import {
 import { Add, Delete, MoveArrowDown, MoveArrowUp, Update } from "@vibe/icons";
 import type { UserProfile } from "../../../../types";
 import { useToast } from "../../../../components/ui/Toast";
+import { useConfirmation } from "../../../../components/ui/useConfirmation";
+import { readableUiError } from "../../../../shared/userFacingError";
 import { ProjectLifecycleLabel } from "../../presentation/projectPresentation";
 import {
   createMilestone,
@@ -41,9 +43,12 @@ export function ProjectPlanTab({
   canManage: boolean;
 }) {
   const { toast } = useToast();
+  const confirmation = useConfirmation();
   const project = data.project;
   const locked = project.status === "archived" || !canManage;
   const ownerProfile = profiles.find((p) => p.id === project.ownerId);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [form, setForm] = useState({
     title: project.title,
     description: project.description,
@@ -69,41 +74,92 @@ export function ProjectPlanTab({
     [project],
   );
 
-  const saveProject = async () => {
-    const issue = scheduleRangeError(form.startDate, form.targetDate, project.startDate || '', project.targetDate || '');
-    if (issue) { toast(issue, 'error'); return; }
+  const runLocked = async (work: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
     try {
-      await updateProject(project.id, form, project.metadataVersion);
-      toast("Project plan updated.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not update the project.", "error");
+      await work();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
     }
   };
-  const addMilestone = async () => {
-    if (!newMilestone.trim()) return;
-    const issue = scheduledDateError(newDue, { latest: project.targetDate || '', label: 'Activity due date' });
-    if (issue) { toast(issue, 'error'); return; }
-    try {
-      await createMilestone(project.id, newMilestone, newDue || null);
-      setNewMilestone("");
-      setNewDue("");
-      toast("Activity added.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not add the activity.", "error");
-    }
-  };
-  const moveMilestone = async (index: number, direction: -1 | 1) => {
-    const destination = index + direction;
-    if (destination < 0 || destination >= data.milestones.length) return;
-    const ids = data.milestones.map((milestone) => milestone.id);
-    const [moved] = ids.splice(index, 1);
-    ids.splice(destination, 0, moved);
-    try {
-      await reorderMilestones(project.id, ids);
-      toast("Activity order updated.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not reorder activities.", "error");
-    }
+
+  const saveProject = () =>
+    runLocked(async () => {
+      const issue = scheduleRangeError(form.startDate, form.targetDate, project.startDate || '', project.targetDate || '');
+      if (issue) { toast(issue, 'error'); return; }
+      try {
+        await updateProject(project.id, form, project.metadataVersion);
+        toast("Project plan updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not update the project.", "write"), "error");
+      }
+    });
+  const addMilestone = () =>
+    runLocked(async () => {
+      if (!newMilestone.trim()) return;
+      const issue = scheduledDateError(newDue, { latest: project.targetDate || '', label: 'Activity due date' });
+      if (issue) { toast(issue, 'error'); return; }
+      try {
+        await createMilestone(project.id, newMilestone.trim(), newDue || null);
+        setNewMilestone("");
+        setNewDue("");
+        toast("Activity added.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not add the activity.", "write"), "error");
+      }
+    });
+  const moveMilestone = (index: number, direction: -1 | 1) =>
+    runLocked(async () => {
+      const destination = index + direction;
+      if (destination < 0 || destination >= data.milestones.length) return;
+      const ids = data.milestones.map((milestone) => milestone.id);
+      const [moved] = ids.splice(index, 1);
+      ids.splice(destination, 0, moved);
+      try {
+        await reorderMilestones(project.id, ids);
+        toast("Activity order updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not reorder activities.", "write"), "error");
+      }
+    });
+  const handleUpdateMilestone = (milestoneId: string, patch: { title: string; dueDate: string | null }) =>
+    runLocked(async () => {
+      try {
+        await updateMilestone(milestoneId, patch);
+        toast("Delivery activity saved.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not save delivery activity.", "write"), "error");
+      }
+    });
+  const handleStatusChange = (milestoneId: string, status: MilestoneStatus) =>
+    runLocked(async () => {
+      try {
+        await setMilestoneManualStatus(milestoneId, status, "");
+        toast("Health status updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not update health status.", "write"), "error");
+      }
+    });
+  const handleDeleteMilestone = async (milestone: ProjectCommandData["milestones"][number]) => {
+    if (inFlight.current) return;
+    const accepted = await confirmation.confirm({
+      title: "Delete delivery activity?",
+      description: `Remove “${milestone.title}” from this project plan? This action cannot be undone.`,
+      actionLabel: "Delete activity",
+      danger: true,
+    });
+    if (!accepted) return;
+    await runLocked(async () => {
+      try {
+        await deleteMilestone(milestone.id);
+        toast("Delivery activity deleted.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not delete delivery activity.", "write"), "error");
+      }
+    });
   };
 
   return (
@@ -289,10 +345,10 @@ export function ProjectPlanTab({
             </div>
             <Button
               leftIcon={Update}
-              disabled={!form.title.trim()}
+              disabled={busy || !form.title.trim()}
               onClick={() => void saveProject()}
             >
-              Save project plan
+              {busy ? "Saving…" : "Save project plan"}
             </Button>
           </div>
         )}
@@ -323,6 +379,7 @@ export function ProjectPlanTab({
             <Button
               leftIcon={Add}
               size="small"
+              disabled={busy || !newMilestone.trim()}
               onClick={() => void addMilestone()}
             >
               Add activity
@@ -338,7 +395,7 @@ export function ProjectPlanTab({
                 icon={MoveArrowUp}
                   kind="tertiary"
                   size="small"
-                  disabled={locked || index === 0}
+                  disabled={locked || busy || index === 0}
                   onClick={() => void moveMilestone(index, -1)}
                 />
                 <IconButton
@@ -346,7 +403,7 @@ export function ProjectPlanTab({
                 icon={MoveArrowDown}
                   kind="tertiary"
                   size="small"
-                  disabled={locked || index === data.milestones.length - 1}
+                  disabled={locked || busy || index === data.milestones.length - 1}
                   onClick={() => void moveMilestone(index, 1)}
                 />
               </div>
@@ -354,13 +411,10 @@ export function ProjectPlanTab({
                 <MilestoneRow
                   milestone={milestone}
                   projectTarget={project.targetDate || ''}
-                  disabled={locked}
-                  onDelete={() =>
-                    deleteMilestone(milestone.id).catch((error) =>
-                      toast(error.message, "error"),
-                    )
-                  }
-                  onSaved={() => toast("Activity updated.", "success")}
+                  disabled={locked || busy}
+                  onDelete={() => void handleDeleteMilestone(milestone)}
+                  onUpdate={(patch) => handleUpdateMilestone(milestone.id, patch)}
+                  onStatusChange={(status) => handleStatusChange(milestone.id, status)}
                 />
               </div>
             </div>
@@ -373,6 +427,7 @@ export function ProjectPlanTab({
           ) : null}
         </div>
       </section>
+      {confirmation.dialog}
     </div>
   );
 }
@@ -399,22 +454,28 @@ function MilestoneRow({
   projectTarget,
   disabled,
   onDelete,
-  onSaved,
+  onUpdate,
+  onStatusChange,
 }: {
   milestone: ProjectCommandData["milestones"][number];
   projectTarget: string;
   disabled: boolean;
   onDelete: () => void;
-  onSaved: () => void;
+  onUpdate: (patch: { title: string; dueDate: string | null }) => Promise<void>;
+  onStatusChange: (status: MilestoneStatus) => Promise<void>;
 }) {
   const [title, setTitle] = useState(milestone.title);
   const [dueDate, setDueDate] = useState(milestone.dueDate || "");
   const { toast } = useToast();
+  useEffect(() => {
+    setTitle(milestone.title);
+    setDueDate(milestone.dueDate || "");
+  }, [milestone]);
   const save = async () => {
+    if (disabled || !title.trim()) return;
     const issue = scheduledDateError(dueDate, { original: milestone.dueDate || '', latest: projectTarget, label: 'Activity due date' });
     if (issue) { toast(issue, 'error'); return; }
-    await updateMilestone(milestone.id, { title, dueDate: dueDate || null });
-    onSaved();
+    await onUpdate({ title: title.trim(), dueDate: dueDate || null });
   };
   return (
     <div className="grid items-center gap-2 rounded-xl border border-neutral-200 p-3 md:grid-cols-[1fr_140px_130px_auto]">
@@ -436,11 +497,7 @@ function MilestoneRow({
         disabled={disabled}
         value={milestone.manualStatus || "auto"}
         onChange={(event) =>
-          void setMilestoneManualStatus(
-            milestone.id,
-            event.target.value as MilestoneStatus,
-            "",
-          )
+          void onStatusChange(event.target.value as MilestoneStatus)
         }
         className="eflow-control"
       >
@@ -456,7 +513,7 @@ function MilestoneRow({
           icon={Update}
           kind="tertiary"
           size="small"
-          disabled={disabled}
+          disabled={disabled || !title.trim()}
           onClick={() => void save()}
         />
         <IconButton

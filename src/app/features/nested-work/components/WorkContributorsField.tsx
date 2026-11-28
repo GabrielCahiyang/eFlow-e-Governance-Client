@@ -1,4 +1,3 @@
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import {useId,useState} from 'react';
 import {Plus,Search,Users,X} from 'lucide-react';
@@ -35,13 +34,10 @@ export function WorkContributorsField({leadId,contributorIds,people,priority,con
  const groups=groupWorkAssignmentPeople(available,priority,query).filter(group=>group.people.length>0);
  const disabled=busy||contributorCapability?.allowed!==true||contributorCapability.reason_code!==null;
  const reason=!leadId&&contributorCapability?.reason_code==='lifecycle_blocked'?'Choose a lead first.':contributorCapability?.disabledReason||'Refresh this task to edit its team.';
- const blockerReason=disabled&&!busy?reason:'';
- return <fieldset className="nw-staffing-card" aria-label={`Contributors (${contributors.length})`} aria-disabled={disabled||undefined} style={disabled?{background:'var(--eflow-subtle, #f0f4fb)'}:undefined}>
+ return <fieldset className="nw-staffing-card" aria-label={`Contributors (${contributors.length})`} disabled={disabled}>
   <div className="nw-staffing-card__head">
    <legend><Users size={15} aria-hidden="true"/>Contributors <span className="nw-staffing-count">{contributors.length}</span></legend>
-   <ActionBlockerGroup actionLabel="Edit contributors" blockers={blockerReason} busy={busy} size="sm">
-    <span className="nw-staffing-sub">Optional · Lead can work independently</span>
-   </ActionBlockerGroup>
+   <span className="nw-staffing-sub">Optional · Lead can work independently</span>
   </div>
   {contributors.length
    ? <ul className="nw-staffing-chips" aria-label="Selected contributors">{contributors.map(personId=>{
@@ -93,7 +89,6 @@ export function WorkContributorsField({leadId,contributorIds,people,priority,con
    })}</div></div>)}
   </div>
   {!groups.length&&<p className="nw-staffing-hint">{available.length?'No matching eligible members.':priority?'All available task members are already on this subtask.':'All available eligible office members are already on this task.'}</p>}
-  {disabled&&busy&&<p id={`${id}-reason`} className="nw-staffing-hint nw-staffing-hint--lock">{busyReason||'Saving…'}</p>}
-  {disabled&&!busy&&<p id={`${id}-reason`} className="sr-only">{reason}</p>}
+  {disabled&&<p id={`${id}-reason`} className="nw-staffing-hint nw-staffing-hint--lock">{busy?busyReason||'Saving…':reason}</p>}
  </fieldset>;
 }

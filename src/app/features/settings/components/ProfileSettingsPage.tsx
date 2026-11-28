@@ -5,6 +5,8 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { clearProfileAvatar, getProfileAvatarUrl, replaceProfileAvatar, updateOwnProfile } from '../../../services/userSettingsService';
 import { fetchAllOrgs } from '../../../../lib/supabaseService';
 import { Input } from '../../../components/ui/input';
+import { useToast } from '../../../components/ui/Toast';
+import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import {
   readPersonalSettings,
@@ -54,13 +56,16 @@ function ProfileSettingsSkeleton() {
 }
 
 export function ProfileSettingsPage() {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const { userProfile, updateUserProfile } = useAuth();
   const [displayName, setDisplayName] = useState(userProfile?.full_name ?? '');
   const [nameDirty, setNameDirty] = useState(false);
   const [office, setOffice] = useState(userProfile?.org_name ?? 'Loading office…');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [nameSaving, setNameSaving] = useState(false);
-  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [avatarAction, setAvatarAction] = useState<'upload' | 'remove' | null>(null);
+  const avatarSaving = avatarAction !== null;
   const [nameResult, setNameResult] = useState<Result>(null);
   const [avatarResult, setAvatarResult] = useState<Result>(null);
   const [regional, setRegional] = useState<PersonalSettings>(() => readPersonalSettings(userProfile?.id));
@@ -137,14 +142,15 @@ export function ProfileSettingsPage() {
   const onChoosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !userProfile) return;
+    if (!file || !userProfile || avatarSaving) return;
     const issue = attachmentError([file], { maxMb: 2, maxCount: 1, extensions: ['jpg', 'jpeg', 'png', 'webp'] });
     if (issue) {
       setAvatarResult({ tone: 'error', text: issue });
+      toast(issue, 'error');
       return;
     }
 
-    setAvatarSaving(true);
+    setAvatarAction('upload');
     setAvatarResult(null);
     try {
       const saved = await replaceProfileAvatar(userProfile.id, file, userProfile.avatar_path);
@@ -153,26 +159,40 @@ export function ProfileSettingsPage() {
       updateUserProfile({ avatar_path: savedPath });
       setAvatarUrl(signedUrl);
       setAvatarResult({ tone: 'success', text: 'Profile photo updated.' });
+      toast('Profile photo updated.', 'success');
     } catch (error) {
-      setAvatarResult({ tone: 'error', text: error instanceof Error ? error.message : 'We could not update your profile photo.' });
+      const message = error instanceof Error ? error.message : 'We could not update your profile photo.';
+      setAvatarResult({ tone: 'error', text: message });
+      toast(message, 'error');
     } finally {
-      setAvatarSaving(false);
+      setAvatarAction(null);
     }
   };
 
   const removePhoto = async () => {
-    if (!userProfile?.avatar_path) return;
-    setAvatarSaving(true);
+    if (!userProfile?.avatar_path || avatarSaving) return;
+    const confirmed = await confirmation.confirm({
+      title: 'Remove profile photo?',
+      description: 'Your current profile photo will be removed and your initials will be shown instead.',
+      actionLabel: 'Remove photo',
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    setAvatarAction('remove');
     setAvatarResult(null);
     try {
       await clearProfileAvatar(userProfile.id, userProfile.avatar_path);
       updateUserProfile({ avatar_path: null });
       setAvatarUrl(null);
       setAvatarResult({ tone: 'success', text: 'Profile photo removed. Your initials are now shown.' });
+      toast('Profile photo removed.', 'success');
     } catch {
-      setAvatarResult({ tone: 'error', text: 'We could not remove your profile photo. Please try again.' });
+      const message = 'We could not remove your profile photo. Please try again.';
+      setAvatarResult({ tone: 'error', text: message });
+      toast(message, 'error');
     } finally {
-      setAvatarSaving(false);
+      setAvatarAction(null);
     }
   };
 
@@ -188,6 +208,7 @@ export function ProfileSettingsPage() {
 
   return (
     <div className="space-y-5">
+      {confirmation.dialog}
       {/* Unified Identity & Photo Card (single avatar + inline photo controls) */}
       <Surface className="overflow-hidden">
         <div className="border-b border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-5 py-5 sm:px-6">
@@ -216,17 +237,17 @@ export function ProfileSettingsPage() {
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12px] font-medium text-[var(--eflow-text)] transition hover:border-[var(--eflow-primary)] hover:bg-[var(--eflow-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Upload size={14} aria-hidden="true" />
-                <span>{avatarSaving ? 'Working…' : userProfile.avatar_path ? 'Replace photo' : 'Upload photo'}</span>
+                <span>{avatarAction === 'upload' ? 'Uploading…' : userProfile.avatar_path ? 'Replace photo' : 'Upload photo'}</span>
               </button>
               {userProfile.avatar_path && (
                 <button
                   type="button"
-                  onClick={removePhoto}
+                  onClick={() => void removePhoto()}
                   disabled={avatarSaving}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--eflow-negative-text)] transition hover:bg-[var(--eflow-negative-bg)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 size={14} aria-hidden="true" />
-                  <span>Remove</span>
+                  <span>{avatarAction === 'remove' ? 'Removing…' : 'Remove'}</span>
                 </button>
               )}
               <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label="Upload profile photo" onChange={onChoosePhoto} />

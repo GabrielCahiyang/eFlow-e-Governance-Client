@@ -2,9 +2,9 @@ import { readableUiError } from '../../../shared/userFacingError';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Info, Loader2, Lock } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
+import { useToast } from '../../../components/ui/Toast';
 import { DateInput } from '../../../components/ui/DateInput';
 import { BoundedTextInput, BoundedTextarea } from '../../../components/ui/BoundedInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { useNavigationBlocker, requestNavigation } from '../../../shared/navigationGuard';
 import { calendarMinDate, getPhilippineCalendarDate } from '../../../shared/calendarDates';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
@@ -16,6 +16,7 @@ import { projectPrerequisiteChoices, projectPrerequisiteError } from '../selecto
 import { useTasks } from '../../../hooks/useFirebaseData';
 
 export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDate, save, onClose }: { task: Task; projectStartDate?: string; projectTargetDate?: string; save: (patch: WorkspaceTaskPatch) => Promise<void>; onClose: () => void }) {
+  const { toast } = useToast();
   const { tasks } = useTasks();
   const titleId = useId();
   const priorityId = useId();
@@ -99,19 +100,13 @@ export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDat
     ? projectPrerequisiteError(tasks, task.linkedProjectId, task.id, prerequisites, task.dependencyIds)
     : '';
 
-  const submitBlockers = !verified
-    ? [policyError || 'Task editing access could not be verified.']
-    : !detailsWritable
-      ? ['You do not have permission to edit this task.']
-      : [
-          startDateError,
-          dueDateError,
-          !dirty ? 'Make a change before saving.' : '',
-          titleError,
-          reasonError,
-          prerequisiteError,
-        ].filter(Boolean);
-  const submitDisabled = busy || policyLoading || submitBlockers.length > 0;
+  const submitDisabled =
+    busy ||
+    policyLoading ||
+    !verified ||
+    !detailsWritable ||
+    !dirty ||
+    Boolean(startDateError || dueDateError || titleError || reasonError || prerequisiteError);
 
   async function submit() {
     setSubmitted(true);
@@ -121,6 +116,7 @@ export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDat
     pending.current = true;
     setBusy(true);
     try {
+      let didSave = false;
       if (policy?.started) {
         const patch: WorkspaceTaskPatch = {};
         if (title.trim() !== task.title) patch.title = title.trim();
@@ -133,7 +129,10 @@ export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDat
           patch.deadline = dates.end;
           patch.change_reason = changeReason.trim();
         }
-        if (Object.keys(patch).length) await save(patch);
+        if (Object.keys(patch).length) {
+          await save(patch);
+          didSave = true;
+        }
       } else {
         if (dependenciesChanged) {
           if (!planningWritable) throw new Error('Current access does not allow changing prerequisites.');
@@ -146,7 +145,9 @@ export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDat
           ...(datesChanged ? timelinePatch(task, dates, undefined, projectBounds) : {}),
           ...(dependenciesChanged ? { dependency_ids: prerequisites } : {}),
         });
+        didSave = true;
       }
+      if (didSave) toast('Task saved.', 'success');
       onClose();
     } catch (reason) {
       setError(readableUiError(reason, 'Could not edit task.', 'write'));
@@ -167,11 +168,9 @@ export function ProjectTaskEditDialog({ task, projectStartDate, projectTargetDat
       footer={
         <div className="pf-actions">
           <button type="button" disabled={busy} onClick={close}>Cancel</button>
-          <ActionBlockerGroup actionLabel="Save task" blockers={submitBlockers} busy={busy || policyLoading}>
-            <button type="button" className="pf-primary" disabled={submitDisabled} onClick={() => void submit()}>
-              {busy ? 'Saving…' : 'Save task'}
-            </button>
-          </ActionBlockerGroup>
+          <button type="button" className="pf-primary" disabled={submitDisabled} onClick={() => void submit()}>
+            {busy ? 'Saving…' : 'Save task'}
+          </button>
         </div>
       }
     >

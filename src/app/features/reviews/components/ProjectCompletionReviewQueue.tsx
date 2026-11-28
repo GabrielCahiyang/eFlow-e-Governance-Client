@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck, RefreshCw } from "lucide-react";
 import { Button } from "../../../components/ui/button";
+import { useToast } from "../../../components/ui/Toast";
 import { formatManilaDate, formatManilaDateTime } from "../../../shared/calendarDisplay";
 import { readableUiError } from "../../../shared/userFacingError";
 import { writeNavigationLocation } from "../../navigation";
@@ -20,6 +21,7 @@ export function ProjectCompletionReviewQueue({
   projects: Project[];
   focusProjectId?: string;
 }) {
+  const { toast } = useToast();
   const [items, setItems] = useState<PendingProjectCompletionReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -169,6 +171,7 @@ export function ProjectCompletionReviewQueue({
             void load();
           }}
           onSuccess={() => {
+            toast("Project approved and marked complete.", "success");
             setReviewing(null);
             void load();
           }}

@@ -1,4 +1,6 @@
-import { useCallback, useMemo, useState, type DragEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type DragEvent } from "react";
+import { useToast } from "../../../../components/ui/Toast";
+import { readableUiError } from "../../../../shared/userFacingError";
 import type { Employee } from "../../../../services/employeeService";
 import { updateTaskStatus, type Task, type TaskStatus } from "../../../../services/taskService";
 import { getDirectBoardTransitionError, STATUS_ORDER } from "./model";
@@ -18,6 +20,8 @@ export function useListBoardController({
   currentUserId,
   currentUserName,
 }: ListBoardControllerInput) {
+  const { toast } = useToast();
+  const inFlightDropRef = useRef(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [dragOverStatus, setDragOverStatus] = useState<string | null>(null);
@@ -59,6 +63,7 @@ export function useListBoardController({
     async (event: DragEvent, newStatus: TaskStatus) => {
       event.preventDefault();
       setDragOverStatus(null);
+      if (inFlightDropRef.current) return;
       const taskId = event.dataTransfer.getData("text/plain");
       if (!taskId) return;
       const task = tasks.find((candidate) => candidate.id === taskId);
@@ -66,18 +71,22 @@ export function useListBoardController({
 
       const transitionError = getDirectBoardTransitionError(task, newStatus, role, currentUserId);
       if (transitionError) {
-        alert(transitionError);
+        toast(readableUiError(transitionError, "That status change isn't allowed.", "write"), "error");
         return;
       }
 
       const actor = currentUserId ? { id: currentUserId, name: currentUserName } : undefined;
+      inFlightDropRef.current = true;
       try {
         await updateTaskStatus(taskId, newStatus, actor);
+        toast("Task status updated.", "success");
       } catch (error) {
-        alert(error instanceof Error ? error.message : "That status change isn't allowed.");
+        toast(readableUiError(error, "That status change isn't allowed.", "write"), "error");
+      } finally {
+        inFlightDropRef.current = false;
       }
     },
-    [tasks, role, currentUserId, currentUserName],
+    [tasks, role, currentUserId, currentUserName, toast],
   );
 
   return {

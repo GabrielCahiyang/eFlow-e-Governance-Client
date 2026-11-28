@@ -58,6 +58,7 @@ export function RoleDefaultsTab() {
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [deletingRoleId, setDeletingRoleId] = useState<string | null>(null);
 
   const [selectedRoleKey, setSelectedRoleKey] = useState<string>("admin");
   const [searchQuery, setSearchQuery] = useState("");
@@ -325,28 +326,32 @@ export function RoleDefaultsTab() {
   };
 
   const handleDeleteCustomRole = async () => {
-    if (!selectedCustomDefinition) return;
-    const baseLabel = getRoleLabel(selectedCustomDefinition.baseRole);
+    if (!selectedCustomDefinition || deletingRoleId) return;
+    const targetRole = selectedCustomDefinition;
+    const baseLabel = getRoleLabel(targetRole.baseRole);
     const ok = await confirm({
-      title: `Delete "${selectedCustomDefinition.label}"?`,
-      description: `Any accounts currently assigned "${selectedCustomDefinition.label}" will safely revert to standard ${baseLabel} permissions.`,
+      title: `Delete "${targetRole.label}"?`,
+      description: `Any accounts currently assigned "${targetRole.label}" will safely revert to standard ${baseLabel} permissions.`,
       actionLabel: "Delete role",
       cancelLabel: "Cancel",
       danger: true,
     });
     if (!ok) return;
 
+    setDeletingRoleId(targetRole.key);
     try {
-      await deleteCustomRole(selectedCustomDefinition.key);
+      await deleteCustomRole(targetRole.key);
       await reloadCatalog();
       setRows(await fetchRolePermissions());
       setSelectedRoleKey("member");
-      toast(`Deleted custom role "${selectedCustomDefinition.label}".`, "success");
+      toast(`Deleted custom role "${targetRole.label}".`, "success");
     } catch (error) {
       toast(
         error instanceof Error ? error.message : "Could not delete custom role.",
         "error",
       );
+    } finally {
+      setDeletingRoleId(null);
     }
   };
 
@@ -519,6 +524,7 @@ export function RoleDefaultsTab() {
                         type="button"
                         variant="outline"
                         size="sm"
+                        disabled={Boolean(deletingRoleId) || modalSaving}
                         onClick={handleOpenEditModal}
                       >
                         <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
@@ -528,10 +534,12 @@ export function RoleDefaultsTab() {
                         type="button"
                         variant="outline"
                         size="sm"
+                        pending={deletingRoleId === selectedCustomDefinition.key}
+                        disabled={Boolean(deletingRoleId) || modalSaving}
                         onClick={() => void handleDeleteCustomRole()}
                       >
                         <Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                        Delete
+                        {deletingRoleId === selectedCustomDefinition.key ? "Deleting…" : "Delete"}
                       </Button>
                     </div>
                   ) : null}
@@ -634,7 +642,7 @@ export function RoleDefaultsTab() {
                   categoryFilter={categoryFilter}
                   compact={compactView}
                   savingKey={savingKey}
-                  disabled={restoring}
+                  disabled={restoring || Boolean(deletingRoleId)}
                   onTogglePermission={(permission, next) => void handleToggle(permission, next)}
                   onSelectPreset={(module, presetId) => void handleSelectPreset(module, presetId)}
                 />

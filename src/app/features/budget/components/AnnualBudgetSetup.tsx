@@ -33,6 +33,7 @@ import type {BudgetProtection} from '../types';
 
 import { useExplicitDraft } from "../../../shared/useExplicitDraft";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
+import { useToast } from "../../../components/ui/Toast";
 import {
   financialOutcome,
   recordFinancialOutcome,
@@ -86,6 +87,7 @@ export function AnnualBudgetSetup({
   const baseline = useRef(snapshot);
   const pending = useRef(false);
   const confirmation = useConfirmation();
+  const { toast } = useToast();
   const [baselineVersion, setBaselineVersion] = useState(0);
   void baselineVersion;
   const draft = useExplicitDraft(
@@ -180,8 +182,10 @@ export function AnnualBudgetSetup({
       setAdjustmentReason("");
       setEditingLocked(false);
       draft.markClean();
-      setMessage(locked ? "Account adjustment recorded." : "Annual budget draft saved.");
+      const successMessage = locked ? "Account adjustment recorded." : "Annual budget draft saved.";
+      setMessage(successMessage);
       await onChanged();
+      toast(successMessage, "success");
     } catch (error) {
       const wrapped = new Error(
         financialErrorMessage(
@@ -191,6 +195,7 @@ export function AnnualBudgetSetup({
       ) as Error & { protection?: BudgetProtection };
       wrapped.protection = (error as { protection?: BudgetProtection } | null)?.protection;
       setSaveError(wrapped);
+      toast(wrapped.message, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -225,13 +230,14 @@ export function AnnualBudgetSetup({
         return;
       const budgetId = await persistDraft();
       baseline.current = snapshot;
-      setMessage(`Budget draft ${budgetId} saved. Recording its lock…`);
+      setMessage("Budget draft saved. Recording lock…");
       locking = true;
       await lockDepartmentFiscalBudget(budgetId);
       recordFinancialOutcome(lockKey, "saved");
       draft.markClean();
-      setMessage(`Budget ${budgetId} saved and locked.`);
+      setMessage("Annual budget saved and locked.");
       await onChanged();
+      toast("Annual budget saved and locked.", "success");
     } catch (error) {
       if (
         locking &&
@@ -239,7 +245,20 @@ export function AnnualBudgetSetup({
         financialFailureIsUncertain(error)
       )
         recordFinancialOutcome(lockKey, "uncertain");
-      setSaveError(new Error(locking ? financialWriteFeedback(error, { outcome: financialOutcome(lockKey), submitted: true, action: 'The budget lock', record: 'the annual budget', draft: 'The budget draft is saved.' }) : financialErrorMessage(error, 'We couldn’t finish saving and locking the budget. Check the current annual budget before proceeding.')));
+      const msg = locking
+        ? financialWriteFeedback(error, {
+            outcome: financialOutcome(lockKey),
+            submitted: true,
+            action: "The budget lock",
+            record: "the annual budget",
+            draft: "The budget draft is saved.",
+          })
+        : financialErrorMessage(
+            error,
+            "We couldn’t finish saving and locking the budget. Check the current annual budget before proceeding.",
+          );
+      setSaveError(new Error(msg));
+      toast(msg, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -423,6 +442,7 @@ export function AnnualBudgetSetup({
       </section>
       {message && (
         <div
+          role="status"
           className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-700"
         >
           {message}
@@ -444,7 +464,7 @@ export function AnnualBudgetSetup({
             onClick={lock}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-[12px] font-medium text-primary-foreground disabled:opacity-40"
           >
-            <LockKeyhole size={12} /> Save &amp; lock annual budget
+            <LockKeyhole size={12} /> {busy ? "Locking…" : "Save & lock annual budget"}
           </button>}
         </div>
       )}

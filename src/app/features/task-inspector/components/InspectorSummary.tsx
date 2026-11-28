@@ -1,10 +1,19 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, Building2, Calendar, CalendarDays, Layers, ListChecks } from 'lucide-react';
+import { Button } from '@vibe/core';
+import { ArrowRight, Building2, Calendar, CalendarDays, Layers, ListChecks, Play, RotateCcw } from 'lucide-react';
 import { TaskDepartmentLabel, type Task } from '../../tasks';
 import { formatDate } from '../../../components/workflow/primitives';
 import { WorkBudgetCard } from '../../budget';
 import { supportsNestedWork } from '../../nested-work';
 import './taskOverview.css';
+
+export interface InspectorStartAction {
+  mode: 'start' | 'resume';
+  busy: boolean;
+  subtaskCount: number;
+  rejectionNote?: string;
+  onStart: () => void;
+}
 
 export function InspectorSummary({
   task,
@@ -18,6 +27,7 @@ export function InspectorSummary({
   subtaskSummary,
   onOpenWork,
   teamSlot,
+  startAction,
 }: {
   task: Task;
   projectTitle?: string;
@@ -33,6 +43,7 @@ export function InspectorSummary({
   subtaskSummary?: { total: number; completed: number };
   onOpenWork?: () => void;
   teamSlot?: ReactNode;
+  startAction?: InspectorStartAction;
 }) {
   const unresolvedDependencies = dependencies.filter(t => t.status !== 'completed');
   const scheduleText =
@@ -64,6 +75,43 @@ export function InspectorSummary({
   return (
     <section aria-label="Task overview" className="task-overview">
       <div className="task-overview__bento">
+        {startAction && (
+          <div
+            className={`task-overview__tile--full task-start-banner${
+              startAction.mode === 'resume' ? ' task-start-banner--rework' : ''
+            }`}
+          >
+            <div className="task-start-banner__lead">
+              <span className="task-start-banner__icon" aria-hidden="true">
+                {startAction.mode === 'resume' ? <RotateCcw size={16} /> : <Play size={16} />}
+              </span>
+              <div className="task-start-banner__copy">
+                <strong>{startAction.mode === 'resume' ? 'Changes requested' : 'Ready to start work'}</strong>
+                <p>
+                  {startAction.mode === 'resume'
+                    ? startAction.rejectionNote || 'Review the requested changes and resume work when ready.'
+                    : startAction.subtaskCount > 0
+                      ? `${startAction.subtaskCount} subtask${startAction.subtaskCount === 1 ? '' : 's'} already prepared. Start this task to unlock execution and share subtasks with the project team.`
+                      : 'Start this task to add subtasks, post updates, and submit work for review.'}
+                </p>
+              </div>
+            </div>
+            <div className="task-start-banner__action">
+              <Button size="small" disabled={startAction.busy} onClick={startAction.onStart}>
+                <span className="task-start-btn-label">
+                  {startAction.mode === 'resume' ? <RotateCcw size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+                  <span>
+                    {startAction.busy
+                      ? 'Starting…'
+                      : startAction.mode === 'resume'
+                        ? 'Resume work'
+                        : 'Start work'}
+                  </span>
+                </span>
+              </Button>
+            </div>
+          </div>
+        )}
         {showDescriptionTile && (
           <section
             className="task-overview__tile task-overview__tile--description task-overview__description"
@@ -194,7 +242,13 @@ export function InspectorSummary({
                     ? `${subtaskSummary.completed} of ${subtaskSummary.total} subtask${subtaskSummary.total === 1 ? '' : 's'} complete`
                     : 'No subtasks added yet'}
                 </strong>
-                <span>View steps, post progress updates, or submit work</span>
+                <span>
+                  {task.status === 'todo'
+                    ? subtaskSummary.total > 0
+                      ? 'Pre-planned steps unlock once work starts'
+                      : 'Start work to add subtasks and track progress'
+                    : 'View steps, post progress updates, or submit work'}
+                </span>
               </div>
             </div>
             {onOpenWork && (

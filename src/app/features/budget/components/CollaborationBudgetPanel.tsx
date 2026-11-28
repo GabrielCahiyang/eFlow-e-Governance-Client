@@ -190,7 +190,7 @@ export function CollaborationBudgetPanel({
                   }
                 }}
               >
-                {saving ? "Publishing…" : "Save budget changes"}
+                {saving ? "Saving…" : "Save budget changes"}
               </Button>
             </span>
           </WorkspaceTooltip>

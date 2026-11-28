@@ -95,8 +95,8 @@ function MenuAction({
   separate?: boolean;
   onInspectBlockers: (label: string, items: ActionBlockerItem[]) => void;
 }) {
-  const normalizedBlockers = action.disabled
-    ? normalizeBlockers(action.blockers ?? action.disabledReason)
+  const normalizedBlockers = action.disabled && action.blockers
+    ? normalizeBlockers(action.blockers)
     : [];
   const hasStopBlocker = action.disabled && normalizedBlockers.length > 0;
 

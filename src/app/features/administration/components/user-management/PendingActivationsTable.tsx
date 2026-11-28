@@ -5,6 +5,7 @@ import { Mail, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { EmptyState } from '../../../../components/ui/EmptyState';
 import { FeedbackState } from '../../../../components/ui/FeedbackState';
+import { useToast } from '../../../../components/ui/Toast';
 import { activationLabel, activationRoleLabel, listPendingActivations, manageAccountActivation, type PendingActivation } from '../../../account-activation';
 import { useReviewedMutation } from '../../../../shared/useReviewedMutation';
 import '../../../account-activation/activation.css';
@@ -20,6 +21,7 @@ export function PendingActivationsTable({
   revision: number;
   onCountChange?: (count: number) => void;
 }) {
+  const { toast } = useToast();
   const [rows, setRows] = useState<PendingActivation[]>([]), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [directFeedback, setDirectFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -76,6 +78,7 @@ export function PendingActivationsTable({
       await manageAccountActivation(row.invitation_id, 'delete');
       if (!mounted.current) return;
       setDirectFeedback({ tone: 'success', text: 'Invitation deleted.' });
+      toast('Revoked invitation deleted.', 'success');
       await refresh();
     } catch (reason) {
       if (!mounted.current) return;
@@ -84,6 +87,7 @@ export function PendingActivationsTable({
         ? 'The delete route is not active on the running gateway. Restart the gateway server and try again.'
         : readableUiError(reason, 'Could not delete this invitation.', 'write');
       setDirectFeedback({ tone: 'error', text });
+      toast(text, 'error');
     } finally {
       if (mounted.current) setDeletingId(null);
     }
@@ -134,7 +138,8 @@ export function PendingActivationsTable({
     ) : !rows.length ? <EmptyState illustration="inbox" size="compact" title="No pending invitations or role approvals."/> : <div className="eflow-pending-scroll"><table aria-label="Account activation invitations"><thead><tr><th>Person</th><th>Role</th><th>Status</th><th>Email</th><th>Link expires</th><th>Actions</th></tr></thead><tbody>{rows.map(row => {
       const pending = row.status === 'pending' || row.status === 'expired';
       const revoked = row.status === 'revoked';
-      return <tr key={row.invitation_id}><td>{row.full_name || row.email}<small>{row.full_name ? row.email : 'Name entered at activation'}</small></td><td>{activationRoleLabel(row.requested_privileged_role || row.account_role)}</td><td><span className="eflow-activation-status">{activationLabel(row)}</span>{row.needs_reconciliation && <small>Contact support before resending this invitation.</small>}{pending&&row.requires_reinvite&&<small>Revoke this invitation, then send a new one from your Admin account.</small>}</td><td>{deliveryLabel(row.email_delivery_status)}</td><td className="eflow-tabular">{formatManilaDateTime(row.expires_at, '—')}</td><td><div className="eflow-pending-actions">{pending && <><Button variant="outline" size="sm" disabled={busy || row.needs_reconciliation || row.requires_reinvite} onClick={() => void manage(row, 'resend')}><Mail size={13} aria-hidden="true" />Resend</Button><Button variant="ghost" size="sm" className="text-[var(--eflow-negative-text)]" disabled={busy} onClick={() => void manage(row, 'revoke')}><XCircle size={13} aria-hidden="true" />Revoke</Button></>}{revoked && !row.awaiting_authority && <Button variant="ghost" size="sm" className="text-[var(--eflow-negative-text)]" disabled={busy} onClick={() => void deleteRevoked(row)}><Trash2 size={13} aria-hidden="true" />Delete</Button>}{row.awaiting_authority && <Button size="sm" disabled={busy} onClick={() => void manage(row, 'approve')}><ShieldCheck size={13} aria-hidden="true" />Approve role</Button>}</div></td></tr>;
+      const isDeleting = deletingId === row.invitation_id;
+      return <tr key={row.invitation_id}><td>{row.full_name || row.email}<small>{row.full_name ? row.email : 'Name entered at activation'}</small></td><td>{activationRoleLabel(row.requested_privileged_role || row.account_role)}</td><td><span className="eflow-activation-status">{activationLabel(row)}</span>{row.needs_reconciliation && <small>Contact support before resending this invitation.</small>}{pending&&row.requires_reinvite&&<small>Revoke this invitation, then send a new one from your Admin account.</small>}</td><td>{deliveryLabel(row.email_delivery_status)}</td><td className="eflow-tabular">{formatManilaDateTime(row.expires_at, '—')}</td><td><div className="eflow-pending-actions">{pending && <><Button variant="outline" size="sm" disabled={busy || row.needs_reconciliation || row.requires_reinvite} onClick={() => void manage(row, 'resend')}><Mail size={13} aria-hidden="true" />Resend</Button><Button variant="ghost" size="sm" className="text-[var(--eflow-negative-text)]" disabled={busy} onClick={() => void manage(row, 'revoke')}><XCircle size={13} aria-hidden="true" />Revoke</Button></>}{revoked && !row.awaiting_authority && <Button variant="ghost" size="sm" className="text-[var(--eflow-negative-text)]" pending={isDeleting} disabled={busy} onClick={() => void deleteRevoked(row)}><Trash2 size={13} aria-hidden="true" />{isDeleting ? 'Deleting…' : 'Delete'}</Button>}{row.awaiting_authority && <Button size="sm" disabled={busy} onClick={() => void manage(row, 'approve')}><ShieldCheck size={13} aria-hidden="true" />Approve role</Button>}</div></td></tr>;
     })}</tbody></table></div>}
   </section>;
 }

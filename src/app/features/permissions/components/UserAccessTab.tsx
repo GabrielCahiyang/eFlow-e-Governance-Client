@@ -397,8 +397,6 @@ export function UserAccessTab({
     }
 
     pending.current = true;
-    draft.pendingRef.current = true;
-    setBusy(true);
     setFailure("");
     try {
       const dependencyNote = plan.summary ? ` ${plan.summary}` : "";
@@ -411,6 +409,8 @@ export function UserAccessTab({
       )
         return;
 
+      draft.pendingRef.current = true;
+      setBusy(true);
       await setUserOverridesBatch(selected.id, plan.changes, userProfile.id);
       setResult(
         `${selected.full_name} · ${PERMISSION_LABELS[permission] || permission}: ${next === null ? "Default" : next ? "Allowed" : "Denied"}.${dependencyNote} Saved.`,

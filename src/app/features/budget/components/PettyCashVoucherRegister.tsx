@@ -4,6 +4,7 @@ import { Button } from "@vibe/core";
 import { Download, Printer, ReceiptText, Search } from "lucide-react";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/input";
+import { useToast } from "../../../components/ui/Toast";
 import type { DepartmentBudgetBundle } from "../types";
 import { buildPettyCashVoucherRows, PCV_HEADINGS } from "../selectors/pettyCashVoucherReport";
 import { downloadBudgetCsv, printBudgetTable } from "../services/budgetReportExport";
@@ -25,6 +26,7 @@ const AUTHORIZED_STATES = new Set([
 ]);
 
 export function PettyCashVoucherRegister({ data }: { data: DepartmentBudgetBundle }) {
+  const { toast } = useToast();
   const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [query, setQuery] = useState("");
 
@@ -93,7 +95,11 @@ export function PettyCashVoucherRegister({ data }: { data: DepartmentBudgetBundl
           <Button
             kind="tertiary"
             size="small"
-            onClick={() => printBudgetTable(exportTitle, PCV_HEADINGS, exportRows)}
+            onClick={() => {
+              if (!printBudgetTable(exportTitle, PCV_HEADINGS, exportRows)) {
+                toast("Pop-up blocked. Allow pop-ups to print or save as PDF.", "warning");
+              }
+            }}
           >
             <Printer size={14} /> Print / PDF
           </Button>

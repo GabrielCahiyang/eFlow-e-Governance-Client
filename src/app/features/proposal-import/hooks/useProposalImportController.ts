@@ -1,4 +1,5 @@
 import { useProposalDraftPersistence } from './useProposalDraftPersistence';
+import { readableUiError } from '../../../shared/userFacingError';
 import { resolveScheduleDateInput } from '../../../shared/scheduling/relativeSchedule';
 import { withEmployeeDeadlineWorkload } from "../../tasks";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -105,6 +106,7 @@ export function useProposalImportController(onClose?: () => void) {
   const [draftTasks, setDraftTasks] = useState<DraftTask[]>([]);
   const [committing, setCommitting] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
+  const [commitError, setCommitError] = useState("");
   const [draftId, setDraftId] = useState<string | null>(null);
   const [autoSaveState, setAutoSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const importPending = useRef(false);
@@ -215,6 +217,7 @@ export function useProposalImportController(onClose?: () => void) {
     setDecompositionProgress(null);
     setDraftTasks([]);
     setCommitMessage("");
+    setCommitError("");
     setPdfPhase("extracting");
 
     let text: string; let savingDraft = false;
@@ -397,6 +400,7 @@ export function useProposalImportController(onClose?: () => void) {
     if (toCreate.length === 0) return;
     importPending.current = true;
     setCommitting(true);
+    setCommitError("");
     setCommitMessage("Saving persistent collaboration draft...");
     try {
       if (!reviewedSnapshot) throw new Error("Open the imported draft before saving.");
@@ -407,8 +411,10 @@ export function useProposalImportController(onClose?: () => void) {
       toast("Proposal draft saved. Review collaboration scope before requesting approval.", "success");
       onClose?.();
     } catch (error) {
-      setCommitMessage(error instanceof Error ? error.message : "Could not save the proposal draft.");
-      toast("Could not save the collaboration draft.", "error");
+      const msg = readableUiError(error, "Could not save the proposal draft.", "write");
+      setCommitMessage("");
+      setCommitError(msg);
+      toast(msg, "error");
     } finally {
       importPending.current = false;
       setCommitting(false);
@@ -432,9 +438,13 @@ export function useProposalImportController(onClose?: () => void) {
       if (!sourceBudget) return;
       try {
         setDraftTasks(moveSourceBudgetLine(sourceBudget,id,destination,draftTasks));
+        setCommitError('');
         setCommitMessage('Budget placement updated. Source amounts are unchanged.');
       } catch (error) {
-        setCommitMessage(error instanceof Error ? error.message : 'Could not move this source cost.');
+        const msg = readableUiError(error, 'Could not move this source cost.', 'write');
+        setCommitMessage('');
+        setCommitError(msg);
+        toast(msg, 'error');
       }
     },
     retryAnalysis: () => { if (pdfFile && importOptions.current && !persistenceUncertain) void handlePdfFile(pdfFile, importOptions.current); },
@@ -445,10 +455,11 @@ export function useProposalImportController(onClose?: () => void) {
     setDraftTasks,
     committing,
     autoSaveState: pdfPhase === 'review' ? persistence.state : autoSaveState,
-    autoSaveError: persistence.error,
+    autoSaveError: commitError || persistence.error,
+    saveError: commitError,
     draftDirty: persistence.dirty || pdfPhase === 'error' && draftTasks.length > 0,
     autosavePending: persistence.pending,
-    retryAutosave: () => persistence.persist(),
+    retryAutosave: () => { setCommitError(""); return persistence.persist(); },
     discardReview: () => { const saved = persistence.savedSnapshot(); if (saved) { setDraftTasks(saved.tasks as DraftTask[]); setCollaborationOrganizations(saved.organizations); } else setDraftTasks([]); },
     commitMessage,
     setCommitMessage,

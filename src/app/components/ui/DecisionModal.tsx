@@ -28,17 +28,8 @@ export function DecisionModal({title,description,decision='approve',reason='',on
   :'';
  const blockedByReason=Boolean(onReasonChange)&&tooShort;
  const confirmDisabled=busy||disabled||blockedByReason;
- const reasonBlocker=blockedByReason
-  ?(trimmed.length===0
-   ?(minReasonLength>1?`Enter a reason (minimum ${minReasonLength} characters) before confirming.`:'Enter a required reason before confirming.')
-   :`Reason needs ${missingChars} more character${missingChars===1?'':'s'} (minimum ${effectiveMin}).`)
-  :'';
- const activeBlockers=confirmDisabled&&!busy
-  ?[
-   ...(Array.isArray(blockers)?blockers:blockers?[blockers]:[]),
-   ...(disabled&&disabledReason?[disabledReason]:[]),
-   ...(reasonBlocker?[reasonBlocker]:[]),
-  ]
+ const activeBlockers=confirmDisabled&&!busy&&blockers
+  ?(Array.isArray(blockers)?blockers:[blockers])
   :[];
  const activeWarningTip=!busy&&!confirmDisabled&&(warningTooltip||decision==='reject')
   ?(warningTooltip||'This records a formal rejection and notifies the requester.')
@@ -46,7 +37,7 @@ export function DecisionModal({title,description,decision='approve',reason='',on
  const resolvedConfirmLabel=confirmLabel||(positive?'Yes, approve':decision==='changes'?'Yes, request changes':'Yes, reject');
  const resolvedLabel=reasonLabel||(requireReason?'Reason (required)':'Note (optional)');
  const showAsterisk=requireReason&&!/\*|\(required\)/i.test(resolvedLabel);
- return <Modal isOpen title={title} onClose={onCancel} preventClose={busy||preventClose} width="max-w-lg" className="decision-modal" footer={<div className="decision-modal__actions"><button type="button" disabled={busy||preventClose} onClick={onCancel}>Cancel</button><ActionBlockerGroup actionLabel={resolvedConfirmLabel} blockers={activeBlockers} busy={busy}><span ref={confirmAnchorRef} className={`inline-flex${confirmDisabled?' cursor-not-allowed':''}`} onMouseEnter={()=>setTipOpen(true)} onMouseLeave={()=>setTipOpen(false)} onFocus={()=>setTipOpen(true)} onBlur={()=>setTipOpen(false)} onClick={()=>{if(blockedByReason&&!busy){setTouched(true);textareaRef.current?.focus();}}}><button type="button" className="decision-modal__confirm disabled:pointer-events-none" data-tone={positive?'approve':'return'} aria-describedby={tipOpen&&activeWarningTip?tipId:undefined} onFocus={()=>setTipOpen(true)} onBlur={()=>setTipOpen(false)} disabled={confirmDisabled} onClick={onConfirm}>{busy?<Loader2 size={17} className="decision-modal__spin" aria-hidden="true"/>:<Check size={17} aria-hidden="true"/>}{busy?'Saving…':resolvedConfirmLabel}</button><FieldValidationTooltip id={tipId} anchorRef={confirmAnchorRef} message={activeWarningTip} open={tipOpen&&Boolean(activeWarningTip)} tone="warning"/></span></ActionBlockerGroup></div>}>
+ return <Modal isOpen title={title} onClose={onCancel} preventClose={busy||preventClose} width="max-w-lg" className="decision-modal" footer={<div className="decision-modal__actions"><button type="button" disabled={busy||preventClose} onClick={onCancel}>Cancel</button><ActionBlockerGroup actionLabel={resolvedConfirmLabel} blockers={activeBlockers} busy={busy}><span ref={confirmAnchorRef} className={`inline-flex${confirmDisabled?' cursor-not-allowed':''}`} onMouseEnter={()=>setTipOpen(true)} onMouseLeave={()=>setTipOpen(false)} onFocus={()=>setTipOpen(true)} onBlur={()=>setTipOpen(false)} onClick={()=>{if(blockedByReason&&!busy){setTouched(true);textareaRef.current?.focus();}}}><button type="button" className="decision-modal__confirm disabled:pointer-events-none" data-tone={positive?'approve':'return'} title={disabled&&disabledReason?disabledReason:undefined} aria-describedby={tipOpen&&activeWarningTip?tipId:undefined} onFocus={()=>setTipOpen(true)} onBlur={()=>setTipOpen(false)} disabled={confirmDisabled} onClick={onConfirm}>{busy?<Loader2 size={17} className="decision-modal__spin" aria-hidden="true"/>:<Check size={17} aria-hidden="true"/>}{busy?'Saving…':resolvedConfirmLabel}</button><FieldValidationTooltip id={tipId} anchorRef={confirmAnchorRef} message={activeWarningTip} open={tipOpen&&Boolean(activeWarningTip)} tone="warning"/></span></ActionBlockerGroup></div>}>
   <div className="decision-modal__intro" data-tone={positive?'approve':'return'}><span className="decision-modal__icon"><Icon size={28} aria-hidden="true"/></span><div>{description}</div></div>
   {onReasonChange&&<div className="decision-modal__reason"><label htmlFor={reasonId}>{resolvedLabel}{showAsterisk&&<span className="text-[var(--eflow-negative-text)]" aria-hidden="true"> *</span>}</label><BoundedTextarea ref={textareaRef} id={reasonId} autoFocus={!positive} value={reason} disabled={busy} aria-required={requireReason||undefined} onBlur={()=>setTouched(true)} onChange={event=>onReasonChange(event.target.value)} rows={3} maxLength={maxReasonLength} error={fieldError||undefined} placeholder={positive?'Add a note if needed.':'Explain what needs to change.'}/></div>}
   {children}

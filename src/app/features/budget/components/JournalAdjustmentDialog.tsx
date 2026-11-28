@@ -6,7 +6,6 @@ import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/Bounde
 import { DateInput } from "../../../components/ui/DateInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { getPhilippineCalendarDate, historicalDateError } from "../../../shared/calendarDates";
 import { diffCentavos, sumCentavos, toCentavos } from "../../../shared/currency";
@@ -182,7 +181,6 @@ export function JournalAdjustmentDialog({
   };
   const delta = diffCentavos(totals.debit, totals.credit);
   const balanced = isBalancedJournalLines(lines);
-  const missingAccount = lines.some((line) => !line.accountCode);
 
   const update = (index: number, patch: Partial<JournalAdjustmentLineInput>) =>
     setLines((current) =>
@@ -290,23 +288,6 @@ export function JournalAdjustmentDialog({
     Boolean(referenceError) ||
     Boolean(memoError) ||
     !balanced;
-
-  const postBlockers = [
-    financialOutcome(key)
-      ? "A previous posting already completed or requires verification."
-      : "",
-    entryDateError,
-    referenceError,
-    memoError,
-    missingAccount ? "Select an account for every journal line." : "",
-    !balanced
-      ? toCentavos(totals.debit) <= 0 && toCentavos(totals.credit) <= 0
-        ? "Enter debit and credit amounts to balance this entry."
-        : toCentavos(totals.debit) !== toCentavos(totals.credit)
-          ? `Debits (${peso.format(totals.debit)}) must equal credits (${peso.format(totals.credit)}). Difference: ${peso.format(Math.abs(delta))}.`
-          : "Each line needs a valid account and a positive debit or credit amount."
-      : "",
-  ];
 
   return (
     <Dialog
@@ -453,7 +434,6 @@ export function JournalAdjustmentDialog({
                 index={index}
                 line={line}
                 accounts={accounts}
-                busy={busy}
                 canRemove={lines.length > 2}
                 touched={Boolean(touchedLines[index])}
                 onTouch={() =>
@@ -497,27 +477,20 @@ export function JournalAdjustmentDialog({
           <Button kind="secondary" size="small" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <ActionBlockerGroup
-            actionLabel="Post balanced entry"
-            blockers={invalid ? postBlockers : []}
-            busy={busy}
-            size="sm"
+          <WorkspaceTooltip
+            content="Posts an immutable correcting entry to the general journal. This cannot be edited or deleted."
+            disabled={invalid}
           >
-            <WorkspaceTooltip
-              content="Posts an immutable correcting entry to the general journal. This cannot be edited or deleted."
+            <Button
+              kind="primary"
+              size="small"
+              loading={busy}
               disabled={invalid}
+              onClick={() => void submit()}
             >
-              <Button
-                kind="primary"
-                size="small"
-                loading={busy}
-                disabled={invalid}
-                onClick={() => void submit()}
-              >
-                Post balanced entry
-              </Button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+              Post balanced entry
+            </Button>
+          </WorkspaceTooltip>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -528,7 +501,6 @@ function JournalLineRow({
   index,
   line,
   accounts,
-  busy,
   canRemove,
   touched,
   onTouch,
@@ -538,7 +510,6 @@ function JournalLineRow({
   index: number;
   line: JournalAdjustmentLineInput;
   accounts: AccountingAccount[];
-  busy: boolean;
   canRemove: boolean;
   touched: boolean;
   onTouch: () => void;
@@ -667,25 +638,17 @@ function JournalLineRow({
         />
       </div>
       <div className="col-span-2 justify-self-end md:col-span-1 md:self-end">
-        <ActionBlockerGroup
-          actionLabel={`Remove line ${index + 1}`}
-          blockers={!canRemove ? "A journal entry requires at least 2 lines." : []}
-          busy={busy}
-          compact
-          size="sm"
-        >
-          <WorkspaceTooltip content={`Remove line ${index + 1}.`} disabled={!canRemove}>
-            <button
-              aria-label={`Remove line ${index + 1}`}
-              type="button"
-              disabled={!canRemove}
-              onClick={onRemove}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-neutral-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
-            >
-              <X size={14} />
-            </button>
-          </WorkspaceTooltip>
-        </ActionBlockerGroup>
+        <WorkspaceTooltip content={`Remove line ${index + 1}.`} disabled={!canRemove}>
+          <button
+            aria-label={`Remove line ${index + 1}`}
+            type="button"
+            disabled={!canRemove}
+            onClick={onRemove}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-neutral-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+          >
+            <X size={14} />
+          </button>
+        </WorkspaceTooltip>
       </div>
     </m.div>
   );

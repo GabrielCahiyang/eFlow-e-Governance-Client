@@ -4,7 +4,6 @@ import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { DateInput } from "../../../components/ui/DateInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { assertActionActor } from "../../../shared/actionActor";
 import { exceedsCentavos, toCentavos } from "../../../shared/currency";
 import { attachmentError } from "../../../shared/fileValidation";
@@ -12,6 +11,7 @@ import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import { isCommandId, withPendingActionLock } from "../../../shared/pendingActionStore";
 import { usePendingAction } from "../../../shared/usePendingAction";
 import { readableUiError } from "../../../shared/userFacingError";
+import { useToast } from "../../../components/ui/Toast";
 import type { PettyCashRequest, TaskFundingContext } from "../types";
 import { requestFunding } from "../selectors/requestFunding";
 import { uploadCashRequestAttachment } from "../services/budgetService";
@@ -46,6 +46,7 @@ export function CashRequestForm({
   onSaved: () => Promise<void>;
   readOnly?: boolean;
 }) {
+  const { toast } = useToast();
   const defaultLineId = correction?.allocationLineId || context.cap?.allocationLineId || context.lines.find((line) => line.available > 0)?.id || context.lines[0]?.id || "";
   const [lineId, setLineId] = useState(defaultLineId);
   const [amount, setAmount] = useState(correction?.requestedAmount || 0);
@@ -108,24 +109,6 @@ export function CashRequestForm({
     !dateIssue;
 
   const submitDisabled = busy || saved || !recovery.ready || (!recovery.value && (readOnly || !canSubmit));
-  const submitBusy = busy || !recovery.ready;
-  const submitBlockers: string[] = [];
-  if (submitDisabled && !submitBusy && !saved && !recovery.value) {
-    if (readOnly) {
-      submitBlockers.push("Cash requests are currently read-only.");
-    } else {
-      if (sourceError) submitBlockers.push(sourceError);
-      if (amountError) submitBlockers.push(amountError);
-      if (context.supportsItemizedCash && !plan.covered) {
-        submitBlockers.push("Selected task funding lines cannot cover this amount.");
-      }
-      if (dateIssue) submitBlockers.push(dateIssue);
-      if (purposeError) submitBlockers.push(purposeError);
-      if (submitBlockers.length === 0) {
-        submitBlockers.push("Complete all required fields before requesting cash.");
-      }
-    }
-  }
 
   const submit = async () => {
     if (!currentUserId || saved || !recovery.ready || inFlight.current || (!recovery.value && (readOnly || !canSubmit))) return;
@@ -139,6 +122,7 @@ export function CashRequestForm({
     let requestId: string | undefined;
     let ownsSavedAttempt = false;
     let confirmed = false;
+    const resubmit = Boolean(correction || recovery.value?.existingId);
     try {
       await withPendingActionLock(actionKey, async () => {
         await assertActionActor(currentUserId);
@@ -166,15 +150,16 @@ export function CashRequestForm({
         await recovery.clear();
       });
       await onSaved();
+      toast(resubmit ? "Cash request resubmitted." : "Cash request submitted.", "success");
     } catch (caught) {
       if (!requestId && ownsSavedAttempt && isDeterministicClearanceRejection(caught)) await recovery.clear().catch(() => {});
-      setError(
-        confirmed
-          ? "The cash request was saved. Reload to see the current record."
-          : isCommandId(requestId)
-            ? "The cash request was recorded. Check the saved action to finish attaching its file."
-            : readableUiError(caught, "The cash request could not be confirmed. Check the saved action before trying again.", "write"),
-      );
+      const msg = confirmed
+        ? "The cash request was saved. Reload to see the current record."
+        : isCommandId(requestId)
+          ? "The cash request was recorded. Check the saved action to finish attaching its file."
+          : readableUiError(caught, "The cash request could not be confirmed. Check the saved action before trying again.", "write");
+      setError(msg);
+      toast(msg, "error");
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -343,27 +328,14 @@ export function CashRequestForm({
       {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-[13px] text-rose-700">{error}</div>}
       <div className="flex justify-end gap-2">
         <button type="button" disabled={busy} onClick={onCancel} className="h-10 rounded-lg border border-neutral-200 px-3 text-[13px]">Cancel</button>
-        <ActionBlockerGroup
-          actionLabel={
-            recovery.value
-              ? "Check saved cash request"
-              : correction
-                ? "Resubmit cash request"
-                : "Request cash"
-          }
-          blockers={submitBlockers}
-          busy={submitBusy}
-          size="md"
+        <button
+          type="button"
+          disabled={submitDisabled}
+          onClick={() => void submit()}
+          className="inline-flex h-10 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-[13px] text-white disabled:opacity-40"
         >
-          <button
-            type="button"
-            disabled={submitDisabled}
-            onClick={() => void submit()}
-            className="inline-flex h-10 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-[13px] text-white disabled:opacity-40"
-          >
-            <Send size={14} /> {saved ? "Cash request saved" : busy ? "Submitting…" : recovery.value ? "Check saved cash request" : correction ? "Resubmit" : "Request cash"}
-          </button>
-        </ActionBlockerGroup>
+          <Send size={14} /> {saved ? "Cash request saved" : busy ? "Submitting…" : recovery.value ? "Check saved cash request" : correction ? "Resubmit" : "Request cash"}
+        </button>
       </div>
     </div>
   );

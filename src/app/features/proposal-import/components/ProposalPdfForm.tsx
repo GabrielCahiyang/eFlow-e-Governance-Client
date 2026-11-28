@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
 import { Button } from '@vibe/core';
 import { Upload } from '@vibe/icons';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import type { ProposalImportOptions } from '../types';
 
 const taskOptions = [
@@ -10,7 +9,7 @@ const taskOptions = [
   { key: 'assignPeople', label: 'Suggest people', hint: 'Match eligible staff to tasks using skills and workload.' },
 ] as const;
 
-export function ProposalPdfForm({ options, onOptionsChange, onStart, allowDocumentOnly = false, hint, busy = false, disabled = false, disabledReason = '', budgetDisabledReason = '' }: {
+export function ProposalPdfForm({ options, onOptionsChange, onStart, allowDocumentOnly = false, hint, busy = false, disabled = false, budgetDisabledReason = '' }: {
   options: ProposalImportOptions;
   onOptionsChange: (options: ProposalImportOptions) => void;
   onStart: (file: File) => void;
@@ -24,12 +23,6 @@ export function ProposalPdfForm({ options, onOptionsChange, onStart, allowDocume
   const id = useId();
   const [file, setFile] = useState<File | null>(null);
   const startDisabled = busy || disabled || !file;
-  const startBlockers = [
-    disabled && !busy
-      ? disabledReason || 'Complete the required schedule settings above before starting import.'
-      : '',
-    !file ? 'Choose or drop a government proposal PDF file before starting import.' : '',
-  ].filter(Boolean);
 
   return <>
     <fieldset disabled={busy || disabled} className="min-w-0 border-0 p-0">
@@ -78,9 +71,7 @@ export function ProposalPdfForm({ options, onOptionsChange, onStart, allowDocume
     </label>
     </fieldset>
     <div className="mt-4 flex justify-end">
-      <ActionBlockerGroup actionLabel="Start import" blockers={startBlockers} busy={busy}>
-        <Button kind="primary" disabled={startDisabled} onClick={() => { if (file) onStart(file); }}>Start import</Button>
-      </ActionBlockerGroup>
+      <Button kind="primary" disabled={startDisabled} onClick={() => { if (file) onStart(file); }}>Start import</Button>
     </div>
   </>;
 }

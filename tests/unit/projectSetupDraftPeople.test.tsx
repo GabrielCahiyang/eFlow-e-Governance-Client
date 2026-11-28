@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   fetchProjectOffices: vi.fn(),
   previewSelection: vi.fn(),
   saveSelection: vi.fn(),
+  saveSelectionWithEditors: vi.fn(),
   selectMembersChecked: vi.fn(),
   flowData: {} as any,
 }));
@@ -35,6 +36,7 @@ vi.mock('../../src/app/features/project-offices', () => ({
 vi.mock('../../src/app/features/project-access', () => ({
   previewSelection: mocks.previewSelection,
   saveSelection: mocks.saveSelection,
+  saveSelectionWithEditors: mocks.saveSelectionWithEditors,
 }));
 vi.mock('../../src/app/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'james' }, userProfile: { id: 'james', role: 'head', org_id: 'ledipo' } }),
@@ -131,6 +133,7 @@ beforeEach(() => {
   });
   mocks.previewSelection.mockResolvedValue({ fingerprint: 'fp-1', removed: [] });
   mocks.saveSelection.mockResolvedValue(undefined);
+  mocks.saveSelectionWithEditors.mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);
@@ -171,4 +174,38 @@ it('saves only the explicitly selected office members in setup (including removi
   const savedUsers = mocks.saveSelection.mock.calls[0][1] as string[];
   expect(savedUsers.sort()).toEqual(['gabriel', 'james', 'kurt']);
   expect(savedUsers).not.toContain('andres');
+}, 30000);
+
+it('reveals Can edit checkbox immediately when selecting a member in Step 06 and saves editors atomically', async () => {
+  render(
+    <ProjectSetupWizard
+      projectId="proj-1"
+      creatorId="james"
+      profiles={profiles}
+      organizations={orgs}
+      onClose={vi.fn()}
+      onFinish={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /06.*Add people/ }));
+  const gabrielBox = await screen.findByLabelText('Include Gabriel Cahiyang') as HTMLInputElement;
+  expect(screen.queryByLabelText('Can edit · Gabriel Cahiyang')).toBeNull();
+
+  // Checking Gabriel immediately shows his Can edit checkbox without saving first
+  fireEvent.click(gabrielBox);
+  const gabrielEditBox = await screen.findByLabelText('Can edit · Gabriel Cahiyang') as HTMLInputElement;
+  fireEvent.click(gabrielEditBox);
+  expect(gabrielEditBox.checked).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: /05.*Review/ }));
+  const continueBtn = await screen.findByRole('button', { name: /Next: Add people/i });
+  await waitFor(() => expect(continueBtn).toBeEnabled());
+  fireEvent.click(continueBtn);
+
+  await waitFor(() => expect(mocks.saveSelectionWithEditors).toHaveBeenCalledTimes(1));
+  const savedUsers = mocks.saveSelectionWithEditors.mock.calls[0][1] as string[];
+  const savedEditors = mocks.saveSelectionWithEditors.mock.calls[0][2] as string[];
+  expect(savedUsers).toContain('gabriel');
+  expect(savedEditors).toEqual(['gabriel']);
 }, 30000);

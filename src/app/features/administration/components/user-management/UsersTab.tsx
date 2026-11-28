@@ -159,8 +159,6 @@ export function UsersTab({
   const handleToggleStatus = async (profile: UserProfile) => {
     if (statusPending.current || !canManageAccountLifecycle(profile)) return;
     statusPending.current = true;
-    lifecycleDraft.pendingRef.current = true;
-    setChangingStatus(true);
     setLifecycleError("");
     try {
       if (
@@ -174,6 +172,8 @@ export function UsersTab({
         }))
       )
         return;
+      lifecycleDraft.pendingRef.current = true;
+      setChangingStatus(true);
       await toggleUserActive(profile.id, !profile.is_active);
       setLifecycleResult(
         `${profile.full_name}: ${profile.is_active ? "Inactive" : "Active"}. Saved.`,

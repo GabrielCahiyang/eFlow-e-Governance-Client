@@ -1,6 +1,8 @@
 import { EmptyState } from '../../../../components/ui/EmptyState';
+import { useToast } from '../../../../components/ui/Toast';
 import { formatManilaDate } from '../../../../shared/calendarDisplay';
-import { useMemo, useState } from "react";
+import { readableUiError } from '../../../../shared/userFacingError';
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCircle2, ExternalLink, Loader2, ShieldAlert, Users } from "lucide-react";
 import type { Employee } from "../../../members";
 import { isActive, type Task } from "../../../tasks";
@@ -24,10 +26,16 @@ export function TeamMemberOperationsPanel({
   subtasks: Subtask[];
   onOpenTask: (task: Task) => void;
 }) {
+  const { toast } = useToast();
   const [replacementTaskId, setReplacementTaskId] = useState("");
   const [replacementId, setReplacementId] = useState("");
   const [moving, setMoving] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  useEffect(() => {
+    setMessage(null);
+    setReplacementTaskId("");
+    setReplacementId("");
+  }, [employee?.id]);
   const activeTasks = useMemo(() => employee ? tasks.filter((task) => isActive(task) && (task.assigneeId === employee.id || task.teamMemberIds?.includes(employee.id))) : [], [employee, tasks]);
   const assignedSubtasks = useMemo(() => employee ? subtasks.filter((subtask) => subtask.assignedToIds.includes(employee.id) && subtask.status !== "completed") : [], [employee, subtasks]);
 
@@ -49,11 +57,15 @@ export function TeamMemberOperationsPanel({
     setMessage(null);
     try {
       const mode = await replaceEmployeeOnTask(task, employee.id, replacement);
-      setMessage({ tone: "success", text: mode === "lead" ? `Task leadership moved to ${replacement.name}.` : `${replacement.name} replaced ${employee.name} as a team member.` });
+      const successText = mode === "lead" ? `Task leadership moved to ${replacement.name}.` : `${replacement.name} replaced ${employee.name} as a team member.`;
+      setMessage({ tone: "success", text: successText });
+      toast(successText, "success");
       setReplacementTaskId("");
       setReplacementId("");
     } catch (error) {
-      setMessage({ tone: "error", text: error instanceof Error ? error.message : "The assignment could not be changed." });
+      const errorText = readableUiError(error, "The assignment could not be changed.", "write");
+      setMessage({ tone: "error", text: errorText });
+      toast(errorText, "error");
     } finally {
       setMoving(false);
     }
@@ -108,7 +120,7 @@ export function TeamMemberOperationsPanel({
             <select value={replacementTaskId} onChange={(event) => { setReplacementTaskId(event.target.value); setMessage(null); }} className="mt-3 h-9 w-full rounded-lg border border-neutral-200 bg-white px-2 text-[12px] outline-none"><option value="">Choose active task…</option>{activeTasks.map((task) => <option key={task.id} value={task.id}>{task.assigneeId === employee.id ? "Change lead" : "Replace member"}: {task.title}</option>)}</select>
             <select value={replacementId} onChange={(event) => setReplacementId(event.target.value)} disabled={!replacementTaskId} className="mt-2 h-9 w-full rounded-lg border border-neutral-200 bg-white px-2 text-[12px] outline-none disabled:opacity-50"><option value="">Choose replacement…</option>{employees.filter((candidate) => candidate.id !== employee.id).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.jobTitle}</option>)}</select>
             <button type="button" onClick={confirmReplacement} disabled={!replacementTaskId || !replacementId || moving} className="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-primary text-[12px] font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40">{moving ? <><Loader2 size={12} className="animate-spin" /> Updating…</> : "Confirm assignment change"}</button>
-            {message && <p className={`mt-2 rounded-lg px-2.5 py-2 text-[12px] leading-4 ${message.tone === "success" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{message.text}</p>}
+            {message && <p role={message.tone === "error" ? "alert" : "status"} className={`mt-2 rounded-lg px-2.5 py-2 text-[12px] leading-4 ${message.tone === "success" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{message.text}</p>}
           </section>
         )}
       </div>

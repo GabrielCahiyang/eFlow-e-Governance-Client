@@ -76,6 +76,7 @@ export function SessionSecurityProvider({
   const logoutStartedRef = useRef(false);
   const [remainingMs, setRemainingMs] = useState(effectiveTimeoutMs);
   const [warningOpen, setWarningOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const warningOpenRef = useRef(false);
   warningOpenRef.current = warningOpen;
 
@@ -123,6 +124,7 @@ export function SessionSecurityProvider({
   const signOutFromWarning = useCallback(async () => {
     if (logoutStartedRef.current) return;
     logoutStartedRef.current = true;
+    setSigningOut(true);
     window.clearTimeout(trailingWriteRef.current);
     clearBrowserSessionActivity(userId);
     clearLogoutNotice();
@@ -131,7 +133,12 @@ export function SessionSecurityProvider({
       at: Date.now(),
       reason: "manual_warning",
     } satisfies SessionMessage);
-    await logout({ silent: true });
+    try {
+      await logout({ silent: true });
+    } catch {
+      logoutStartedRef.current = false;
+      setSigningOut(false);
+    }
   }, [logout, userId]);
 
   const signOutFromRemoteTab = useCallback(async () => {
@@ -145,9 +152,11 @@ export function SessionSecurityProvider({
   useEffect(() => {
     if (!userId || !storageKey) {
       initializedUserRef.current = null;
+      setSigningOut(false);
       return;
     }
     logoutStartedRef.current = false;
+    setSigningOut(false);
 
     if (initializedUserRef.current !== userId) {
       initializedUserRef.current = userId;
@@ -190,6 +199,7 @@ export function SessionSecurityProvider({
     const onKeyboard = (event: KeyboardEvent) => { if (event.isTrusted && !warningOpenRef.current && isMeaningfulKeyboardEvent(event)) recordActivity(); };
     const onNavigation = (event: PopStateEvent) => { if (event.isTrusted) recordActivity(); };
     const check = () => {
+      if (logoutStartedRef.current) return;
       const state = getInactivityState(
         lastActivityRef.current,
         Date.now(),
@@ -242,6 +252,7 @@ export function SessionSecurityProvider({
           remainingMs={remainingMs}
           warningLeadMs={effectiveWarningLeadMs}
           timeoutMinutes={effectiveTimeoutMinutes}
+          signingOut={signingOut}
           onStaySignedIn={() => recordActivity(true)}
           onSignOut={() => void signOutFromWarning()}
         />

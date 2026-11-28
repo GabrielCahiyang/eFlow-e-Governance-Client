@@ -13,7 +13,7 @@ import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
 import { requestNavigation } from '../../../shared/navigationGuard';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
+import { useToast } from '../../../components/ui/Toast';
 import type { UserProfile } from '../../../types';
 import type { Task } from '../../tasks';
 import { selectProjectOfficeMembersChecked } from '../services/projectOfficeService';
@@ -85,9 +85,13 @@ export function OfficeMembersEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const diff = membershipDiff(baseline, selected);
+  const effectiveSelected =
+    projectLeadId && !selected.includes(projectLeadId) && profiles.some((p) => p.id === projectLeadId)
+      ? [...selected, projectLeadId]
+      : selected;
+  const diff = membershipDiff(baseline, effectiveSelected);
   const blockers = removalWork(office, diff.removed, tasks);
-  const nextEditors = editors.filter((id) => selected.includes(id));
+  const nextEditors = editors.filter((id) => effectiveSelected.includes(id) && id !== actorId);
   const editDiff = membershipDiff(editorBaseline, nextEditors);
   const editingChanged = !!(editDiff.added.length + editDiff.removed.length);
   const changed = !!(diff.added.length + diff.removed.length) || editingChanged;
@@ -112,6 +116,7 @@ export function OfficeMembersEditor({
   const authority = useRef({ actorId, disabledReason });
   authority.current = { actorId, disabledReason };
   const confirmation = useConfirmation();
+  const { toast } = useToast();
 
   const people = profiles
     .filter(
@@ -129,7 +134,9 @@ export function OfficeMembersEditor({
       await onSaved();
       onCancel();
     } catch {
-      setError('Project team saved. Refresh failed; retry loading without saving again.');
+      const msg = 'Project team saved. Refresh failed; retry loading without saving again.';
+      setError(msg);
+      toast(msg, 'warning');
     }
   };
 
@@ -150,7 +157,7 @@ export function OfficeMembersEditor({
           'The project team changed. Close and reopen Add people to review the current team. Your changes have not been saved.',
         );
       }
-      const impact: SelectionImpact | null = reviewed || editingChanged ? await previewSelection(office.id, selected) : null;
+      const impact: SelectionImpact | null = reviewed || editingChanged ? await previewSelection(office.id, effectiveSelected) : null;
       if (editingChanged && !impact) {
         throw new Error('Editing access is unavailable until the project access update is installed.');
       }
@@ -216,7 +223,7 @@ export function OfficeMembersEditor({
       if (!savedRequest.current) {
         savedRequest.current = {
           id: crypto.randomUUID(),
-          users: [...selected],
+          users: [...effectiveSelected],
           expected: [...checked],
           editors: editingChanged ? [...nextEditors] : undefined,
           fingerprint: impact?.fingerprint,
@@ -231,12 +238,15 @@ export function OfficeMembersEditor({
         await selectProjectOfficeMembersChecked(office.id, request.users, request.expected, request.id);
       }
       setSaved(true);
-      setBaseline(selected);
+      setBaseline(effectiveSelected);
       setEditorBaseline(nextEditors);
       guard.markClean();
+      toast('Project team saved.', 'success');
       await refreshAfterSave();
     } catch (e) {
-      setError(projectOfficeError(e, 'Could not save the project team.'));
+      const msg = projectOfficeError(e, 'Could not save the project team.');
+      setError(msg);
+      toast(msg, 'error');
     } finally {
       guard.pendingRef.current = false;
       setBusy(false);
@@ -281,7 +291,9 @@ export function OfficeMembersEditor({
         else onCancel();
       }}
     >
-      <p className="po-help">Select office members to join this project. Save changes before granting edit access.</p>
+      <p className="po-help">
+        Select office members to join this project and check Can edit to grant project editing access.
+      </p>
       {disabledReason && <p role="status">{disabledReason}</p>}
       <label className="po-search-field">
         <Search size={16} aria-hidden="true" />
@@ -301,8 +313,7 @@ export function OfficeMembersEditor({
           <span>Editing access</span>
         </div>
         {people.map((p) => {
-          const included = selected.includes(p.id);
-          const onProjectTeam = included && baseline.includes(p.id) && initial.includes(p.id);
+          const included = effectiveSelected.includes(p.id);
           const officeHead = p.id === actorId;
           const memberLoad = officeWorkload.byUserId.get(p.id);
           return (
@@ -311,7 +322,7 @@ export function OfficeMembersEditor({
                 <input
                   type="checkbox"
                   aria-label={`Include ${p.full_name}`}
-                  checked={included || p.id === projectLeadId}
+                  checked={included}
                   disabled={locked || p.id === projectLeadId || !p.is_active}
                   onChange={(e) => {
                     const checked = e.target.checked;
@@ -338,18 +349,21 @@ export function OfficeMembersEditor({
                 {memberLoad ? (
                   <WorkloadStatusTag
                     tier={memberLoad.tier}
-                    loadPoints={memberLoad.loadPoints}
+                    utilizationPercent={memberLoad.utilizationPercent}
                     compact
+                    showPercent
                     onClick={() => setInspectUserId(p.id)}
-                    title={`Inspect ${p.full_name}'s workload breakdown`}
+                    title={`View ${p.full_name}'s workload (${memberLoad.utilizationPercent}% capacity)`}
                   />
+                ) : officeWorkload.loading ? (
+                  <span className="po-member-edit-head">Loading…</span>
                 ) : (
                   <span className="po-member-edit-head" aria-hidden="true">
                     —
                   </span>
                 )}
               </div>
-              {onProjectTeam ? (
+              {included ? (
                 officeHead ? (
                   <span className="po-member-edit-head">Office Head</span>
                 ) : (
@@ -361,7 +375,9 @@ export function OfficeMembersEditor({
                       disabled={locked}
                       onChange={(e) => {
                         const checked = e.target.checked;
-                        setEditors((ids) => (checked ? [...ids, p.id] : ids.filter((id) => id !== p.id)));
+                        setEditors((ids) =>
+                          checked ? (ids.includes(p.id) ? ids : [...ids, p.id]) : ids.filter((id) => id !== p.id),
+                        );
                       }}
                     />
                     <span>Can edit</span>
@@ -398,7 +414,7 @@ export function OfficeMembersEditor({
                   className="wl-alt-card__btn"
                   onClick={() => setInspectUserId(member.userId)}
                 >
-                  View {member.fullName.split(' ')[0]}&apos;s load ({member.loadPoints.toFixed(1)} pts)
+                  View {member.fullName.split(' ')[0]} ({member.utilizationPercent}%)
                 </button>
               ))}
             </div>
@@ -453,34 +469,16 @@ export function OfficeMembersEditor({
               <button type="button" disabled={busy} onClick={() => void refreshAfterSave()}>
                 Retry loading
               </button>
-            ) : (() => {
-              const saveTeamDisabled = busy || !changed || !!disabledReason || (!reviewed && blockers.length > 0);
-              const saveTeamBlockers = [
-                disabledReason,
-                !reviewed && blockers.length > 0
-                  ? `Reassign ${blockers.length} active ${blockers.length === 1 ? 'task' : 'tasks'} before removing members.`
-                  : '',
-                !changed
-                  ? 'Select or update at least one team member or editing permission before saving.'
-                  : '',
-              ].filter(Boolean);
-              return (
-                <ActionBlockerGroup
-                  actionLabel="Save project team"
-                  blockers={saveTeamBlockers}
-                  busy={busy}
-                >
-                  <button
-                    type="button"
-                    className="po-primary"
-                    disabled={saveTeamDisabled}
-                    onClick={() => void save()}
-                  >
-                    {busy ? 'Saving…' : 'Save project team'}
-                  </button>
-                </ActionBlockerGroup>
-              );
-            })()}
+            ) : (
+              <button
+                type="button"
+                className="po-primary"
+                disabled={busy || !changed || !!disabledReason || (!reviewed && blockers.length > 0)}
+                onClick={() => void save()}
+              >
+                {busy ? 'Saving…' : 'Save project team'}
+              </button>
+            )}
           </div>
         )}
       </footer>

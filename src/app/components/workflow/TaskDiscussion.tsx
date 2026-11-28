@@ -1,4 +1,3 @@
-import { ActionBlockerGroup } from "../ui/action-blockers";
 import { WorkspaceTooltip } from "../ui/workspace/WorkspaceTooltip";
 import { EmptyState } from '../ui/EmptyState';
 import { Button } from '../ui/button';
@@ -76,7 +75,6 @@ export function TaskDiscussion({
   const canModerate = userProfile?.role === "head";
 
   const MIN_MODERATION_REASON = 5;
-  const trimmedReason = reason.trim();
   const reasonError = textLengthError(reason, "Reason", {
     required: true,
     min: MIN_MODERATION_REASON,
@@ -84,12 +82,6 @@ export function TaskDiscussion({
   });
   const visibleReasonError = (reasonTouched || reason.length > 0) && reasonError ? reasonError : undefined;
   const removeDisabled = removing || Boolean(reasonError);
-  const removeBlocker =
-    !trimmedReason
-      ? `Enter a removal reason (at least ${MIN_MODERATION_REASON} characters) before removing.`
-      : trimmedReason.length < MIN_MODERATION_REASON
-        ? `Reason must be at least ${MIN_MODERATION_REASON} characters (${MIN_MODERATION_REASON - trimmedReason.length} more needed).`
-        : reasonError;
 
   const sendDisabled = !draft.trim() || sending;
 
@@ -218,23 +210,14 @@ export function TaskDiscussion({
                 className="resize-none rounded-lg border border-neutral-200 px-3 py-2 text-[12.5px] font-normal text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-400 focus:ring-1 focus:ring-neutral-200"
               />
             </div>
-            <ActionBlockerGroup
-              actionLabel="Send comment"
-              blockers={!draft.trim() ? "Enter a comment before sending." : []}
-              busy={sending}
-              compact
-              size="sm"
-              className="shrink-0"
+            <button
+              type="button"
+              onClick={send}
+              disabled={sendDisabled}
+              className="h-9 px-3 rounded-lg bg-neutral-900 text-white text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-800 shrink-0"
             >
-              <button
-                type="button"
-                onClick={send}
-                disabled={sendDisabled}
-                className="h-9 px-3 rounded-lg bg-neutral-900 text-white text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-800 shrink-0"
-              >
-                <Send size={13} /> Send
-              </button>
-            </ActionBlockerGroup>
+              <Send size={13} /> Send
+            </button>
           </div>
         </div>
       ) : (
@@ -278,21 +261,14 @@ export function TaskDiscussion({
           <Button variant="outline" type="button" onClick={closeModeration} disabled={removing}>
             Cancel
           </Button>
-          <ActionBlockerGroup
-            actionLabel="Remove comment"
-            blockers={removeDisabled ? removeBlocker : []}
-            busy={removing}
-            size="md"
+          <WorkspaceTooltip
+            content="Removes this comment from the discussion while keeping its record in the audit log."
+            disabled={removeDisabled}
           >
-            <WorkspaceTooltip
-              content="Removes this comment from the discussion while keeping its record in the audit log."
-              disabled={removeDisabled}
-            >
-              <Button variant="destructive" type="submit" pending={removing} disabled={removeDisabled}>
-                Remove comment
-              </Button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+            <Button variant="destructive" type="submit" pending={removing} disabled={removeDisabled}>
+              Remove comment
+            </Button>
+          </WorkspaceTooltip>
         </div>
       </form>
     </FeatureDialog>}

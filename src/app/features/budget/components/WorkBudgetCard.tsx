@@ -42,6 +42,8 @@ import {
 } from "../services/workCashAssignmentService";
 import { readableUiError } from "../../../shared/userFacingError";
 import { sumCentavos } from "../../../shared/currency";
+import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 
 interface WorkBudgetCardProps {
   task: Task;
@@ -80,6 +82,8 @@ export function WorkBudgetCard({
   authorityPending = false,
 }: WorkBudgetCardProps) {
   const { userProfile } = useAuth();
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const orgId =
     task.orgId || userProfile?.org_id || userProfile?.departmentId || "";
   const [fundingYear,setFundingYear]=useState(getCurrentFiscalYear());
@@ -306,6 +310,12 @@ export function WorkBudgetCard({
   };
   const handleRecallAssignment = async (assignment: WorkCashAssignment) => {
     if (assignmentActionBusy) return;
+    const ok = await confirmation.confirm({
+      title: "Return unused cash?",
+      description: `Return ${peso.format(assignment.unspentAmount)} in unused cash from ${assignment.subtaskId ? assignment.subtaskTitle || "this subtask" : task.title} back to the unassigned cash pool.`,
+      actionLabel: "Return unused",
+    });
+    if (!ok) return;
     setAssignmentActionBusy(assignment.id);
     setAssignmentActionError("");
     try {
@@ -316,16 +326,28 @@ export function WorkBudgetCard({
         reason: "Returned unspent cash back to unassigned cash pool",
       });
       await refresh();
+      toast("Unused cash returned to pool.", "success");
     } catch (caught) {
-      setAssignmentActionError(
-        readableUiError(caught, "Could not return unspent cash to the pool.", "write"),
-      );
+      const msg = readableUiError(caught, "Could not return unspent cash to the pool.", "write");
+      setAssignmentActionError(msg);
+      toast(msg, "error");
     } finally {
       setAssignmentActionBusy("");
     }
   };
   const handleSubmitAssignmentClearance = async (assignment: WorkCashAssignment) => {
     if (assignmentActionBusy) return;
+    const ok = await confirmation.confirm({
+      title: assignment.receipts.length > 0 ? "Submit receipts to Accounting?" : "Return unused cash?",
+      description:
+        assignment.receipts.length > 0
+          ? assignment.unspentAmount > 0
+            ? `Submit logged receipts to Accounting and return ${peso.format(assignment.unspentAmount)} in unused cash to the pool.`
+            : "Submit logged receipts to Accounting for review."
+          : `Return ${peso.format(assignment.unspentAmount)} in unused cash to the pool with ₱0.00 spent.`,
+      actionLabel: assignment.receipts.length > 0 ? "Submit to Accounting" : "Return unused",
+    });
+    if (!ok) return;
     setAssignmentActionBusy(`submit:${assignment.id}`);
     setAssignmentActionError("");
     try {
@@ -334,10 +356,11 @@ export function WorkBudgetCard({
         subtaskId: assignment.subtaskId ?? null,
       });
       await refresh();
+      toast("Clearance submitted to Accounting.", "success");
     } catch (caught) {
-      setAssignmentActionError(
-        readableUiError(caught, "Could not submit receipts to Accounting.", "write"),
-      );
+      const msg = readableUiError(caught, "Could not submit receipts to Accounting.", "write");
+      setAssignmentActionError(msg);
+      toast(msg, "error");
     } finally {
       setAssignmentActionBusy("");
     }
@@ -348,6 +371,13 @@ export function WorkBudgetCard({
     filePath: string,
   ) => {
     if (assignmentActionBusy) return;
+    const ok = await confirmation.confirm({
+      title: "Remove receipt?",
+      description: "This removes the receipt and its uploaded file from this assignment.",
+      actionLabel: "Remove receipt",
+      danger: true,
+    });
+    if (!ok) return;
     setAssignmentActionBusy(receiptId);
     setAssignmentActionError("");
     try {
@@ -359,10 +389,11 @@ export function WorkBudgetCard({
         subtaskId: assignment.subtaskId,
       });
       await refresh();
+      toast("Receipt removed.", "success");
     } catch (caught) {
-      setAssignmentActionError(
-        readableUiError(caught, "Could not remove this receipt.", "write"),
-      );
+      const msg = readableUiError(caught, "Could not remove this receipt.", "write");
+      setAssignmentActionError(msg);
+      toast(msg, "error");
     } finally {
       setAssignmentActionBusy("");
     }
@@ -643,9 +674,9 @@ export function WorkBudgetCard({
                             );
                             window.open(url, "_blank", "noopener,noreferrer");
                           } catch (caught) {
-                            setAssignmentActionError(
-                              readableUiError(caught, "Could not open receipt file.", "read"),
-                            );
+                            const msg = readableUiError(caught, "Could not open receipt file.", "read");
+                            setAssignmentActionError(msg);
+                            toast(msg, "error");
                           }
                         }}
                         className="inline-flex items-center gap-1 hover:underline"
@@ -659,7 +690,7 @@ export function WorkBudgetCard({
                         <button
                           type="button"
                           aria-label={`Remove receipt ${rcpt.vendor}`}
-                          disabled={assignmentActionBusy === rcpt.id}
+                          disabled={Boolean(assignmentActionBusy)}
                           onClick={() =>
                             void handleDeleteAssignmentReceipt(
                               assignment,
@@ -667,7 +698,7 @@ export function WorkBudgetCard({
                               rcpt.filePath,
                             )
                           }
-                          className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
                         >
                           <Trash2 size={10} aria-hidden="true" />
                         </button>
@@ -1273,6 +1304,7 @@ export function WorkBudgetCard({
           }}
         />
       )}
+      {confirmation.dialog}
     </div>
   );
 }

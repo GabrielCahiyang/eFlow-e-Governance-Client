@@ -1,6 +1,5 @@
 import { useId, useMemo, useState } from 'react';
 import { Modal } from '../../../components/ui/Modal';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { DateInput } from '../../../components/ui/DateInput';
 import { DecisionModal } from '../../../components/ui/DecisionModal';
@@ -394,7 +393,6 @@ export function OfficeCashDialog({
             ? 'Return unused cash'
             : actionLabels[action];
   const submitDisabled = busy || uploading || (!pending && !valid);
-  const submitBlocked = submitDisabled && !busy && !uploading ? submitBlockedReason : '';
   const submitWarningTip =
     !submitDisabled && action === 'cancel'
       ? 'Permanently cancels this petty cash request. This cannot be undone.'
@@ -422,24 +420,18 @@ export function OfficeCashDialog({
           <button type="button" disabled={lock} onClick={onClose}>
             Cancel
           </button>
-          <ActionBlockerGroup
-            actionLabel={primaryLabel}
-            blockers={submitBlocked}
-            busy={busy || uploading}
-          >
-            <WorkspaceTooltip content={submitWarningTip} disabled={!submitWarningTip}>
-              <span className="inline-flex">
-                <button
-                  type="button"
-                  className="opc-primary"
-                  disabled={submitDisabled}
-                  onClick={submit}
-                >
-                  {primaryLabel}
-                </button>
-              </span>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+          <WorkspaceTooltip content={submitWarningTip} disabled={!submitWarningTip}>
+            <span className="inline-flex">
+              <button
+                type="button"
+                className="opc-primary"
+                disabled={submitDisabled}
+                onClick={submit}
+              >
+                {primaryLabel}
+              </button>
+            </span>
+          </WorkspaceTooltip>
         </div>
       }
     >

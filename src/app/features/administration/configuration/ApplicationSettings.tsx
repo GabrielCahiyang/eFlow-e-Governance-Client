@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Building2, CalendarClock, Clock3, Globe, Info, MailCheck, RotateCcw } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { Button } from "../../../components/ui/button";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
+import { useToast } from "../../../components/ui/Toast";
 import { WorkspaceHeader } from "../../../components/ui/workspace";
 import {
   formatMinutesDuration,
@@ -62,6 +63,7 @@ export function ApplicationSettings({ embedded = false }: { embedded?: boolean }
 }
 
 function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: boolean }) {
+  const { toast } = useToast();
   const {
     saved,
     form,
@@ -78,6 +80,21 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     save,
     resetDraft,
   } = useApplicationSettingsForm(canManage);
+
+  const wasPendingRef = useRef(false);
+  useEffect(() => {
+    if (pending) {
+      wasPendingRef.current = true;
+      return;
+    }
+    if (!wasPendingRef.current) return;
+    wasPendingRef.current = false;
+    if (receipt) {
+      toast("General settings saved.", "success");
+    } else if (error) {
+      toast(error, "error");
+    }
+  }, [pending, receipt, error, toast]);
 
   const [focusedField, setFocusedField] = useState<ValidatedFieldKey | null>(null);
   const [touched, setTouched] = useState<Partial<Record<ValidatedFieldKey, boolean>>>({});

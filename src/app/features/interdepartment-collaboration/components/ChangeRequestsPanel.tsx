@@ -3,7 +3,6 @@ import { Button, Label } from "@vibe/core";
 import { AlertTriangle, Check, Plus } from "lucide-react";
 import type { Organization, UserProfile } from "../../../types";
 import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/BoundedInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
 import type {
@@ -43,6 +42,10 @@ export function ChangeRequestsPanel({
   const [targetKeyTouched, setTargetKeyTouched] = React.useState(false);
   const [reasonTouched, setReasonTouched] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [resolving, setResolving] = React.useState<{
+    id: string;
+    status: "accepted" | "rejected" | "withdrawn";
+  } | null>(null);
   const targetTypeId = React.useId();
   const targetKeyId = React.useId();
   const reasonId = React.useId();
@@ -57,9 +60,9 @@ export function ChangeRequestsPanel({
   });
   const visibleTargetKeyError = targetKeyTouched ? rawTargetKeyError : "";
   const visibleReasonError = reasonTouched || reason.length > 0 ? rawReasonError : "";
-  const submitBlockers = [rawTargetKeyError, rawReasonError];
 
   const submit = async () => {
+    if (busy) return;
     setTargetKeyTouched(true);
     setReasonTouched(true);
     if (rawTargetKeyError || rawReasonError) return;
@@ -70,8 +73,27 @@ export function ChangeRequestsPanel({
       setReason("");
       setTargetKeyTouched(false);
       setReasonTouched(false);
+    } catch {
+      // Preserve form inputs when creation fails; parent surfaces error toast.
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resolve = async (
+    id: string,
+    status: "accepted" | "rejected" | "withdrawn",
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    setResolving({ id, status });
+    try {
+      await onResolve(id, status);
+    } catch {
+      // Parent surfaces error toast.
+    } finally {
+      setBusy(false);
+      setResolving(null);
     }
   };
 
@@ -88,6 +110,7 @@ export function ChangeRequestsPanel({
           {canRequest && !creating && (
             <Button
               size="small"
+              disabled={busy}
               onClick={() => setCreating(true)}
             >
               <Plus size={14} className="mr-1.5" />
@@ -165,6 +188,7 @@ export function ChangeRequestsPanel({
               <Button
                 kind="tertiary"
                 size="small"
+                disabled={busy}
                 onClick={() => {
                   setCreating(false);
                   setTargetKeyTouched(false);
@@ -173,20 +197,13 @@ export function ChangeRequestsPanel({
               >
                 Cancel
               </Button>
-              <ActionBlockerGroup
-                actionLabel="Submit requirement"
-                blockers={submitBlockers}
-                busy={busy}
-                size="sm"
+              <Button
+                size="small"
+                disabled={Boolean(rawTargetKeyError || rawReasonError) || busy}
+                onClick={() => void submit()}
               >
-                <Button
-                  size="small"
-                  disabled={Boolean(rawTargetKeyError || rawReasonError) || busy}
-                  onClick={() => void submit()}
-                >
-                  {busy ? "Submitting…" : "Submit requirement"}
-                </Button>
-              </ActionBlockerGroup>
+                {busy ? "Submitting…" : "Submit requirement"}
+              </Button>
             </div>
           </div>
         )}
@@ -261,16 +278,22 @@ export function ChangeRequestsPanel({
                       <Button
                         kind="secondary"
                         size="small"
-                        onClick={() => void onResolve(request.id, "accepted")}
+                        disabled={busy}
+                        onClick={() => void resolve(request.id, "accepted")}
                       >
-                        Accept
+                        {resolving?.id === request.id && resolving.status === "accepted"
+                          ? "Accepting…"
+                          : "Accept"}
                       </Button>
                       <Button
                         kind="tertiary"
                         size="small"
-                        onClick={() => void onResolve(request.id, "rejected")}
+                        disabled={busy}
+                        onClick={() => void resolve(request.id, "rejected")}
                       >
-                        Reject
+                        {resolving?.id === request.id && resolving.status === "rejected"
+                          ? "Rejecting…"
+                          : "Reject"}
                       </Button>
                     </div>
                   )}

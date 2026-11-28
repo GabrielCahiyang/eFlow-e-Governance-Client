@@ -1,8 +1,8 @@
 .eflow-live-banner-stack {
   position: fixed;
-  top: 64px;
+  top: 72px;
   right: 16px;
-  z-index: calc(var(--eflow-layer-toast, 600) + 5);
+  z-index: calc(var(--eflow-layer-toast, 12000) - 10);
   display: flex;
   flex-direction: column;
   gap: 10px;

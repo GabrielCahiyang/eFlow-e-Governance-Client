@@ -1,8 +1,8 @@
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
+import { readableUiError } from '../../../shared/userFacingError';
 import { useState } from "react";
 import { CheckCircle2, RotateCcw } from "lucide-react";
 import { DecisionModal } from '../../../components/ui/DecisionModal';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { verifyTask } from "../../../services/taskService";
 import { useAuth } from "../../../contexts/AuthContext";
@@ -62,24 +62,6 @@ function TaskReviewDecisionForm({
         ? "Checking cash clearance before approval can proceed…"
         : "";
 
-  const approveTriggerBlockers = [
-    attempted !== undefined
-      ? "Verify the previous review attempt using Check current decision first."
-      : "",
-    mode !== 'idle'
-      ? "Finish or cancel the open review confirmation dialog first."
-      : "",
-  ];
-
-  const rejectTriggerBlockers = [
-    attempted !== undefined
-      ? "Verify the previous review attempt using Check current decision first."
-      : "",
-    mode !== 'idle'
-      ? "Finish or cancel the open review confirmation dialog first."
-      : "",
-  ];
-
   async function confirmed(approve: boolean) {
     const clearance = approve ? await fetchWorkFinancialClearance(taskId).catch(() => undefined) : undefined;
     toast(approve ? clearance?.completed ? 'Task approved and completed.' : clearance?.cashOutstanding
@@ -136,7 +118,7 @@ function TaskReviewDecisionForm({
       } catch (error) { failure = error; }
       const state = await readTaskReviewDecision(taskId, submission.id, user.id, approve);
       if (state === 'saved') { await confirmed(approve); return; }
-      if (state === 'pending' && isCashCompletionError(failure)) { setAttempted(undefined); throw failure; }
+      if (state === 'pending' && failure) { setAttempted(undefined); throw failure; }
       throw new Error('The decision could not be confirmed. Check the current decision before trying again.');
     } catch (error) {
       if (approve && isCashCompletionError(error)) {
@@ -144,7 +126,7 @@ function TaskReviewDecisionForm({
         await cash.refresh();
         toast("Approval is blocked by unresolved cash. See Cash clearance for the request and next steps.", "error");
       } else {
-        const message = error instanceof Error ? error.message : "Failed to submit review.";
+        const message = readableUiError(error, "Failed to submit review.", "write");
         setDecisionError(message);
         toast(message, "error");
       }
@@ -165,36 +147,22 @@ function TaskReviewDecisionForm({
         onOpenFinancialReview={onOpenFinancialReview}
       />
       <div className="flex items-center gap-2">
-        <ActionBlockerGroup
-          actionLabel="Approve work"
-          blockers={approveTriggerDisabled ? approveTriggerBlockers : []}
-          busy={busy || cash.loading}
-          className="flex-1"
+        <button
+          type="button"
+          onClick={() => setMode("approve")}
+          disabled={approveTriggerDisabled}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2 text-[12.5px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 disabled:pointer-events-none"
         >
-          <button
-            type="button"
-            onClick={() => setMode("approve")}
-            disabled={approveTriggerDisabled}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2 text-[12.5px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 disabled:pointer-events-none"
-          >
-            <CheckCircle2 size={14} /> Approve work
-          </button>
-        </ActionBlockerGroup>
-        <ActionBlockerGroup
-          actionLabel="Request changes"
-          blockers={rejectTriggerDisabled ? rejectTriggerBlockers : []}
-          busy={busy}
-          className="flex-1"
+          <CheckCircle2 size={14} /> Approve work
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("reject")}
+          disabled={rejectTriggerDisabled}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 py-2 text-[12.5px] font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-40 disabled:pointer-events-none"
         >
-          <button
-            type="button"
-            onClick={() => setMode("reject")}
-            disabled={rejectTriggerDisabled}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 py-2 text-[12.5px] font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-40 disabled:pointer-events-none"
-          >
-            <RotateCcw size={14} /> Request changes
-          </button>
-        </ActionBlockerGroup>
+          <RotateCcw size={14} /> Request changes
+        </button>
       </div>
       {attempted!==undefined&&decisionError&&<div role="alert"><p>{decisionError}</p><button type="button" disabled={busy} onClick={()=>void checkDecision()}>Check current decision</button></div>}
       {mode!=='idle'&&attempted===undefined&&(

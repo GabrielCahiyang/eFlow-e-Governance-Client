@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/button';
 import { DeadlineBadge } from '../../../components/ui/DeadlineBadge';
 import { FormField, TextInput } from '../../../components/ui/FormField';
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
+import { useToast } from '../../../components/ui/Toast';
 import { getPhilippineCalendarDate, isCalendarDate } from '../../../shared/calendarDates';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
 import { usePlanningEditor } from '../../../shared/usePlanningEditor';
@@ -61,6 +62,7 @@ export interface WorkNodeTimelineCellProps {
 }
 
 export function WorkNodeTimelineCell({ node, snapshot, context, controller, parentStartDate, disabled = false }: WorkNodeTimelineCellProps) {
+  const { toast } = useToast();
   const trigger = useRef<HTMLButtonElement>(null);
   const focusAfterSave = useRef(false);
   const [confirming, setConfirming] = useState(false);
@@ -203,6 +205,7 @@ export function WorkNodeTimelineCell({ node, snapshot, context, controller, pare
                   await controller.save(request);
                 }
                 focusAfterSave.current = true;
+                toast('Dates saved.', 'success');
               }, 'Dates saved.');
             }}
           >

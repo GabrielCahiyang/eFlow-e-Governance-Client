@@ -76,7 +76,7 @@
   --eflow-layer-popover: 400;
   --eflow-layer-confirmation: 500;
   --eflow-layer-confirmation-picker: 510;
-  --eflow-layer-toast: 600;
+  --eflow-layer-toast: 12000;
 }
 .dark {
   --eflow-canvas: #0a1028;

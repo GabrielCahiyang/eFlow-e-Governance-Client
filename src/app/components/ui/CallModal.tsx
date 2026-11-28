@@ -1,6 +1,6 @@
 import { WorkspaceTooltip } from "./workspace/WorkspaceTooltip";
 import { useEffect, useRef, useState } from "react";
-import { PhoneOff, Mic, MicOff, Video, VideoOff } from "lucide-react";
+import { AlertCircle, PhoneOff, Mic, MicOff, Video, VideoOff } from "lucide-react";
 import {
   ActiveCall,
   WebRTCSession,
@@ -8,6 +8,8 @@ import {
   answerCall,
   endCall,
 } from "../../services/callService";
+import { useToast } from "./Toast";
+import { readableUiError } from "../../shared/userFacingError";
 
 export function CallModal({
   call,
@@ -18,42 +20,82 @@ export function CallModal({
   isCaller: boolean;
   onClose: () => void;
 }) {
+  const { toast } = useToast();
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const sessionRef = useRef<WebRTCSession | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const closedRef = useRef(false);
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [callError, setCallError] = useState("");
+
+  const closeCall = () => {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    localStreamRef.current = null;
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    if (session) {
+      session.hangup();
+    } else {
+      void endCall(call.id).catch(() => {});
+      onClose();
+    }
+  };
 
   useEffect(() => {
-    let localStream: MediaStream;
+    let active = true;
+    closedRef.current = false;
 
     const setup = async () => {
-      localStream = await getLocalMedia(call.callType);
-      if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
+      try {
+        const localStream = await getLocalMedia(call.callType);
+        if (!active) {
+          localStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = localStream;
+        if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
 
-      const session = new WebRTCSession(call.id, isCaller);
-      sessionRef.current = session;
-      session.onRemoteStream = (stream) => {
-        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
-        setConnected(true);
-      };
-      session.onHangup = () => {
-        endCall(call.id);
-        onClose();
-      };
+        const session = new WebRTCSession(call.id, isCaller);
+        sessionRef.current = session;
+        session.onRemoteStream = (stream) => {
+          if (!active) return;
+          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+          setConnected(true);
+        };
+        session.onHangup = () => {
+          void endCall(call.id).catch(() => {});
+          if (active) onClose();
+        };
 
-      await session.start(localStream);
-      if (!isCaller) await answerCall(call.id);
+        await session.start(localStream);
+        if (!isCaller) await answerCall(call.id);
+      } catch (reason) {
+        if (!active) return;
+        const message = readableUiError(
+          reason,
+          "Could not start the call. Check microphone or camera permissions and try again.",
+          "write",
+        );
+        setCallError(message);
+        toast(message, "error");
+      }
     };
 
-    setup();
+    void setup();
 
     return () => {
-      localStream?.getTracks().forEach((t) => t.stop());
+      active = false;
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
       sessionRef.current?.hangup();
+      sessionRef.current = null;
     };
-  }, [call.id]);
+  }, [call.id, call.callType, isCaller, onClose, toast]);
 
   const toggleMute = () => {
     const stream = localVideoRef.current?.srcObject as MediaStream;
@@ -70,7 +112,7 @@ export function CallModal({
   const otherPersonName = isCaller ? call.calleeName : call.callerName;
 
   return (
-    <div className="fixed inset-0 bg-neutral-900 z-[100] flex flex-col items-center justify-center">
+    <div className="fixed inset-0 bg-neutral-900 z-[9500] flex flex-col items-center justify-center">
       {call.callType === "video" ? (
         <>
           <video
@@ -96,32 +138,61 @@ export function CallModal({
         </div>
       )}
 
-      <div className="absolute top-8 text-white text-center">
+      <div className="absolute top-8 text-white text-center px-4">
         <div className="text-[16px] font-medium">{otherPersonName}</div>
-        <div className="text-[12px] text-white/60">{connected ? "Connected" : "Connecting\u2026"}</div>
+        <div className="text-[12px] text-white/60">
+          {callError ? "Call failed" : connected ? "Connected" : "Connecting\u2026"}
+        </div>
       </div>
 
+      {callError && (
+        <div
+          role="alert"
+          className="relative z-10 mt-6 mx-4 max-w-md rounded-xl border border-red-400/40 bg-red-950/90 px-4 py-3 text-center text-[13px] text-red-100 shadow-lg"
+        >
+          <div className="flex items-center justify-center gap-2 font-semibold text-white mb-1">
+            <AlertCircle size={16} aria-hidden="true" />
+            Unable to connect call
+          </div>
+          <p className="m-0 text-red-100/90">{callError}</p>
+        </div>
+      )}
+
       <div className="absolute bottom-8 flex items-center gap-4">
-        <WorkspaceTooltip content={muted ? "Unmute microphone" : "Mute microphone"}><button aria-label={muted ? "Unmute microphone" : "Mute microphone"}
-          onClick={toggleMute}
-          className="w-12 h-12 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20"
-        >
-          {muted ? <MicOff size={20} /> : <Mic size={20} />}
-        </button></WorkspaceTooltip>
-        {call.callType === "video" && (
-          <WorkspaceTooltip content={cameraOff ? "Turn camera on" : "Turn camera off"}><button aria-label={cameraOff ? "Turn camera on" : "Turn camera off"}
-            onClick={toggleCamera}
-            className="w-12 h-12 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20"
+        <WorkspaceTooltip content={muted ? "Unmute microphone" : "Mute microphone"}>
+          <button
+            type="button"
+            aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+            disabled={Boolean(callError)}
+            onClick={toggleMute}
+            className="w-12 h-12 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 disabled:opacity-40"
           >
-            {cameraOff ? <VideoOff size={20} /> : <Video size={20} />}
-          </button></WorkspaceTooltip>
+            {muted ? <MicOff size={20} /> : <Mic size={20} />}
+          </button>
+        </WorkspaceTooltip>
+        {call.callType === "video" && (
+          <WorkspaceTooltip content={cameraOff ? "Turn camera on" : "Turn camera off"}>
+            <button
+              type="button"
+              aria-label={cameraOff ? "Turn camera on" : "Turn camera off"}
+              disabled={Boolean(callError)}
+              onClick={toggleCamera}
+              className="w-12 h-12 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 disabled:opacity-40"
+            >
+              {cameraOff ? <VideoOff size={20} /> : <Video size={20} />}
+            </button>
+          </WorkspaceTooltip>
         )}
-        <WorkspaceTooltip content="End call"><button aria-label="End call"
-          onClick={() => sessionRef.current?.hangup()}
-          className="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center hover:bg-red-700"
-        >
-          <PhoneOff size={20} />
-        </button></WorkspaceTooltip>
+        <WorkspaceTooltip content={callError ? "Close call window" : "End call"}>
+          <button
+            type="button"
+            aria-label={callError ? "Close call window" : "End call"}
+            onClick={closeCall}
+            className="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center hover:bg-red-700"
+          >
+            <PhoneOff size={20} />
+          </button>
+        </WorkspaceTooltip>
       </div>
     </div>
   );

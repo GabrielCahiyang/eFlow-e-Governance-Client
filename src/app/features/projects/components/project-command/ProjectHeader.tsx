@@ -9,6 +9,7 @@ import {
 } from '../../../../components/ui/action-blockers';
 import { Button } from '../../../../components/ui/button';
 import { DecisionModal } from '../../../../components/ui/DecisionModal';
+import { useToast } from '../../../../components/ui/Toast';
 import { InlineEditableText } from '../../../../components/ui/workspace';
 import { formatManilaDate, formatManilaInstant } from '../../../../shared/calendarDisplay';
 import { getPhilippineCalendarDate } from '../../../../shared/calendarDates';
@@ -51,6 +52,7 @@ export function ProjectHeader({
   utilities?: ReactNode;
 }) {
   const { userProfile } = useAuth();
+  const { toast } = useToast();
   const [titleNotice, setTitleNotice] = useState('');
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [approvalError, setApprovalError] = useState('');
@@ -139,9 +141,12 @@ export function ProjectHeader({
     try {
       await onTitleChange?.(title);
       setTitleNotice('Project name saved.');
+      toast('Project name saved.', 'success');
     } catch (error) {
       setTitleNotice('');
-      throw new Error(projectOperationError(error, 'Could not save the project name.'));
+      const message = projectOperationError(error, 'Could not save the project name.');
+      toast(message, 'error');
+      throw new Error(message);
     }
   };
 
@@ -153,8 +158,11 @@ export function ProjectHeader({
     try {
       await decideNonHeadProjectApproval(project.id, true, '');
       setApprovalNotice('Project approved. Status is now Waiting for activation.');
+      toast('Project approved.', 'success');
     } catch (error) {
-      setApprovalError(readableUiError(error, 'Could not approve this project.', 'write'));
+      const message = readableUiError(error, 'Could not approve this project.', 'write');
+      setApprovalError(message);
+      toast(message, 'error');
     } finally {
       setApprovalBusy(false);
     }
@@ -170,8 +178,11 @@ export function ProjectHeader({
       setReturnModalOpen(false);
       setReturnReason('');
       setApprovalNotice('Project returned for revisions.');
+      toast('Project returned for revisions.', 'info');
     } catch (error) {
-      setApprovalError(readableUiError(error, 'Could not return this project.', 'write'));
+      const message = readableUiError(error, 'Could not return this project.', 'write');
+      setApprovalError(message);
+      toast(message, 'error');
     } finally {
       setApprovalBusy(false);
     }
@@ -185,8 +196,11 @@ export function ProjectHeader({
     try {
       await resubmitProjectForHeadApproval(project.id);
       setApprovalNotice('Project resubmitted for Office Head approval.');
+      toast('Project resubmitted for approval.', 'success');
     } catch (error) {
-      setApprovalError(readableUiError(error, 'Could not resubmit project for approval.', 'write'));
+      const message = readableUiError(error, 'Could not resubmit project for approval.', 'write');
+      setApprovalError(message);
+      toast(message, 'error');
     } finally {
       setApprovalBusy(false);
     }

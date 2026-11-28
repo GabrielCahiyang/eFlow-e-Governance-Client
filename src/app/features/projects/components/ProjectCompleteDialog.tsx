@@ -67,6 +67,7 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
       setReturnFeedback('');
       setReturnFeedbackTouched(false);
       setReturnMode(false);
+      setError('');
     },
   });
 
@@ -246,7 +247,6 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           ? toModalBlockers(leadBlockers)
           : [checks.reason || 'Completion review cannot be submitted right now.'];
   const sendChangesDisabled = busy || Boolean(returnFeedbackError);
-  const sendChangesBlockers = !sendChangesDisabled || busy ? [] : [returnFeedbackError];
   const confirmDisabled = busy || !checks.enabled || Boolean(error);
   const confirmBlockers: ActionBlockerItem[] | string[] = !confirmDisabled || busy || loading
     ? []
@@ -273,7 +273,7 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           actionLabel="Submit for Head completion review"
           blockers={submitLeadBlockers}
           busy={busy || loading}
-          onRefresh={() => void checks.refresh()}
+          onRefresh={() => { setError(''); void checks.refresh(); }}
           refreshing={loading}
         >
           <button
@@ -308,21 +308,15 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           >
             Back
           </button>
-          <ActionBlockerGroup
-            actionLabel="Send change request"
-            blockers={sendChangesBlockers}
-            busy={busy}
+          <button
+            type="button"
+            disabled={sendChangesDisabled}
+            onClick={() => void sendBackForChanges()}
+            className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
           >
-            <button
-              type="button"
-              disabled={sendChangesDisabled}
-              onClick={() => void sendBackForChanges()}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
-            >
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
-              {busy ? 'Sending…' : 'Send change request'}
-            </button>
-          </ActionBlockerGroup>
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+            {busy ? 'Sending…' : 'Send change request'}
+          </button>
         </>
       )}
       {!archiveReview && isOfficeHead && !returnMode && (
@@ -330,7 +324,7 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           actionLabel={headReviewingSubmission ? 'Approve & mark complete' : 'Confirm completion'}
           blockers={confirmBlockers}
           busy={busy || loading}
-          onRefresh={() => void checks.refresh()}
+          onRefresh={() => { setError(''); void checks.refresh(); }}
           refreshing={loading}
         >
           <button
@@ -499,7 +493,10 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           <BoundedTextarea
             id="project-completion-note"
             value={note}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => {
+              setNote(event.target.value);
+              if (error) setError("");
+            }}
             disabled={busy || !allowed}
             rows={2}
             maxLength={INPUT_LIMITS.COMMENT}

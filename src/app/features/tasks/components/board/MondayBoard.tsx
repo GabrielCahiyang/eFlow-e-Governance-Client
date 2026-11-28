@@ -351,6 +351,53 @@ export function MondayBoard({
     handleTaskEditorDelete,
   } = controller;
 
+  const [activeModalErrorSource, setActiveModalErrorSource] = useState<
+    "editor" | "submit" | "undo" | null
+  >(null);
+
+  useEffect(() => {
+    if (!taskEditorOpen && activeModalErrorSource === "editor") {
+      setActiveModalErrorSource(null);
+    }
+  }, [taskEditorOpen, activeModalErrorSource]);
+
+  useEffect(() => {
+    if (!submitModalOpen && activeModalErrorSource === "submit") {
+      setActiveModalErrorSource(null);
+    }
+  }, [submitModalOpen, activeModalErrorSource]);
+
+  useEffect(() => {
+    if (!undoModalOpen && activeModalErrorSource === "undo") {
+      setActiveModalErrorSource(null);
+    }
+  }, [undoModalOpen, activeModalErrorSource]);
+
+  const openTaskEditorScoped = (task: Parameters<typeof openTaskEditor>[0]) => {
+    setActiveModalErrorSource(null);
+    openTaskEditor(task);
+  };
+  const openSubmitModalScoped = (task: Parameters<typeof openSubmitModal>[0]) => {
+    setActiveModalErrorSource(null);
+    openSubmitModal(task);
+  };
+  const openUndoModalScoped = (task: Parameters<typeof openUndoModal>[0]) => {
+    setActiveModalErrorSource(null);
+    openUndoModal(task);
+  };
+  const handleBoardDeleteRequest = (
+    task: Parameters<typeof handleTaskDeleteRequest>[0],
+  ) => {
+    setActiveModalErrorSource(null);
+    return handleTaskDeleteRequest(task);
+  };
+  const handleBoardArchiveRequest = (
+    task: Parameters<typeof handleTaskArchiveRequest>[0],
+  ) => {
+    setActiveModalErrorSource(null);
+    return handleTaskArchiveRequest(task);
+  };
+
   const boardViewOptions = useMemo(
     () => [
       ...coreBoardViewOptions,
@@ -815,20 +862,20 @@ export function MondayBoard({
                     onUpdateTask={onUpdateTask}
                     onOpenReview={onOpenReview}
                     onExecute={onExecute}
-                    onSubmitRequest={openSubmitModal}
+                    onSubmitRequest={openSubmitModalScoped}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                     onDeleteTaskRequest={
-                      role === "head" ? handleTaskDeleteRequest : undefined
+                      role === "head" ? handleBoardDeleteRequest : undefined
                     }
                     onArchiveTaskRequest={
-                      role === "head" ? handleTaskArchiveRequest : undefined
+                      role === "head" ? handleBoardArchiveRequest : undefined
                     }
                     departmentFilter={departmentFilter}
                     currentUserId={currentUserId}
                     currentUserName={currentUserName}
-                    onUndoRequest={role === "head" ? openUndoModal : undefined}
+                    onUndoRequest={role === "head" ? openUndoModalScoped : undefined}
                   />
                 )}
                 {boardView === "kanban" && (
@@ -838,19 +885,19 @@ export function MondayBoard({
                     role={role}
                     onOpenReview={onOpenReview}
                     onExecute={onExecute}
-                    onSubmitRequest={openSubmitModal}
+                    onSubmitRequest={openSubmitModalScoped}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                     onDeleteTaskRequest={
-                      role === "head" ? handleTaskDeleteRequest : undefined
+                      role === "head" ? handleBoardDeleteRequest : undefined
                     }
                     onArchiveTaskRequest={
-                      role === "head" ? handleTaskArchiveRequest : undefined
+                      role === "head" ? handleBoardArchiveRequest : undefined
                     }
                     currentUserId={currentUserId}
                     currentUserName={currentUserName}
-                    onUndoRequest={role === "head" ? openUndoModal : undefined}
+                    onUndoRequest={role === "head" ? openUndoModalScoped : undefined}
                   />
                 )}
                 {boardView === "timeline" && (
@@ -858,7 +905,7 @@ export function MondayBoard({
                     tasks={boardTasks}
                     role={role}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                   />
                 )}
@@ -866,7 +913,7 @@ export function MondayBoard({
                   <TaskActivityHistoryView
                     tasks={boardTasks}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                   />
                 )}
@@ -877,18 +924,18 @@ export function MondayBoard({
                     role={role}
                     onOpenReview={onOpenReview}
                     onExecute={onExecute}
-                    onSubmitRequest={openSubmitModal}
+                    onSubmitRequest={openSubmitModalScoped}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                     onDeleteTaskRequest={
-                      role === "head" ? handleTaskDeleteRequest : undefined
+                      role === "head" ? handleBoardDeleteRequest : undefined
                     }
                     onArchiveTaskRequest={
-                      role === "head" ? handleTaskArchiveRequest : undefined
+                      role === "head" ? handleBoardArchiveRequest : undefined
                     }
                     currentUserId={currentUserId}
-                    onUndoRequest={role === "head" ? openUndoModal : undefined}
+                    onUndoRequest={role === "head" ? openUndoModalScoped : undefined}
                   />
                 )}
                 {boardView === "workload" && (
@@ -897,7 +944,7 @@ export function MondayBoard({
                     employees={deptEmployees}
                     role={role}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                   />
                 )}
@@ -905,7 +952,7 @@ export function MondayBoard({
                   <CalendarBoardView
                     tasks={boardTasks}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                   />
                 )}
@@ -913,7 +960,7 @@ export function MondayBoard({
                   <DependenciesBoardView
                     tasks={boardTasks}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                   />
                 )}
@@ -927,20 +974,20 @@ export function MondayBoard({
                     onUpdateTask={onUpdateTask}
                     onOpenReview={onOpenReview}
                     onExecute={onExecute}
-                    onSubmitRequest={openSubmitModal}
+                    onSubmitRequest={openSubmitModalScoped}
                     onOpenTaskEditor={
-                      role === "head" ? openTaskEditor : undefined
+                      role === "head" ? openTaskEditorScoped : undefined
                     }
                     onDeleteTaskRequest={
-                      role === "head" ? handleTaskDeleteRequest : undefined
+                      role === "head" ? handleBoardDeleteRequest : undefined
                     }
                     onArchiveTaskRequest={
-                      role === "head" ? handleTaskArchiveRequest : undefined
+                      role === "head" ? handleBoardArchiveRequest : undefined
                     }
                     departmentFilter={departmentFilter}
                     currentUserId={currentUserId}
                     currentUserName={currentUserName}
-                    onUndoRequest={role === "head" ? openUndoModal : undefined}
+                    onUndoRequest={role === "head" ? openUndoModalScoped : undefined}
                   />
                 )}
               </m.div>
@@ -969,12 +1016,20 @@ export function MondayBoard({
           setTaskEditorDraft((prev) => (prev ? { ...prev, ...patch } : prev))
         }
         onClose={closeTaskEditor}
-        onSave={handleTaskEditorSave}
-        onDelete={handleTaskEditorDelete}
+        onSave={(legacy, changeReason) => {
+          setActiveModalErrorSource("editor");
+          return handleTaskEditorSave(legacy, changeReason);
+        }}
+        onDelete={() => {
+          setActiveModalErrorSource("editor");
+          return handleTaskEditorDelete();
+        }}
         onOpenTeamEditor={() => setTaskEditorAssignOpen(true)}
         saving={taskEditorSaving}
         error={
-          controller.lifecycle.tone === "error" && controller.lifecycle.message
+          activeModalErrorSource === "editor" &&
+          controller.lifecycle.tone === "error" &&
+          controller.lifecycle.message
             ? controller.lifecycle.message
             : taskEditorError
         }
@@ -994,10 +1049,15 @@ export function MondayBoard({
         onAttachmentsChange={setSubmitFiles}
         onRemoveAttachment={handleRemoveAttachment}
         onClose={closeSubmitModal}
-        onSubmit={handleSubmitConfirm}
+        onSubmit={() => {
+          setActiveModalErrorSource("submit");
+          return handleSubmitConfirm();
+        }}
         submitting={submitSaving}
         error={
-          controller.lifecycle.tone === "error" && controller.lifecycle.message
+          activeModalErrorSource === "submit" &&
+          controller.lifecycle.tone === "error" &&
+          controller.lifecycle.message
             ? controller.lifecycle.message
             : submitError
         }
@@ -1009,10 +1069,15 @@ export function MondayBoard({
         reason={undoReason}
         onReasonChange={setUndoReason}
         onClose={closeUndoModal}
-        onSubmit={handleUndoConfirm}
+        onSubmit={() => {
+          setActiveModalErrorSource("undo");
+          return handleUndoConfirm();
+        }}
         saving={undoSaving}
         error={
-          controller.lifecycle.tone === "error" && controller.lifecycle.message
+          activeModalErrorSource === "undo" &&
+          controller.lifecycle.tone === "error" &&
+          controller.lifecycle.message
             ? controller.lifecycle.message
             : undoError
         }
@@ -1025,6 +1090,7 @@ export function MondayBoard({
         employeeNotes={employeeNotes}
         selectedIds={taskEditorDraft?.teamMemberIds || []}
         leadId={taskEditorDraft?.leadMemberId || null}
+        toastOnSuccess={false}
         onConfirm={(memberIds, leadId) => {
           setTaskEditorDraft((prev) =>
             prev

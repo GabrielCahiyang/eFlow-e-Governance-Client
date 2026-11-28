@@ -1,8 +1,8 @@
 import { requestNavigation } from '../../../shared/navigationGuard';
 import { Modal } from '../../../components/ui/Modal';
+import { useToast } from '../../../components/ui/Toast';
 import { BoundedTextInput, BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ListPlus, AlertCircle, ArrowLeft, Trash2, Wallet } from 'lucide-react';
@@ -49,6 +49,7 @@ export function WorkTreeEditor(props:WorkTreeEditorProps){
  return <WorkTreeForm {...props}/>;
 }
 function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refreshPending=false}:WorkTreeEditorProps){
+ const {toast}=useToast();
  const formId=useId();
  const scheduleReasonId=useId();
  const budgetSourceSelectId=useId();
@@ -282,6 +283,18 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
    if(activeRef.current)setCheckingImpact(false);
   }
  };
+ const notifyCommandDone=async()=>{
+  const message=
+   edit.command==='delete'?'Subtask deleted.':
+   edit.command==='move'?'Subtask moved.':
+   edit.command==='order'?'Subtask sequence saved.':
+   edit.command==='progress'?'Work update saved.':
+   edit.command==='submit'?'Submitted for review.':
+   edit.command==='review'?'Review saved.':
+   'Subtask saved.';
+  toast(message,'success');
+  await onDone();
+ };
  const confirmInlineReview=()=>{
   if(!reviewStep||busy)return;
   setImpactError('');
@@ -292,7 +305,7 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
   }
   const fingerprint=reviewStep.impact.fingerprint;
   setReviewStep(null);
-  void editor.submit({save,onDone,impactFingerprint:fingerprint});
+  void editor.submit({save,onDone:notifyCommandDone,impactFingerprint:fingerprint});
  };
  const commitBudgetAssignment=async(targetSubtaskId:string):Promise<boolean>=>{
   if(!shouldSaveBudget||!selectedFundingOption||selectedFundingOption.kind==='budget_cap')return true;
@@ -321,12 +334,15 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
     if(!ok)return;
    }catch(caught){
     const msg=caught instanceof Error?caught.message:'Could not save the subtask funding assignment.';
-    setImpactError(`Subtask created, but funding assignment could not be saved: ${msg}`);
+    const full=`Subtask created, but funding assignment could not be saved: ${msg}`;
+    setImpactError(full);
+    toast(full,'error');
     return;
    }finally{
     if(activeRef.current)setSavingExtras(false);
    }
   }
+  toast('Subtask added.','success');
   await onDone();
  };
  const handleEditDone=async(receipt:WorkTreeSnapshot)=>{
@@ -342,12 +358,15 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
     }
    }catch(caught){
     const msg=caught instanceof Error?caught.message:'Could not save team or funding updates.';
-    setImpactError(`Subtask details saved, but remaining changes could not be saved: ${msg}`);
+    const full=`Subtask details saved, but remaining changes could not be saved: ${msg}`;
+    setImpactError(full);
+    toast(full,'error');
     return;
    }finally{
     if(activeRef.current)setSavingExtras(false);
    }
   }
+  toast('Subtask saved.','success');
   await onDone();
  };
  const saveEditExtrasOnly=async()=>{
@@ -362,9 +381,12 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
     const ok=await commitBudgetAssignment(node.id);
     if(!ok)return;
    }
+   toast('Subtask saved.','success');
    await onDone();
   }catch(caught){
-   if(activeRef.current)setImpactError(caught instanceof Error?caught.message:'Could not save subtask changes.');
+   const msg=caught instanceof Error?caught.message:'Could not save subtask changes.';
+   if(activeRef.current)setImpactError(msg);
+   toast(msg,'error');
   }finally{
    if(activeRef.current)setSavingExtras(false);
   }
@@ -376,9 +398,9 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
   if(isDetailsCommand&&(titleError||startDateError||dueDateError||scheduleReasonError||leadError||staffingEditError))return;
   if(moveError)return;
   if(edit.command==='delete'){
-   if(editor.request){void editor.submit({save,onDone});return;}
+   if(editor.request){void editor.submit({save,onDone:notifyCommandDone});return;}
    if(!deletePreview.impact?.allowed||deletePreview.revision!==data.revision)return;
-   void editor.submit({save,onDone,impactFingerprint:deletePreview.impact.fingerprint});
+   void editor.submit({save,onDone:notifyCommandDone,impactFingerprint:deletePreview.impact.fingerprint});
    return;
   }
   if(['move','order'].includes(edit.command)&&!editor.request){
@@ -390,7 +412,7 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
    void saveEditExtrasOnly();
    return;
   }
-  void editor.submit({save,onDone:edit.command==='create'?handleCreateDone:edit.command==='edit'?handleEditDone:onDone,prepare:needsEditPreview?prepare:undefined});
+  void editor.submit({save,onDone:edit.command==='create'?handleCreateDone:edit.command==='edit'?handleEditDone:notifyCommandDone,prepare:needsEditPreview?prepare:undefined});
  };
  const error=impactError||('message' in outcome?outcome.message:null);
  const actionLabel={create:'Add subtask',edit:'Save subtask',delete:'Delete subtask',move:'Move subtask',order:'Save sequence',progress:'Post update',submit:'Submit for review',review:'Save review',staff:'Save staffing',contributors:'Save contributors',root_lead:'Save task lead'}[edit.command];
@@ -413,15 +435,7 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
     ?[titleError,startDateError,dueDateError,scheduleReasonError,leadError,staffingEditError,budgetAmountIssue].filter(Boolean)
     :moveError?[moveError]:[])
   :[];
- const primaryBusy=effectiveBusy||checkingImpact||(!reviewStep&&!authorized&&refreshPending)||(edit.command==='delete'&&!editor.request&&deletePreview.loading);
  const primaryDisabled=effectiveBusy||checkingImpact||(reviewStep?!reviewStep.impact.allowed:!authorized||deleteBlocked||formValidationBlockers.length>0);
- const primaryBlockers=reviewStep
-  ?(!reviewStep.impact.allowed?['This change is blocked by current work constraints.']:[])
-  :!authorized
-   ?(!refreshPending?[editor.capability.disabledReason||(editor.staleRecovery?'Review against current work before saving.':'Saving is unavailable with your current access.')]:[])
-   :deleteBlocked
-    ?(!deletePreview.loading?[deletePreview.error||(!deletePreview.impact?.allowed?'This subtask cannot be deleted in its current state.':'Work changed. Reload and review before deleting.')]:[])
-    :formValidationBlockers;
  const deleteEnabledTip=edit.command==='delete'&&!primaryDisabled
   ?'Permanently deletes this subtask and any nested steps. This cannot be undone.'
   :'';
@@ -431,21 +445,15 @@ function WorkTreeForm({data,edit,save,onDone,onCancel,reload,readOnly=false,refr
    ?<button type="button" disabled={effectiveBusy} onClick={()=>{setReviewStep(null);setImpactError('');}}><ArrowLeft size={14} aria-hidden="true"/>Back</button>
    :<button type="button" disabled={effectiveBusy||checkingImpact} onClick={close}>{editor.saved?'Close':'Cancel changes'}</button>}
   {editor.canReviewLatest&&!reviewStep&&<button type="button" onClick={editor.reviewLatest}>Review against current work</button>}
+  {!authorized&&!editor.saved&&!effectiveBusy&&!refreshPending&&!editor.capability.allowed&&!reviewStep&&<p role="status">Saving is unavailable with your current access.</p>}
   {!editor.saved&&(
-   <ActionBlockerGroup
-    actionLabel={primaryActionName}
-    blockers={primaryBlockers}
-    busy={primaryBusy}
-    onRefresh={edit.command==='delete'&&!editor.request&&deletePreview.error?()=>setDeletePreviewRetry(count=>count+1):undefined}
-   >
-    <WorkspaceTooltip content={deleteEnabledTip} disabled={!deleteEnabledTip}>
-     <button type="button" onClick={()=>void submit()} className={edit.command==='delete'?'nw-delete-action':'nw-create-save'} disabled={primaryDisabled}>
-      {edit.command==='create'&&<ListPlus size={16} aria-hidden="true"/>}
-      {edit.command==='delete'&&<Trash2 size={15} aria-hidden="true"/>}
-      {effectiveBusy?'Saving…':checkingImpact?'Checking impact…':primaryActionName}
-     </button>
-    </WorkspaceTooltip>
-   </ActionBlockerGroup>
+   <WorkspaceTooltip content={deleteEnabledTip} disabled={!deleteEnabledTip}>
+    <button type="button" onClick={()=>void submit()} className={edit.command==='delete'?'nw-delete-action':'nw-create-save'} disabled={primaryDisabled}>
+     {edit.command==='create'&&<ListPlus size={16} aria-hidden="true"/>}
+     {edit.command==='delete'&&<Trash2 size={15} aria-hidden="true"/>}
+     {effectiveBusy?'Saving…':checkingImpact?'Checking impact…':primaryActionName}
+    </button>
+   </WorkspaceTooltip>
   )}
  </div>;
  const form=<form id={formId} noValidate className="r7-form r7-form--modal" aria-label="Nested work changes" onSubmit={e=>{e.preventDefault();void submit();}}>

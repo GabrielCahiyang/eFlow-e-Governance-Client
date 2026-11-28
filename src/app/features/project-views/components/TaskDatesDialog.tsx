@@ -2,7 +2,6 @@ import { readableUiError } from '../../../shared/userFacingError';
 import { useState } from 'react';
 import { FeatureDialog } from '../../../components/ui/FeatureDialog';
 import { DateInput } from '../../../components/ui/DateInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { calendarMinDate } from '../../../shared/calendarDates';
 import { requestNavigation } from '../../../shared/navigationGuard';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
@@ -10,7 +9,7 @@ import type { Task } from '../../tasks';
 import { FormField } from '../../../components/ui/FormField';
 import { timelineDraft, timelinePatch, timelineError, todayDate, type WorkspaceTaskPatch } from '../../project-table';
 
-export function TaskDatesDialog({ task, onClose, onSave }: { task: Task; onClose: () => void; onSave: (task: Task, patch: WorkspaceTaskPatch) => Promise<void> }) {
+export function TaskDatesDialog({ task, onClose, onSave }: { task: Task; onClose: () => void; onSave: (task: Task, patch: WorkspaceTaskPatch) => Promise<boolean | void> }) {
   const initial = timelineDraft(task);
   const [draft, updateDraft] = useState(initial);
   const [error, setError] = useState('');
@@ -36,13 +35,7 @@ export function TaskDatesDialog({ task, onClose, onSave }: { task: Task; onClose
       ? validation
       : '';
 
-  const submitBlockers = [
-    startError,
-    dueError,
-    !dirty ? 'Change the start or due date to save.' : '',
-    !startError && !dueError && validation ? validation : '',
-  ].filter(Boolean);
-  const submitDisabled = busy || submitBlockers.length > 0;
+  const submitDisabled = busy || !dirty || Boolean(startError || dueError || validation);
 
   const guard = useExplicitDraft('Task dates', dirty, busy, () => setDraft(initial));
   const close = () => { if (!guard.pendingRef.current) void requestNavigation(onClose); };
@@ -55,7 +48,8 @@ export function TaskDatesDialog({ task, onClose, onSave }: { task: Task; onClose
     setBusy(true);
     setError('');
     try {
-      await onSave(task, timelinePatch(task, draft));
+      const saved = await onSave(task, timelinePatch(task, draft));
+      if (saved === false) return;
       guard.markClean();
       onClose();
     } catch (reason) {
@@ -97,11 +91,9 @@ export function TaskDatesDialog({ task, onClose, onSave }: { task: Task; onClose
         {error && <p role="alert" className="eflow-field-error mt-2">{error}</p>}
         <div className="flex gap-2 mt-4">
           <button type="button" disabled={busy} onClick={close}>Cancel</button>
-          <ActionBlockerGroup actionLabel="Save dates" blockers={submitBlockers} busy={busy}>
-            <button type="submit" className="pv-primary" disabled={submitDisabled}>
-              {busy ? 'Saving…' : 'Save dates'}
-            </button>
-          </ActionBlockerGroup>
+          <button type="submit" className="pv-primary" disabled={submitDisabled}>
+            {busy ? 'Saving…' : 'Save dates'}
+          </button>
         </div>
       </form>
     </FeatureDialog>

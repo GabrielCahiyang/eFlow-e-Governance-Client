@@ -6,12 +6,14 @@ import { Calendar } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
 import { FormField, TextInput } from '../../../components/ui/FormField';
 import { Button } from '../../../components/ui/button';
+import { useToast } from '../../../components/ui/Toast';
 import { fetchTaskDetailEditState, type Task, type TaskDetailEditState } from '../../tasks';
 import type { WorkspaceTaskPatch } from '../types';
 import { timelineDraft, timelinePatch, timelineError, todayDate } from '../planningDraft';
 import { usePlanningEditor } from '../hooks/usePlanningEditor';
 
 export function TimelineCell({ task, disabled, projectStartDate, projectTargetDate, save }: { task: Task; disabled: boolean; projectStartDate?: string; projectTargetDate?: string; save: (patch: WorkspaceTaskPatch) => Promise<void> }) {
+  const { toast } = useToast();
   const trigger = useRef<HTMLButtonElement>(null);
   const focusAfterSave = useRef(false);
   const editor = usePlanningEditor(() => timelineDraft(task), 'Task timeline: ' + task.title, { closeOnSuccess: true });
@@ -45,6 +47,7 @@ export function TimelineCell({ task, disabled, projectStartDate, projectTargetDa
         if(editState?.started){if(draft.start!==(task.startDate||''))throw new Error('Start dates and planning definitions are locked after work starts.');if(changedDue&&!canChangeDue)throw new Error('Only the supervising Lead or authorized Office Head can reschedule this task.');if(changedDue&&(!changeReason.trim()||changeReason.trim().length>1000))throw new Error('Enter a due-date change reason (1–1,000 characters).');if(changedDue)await save({deadline:draft.end,change_reason:changeReason.trim()});}
         else await save(timelinePatch(task,draft,undefined,projectBounds));
         focusAfterSave.current = true;
+        toast('Dates saved.', 'success');
       }, 'Dates saved.'); }}>
         <strong>Task timeline</strong><p>Updating task dates automatically updates the project timeline.</p>
         {needsDate && <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-950">Set a due date for this task. Until a date is set, it will not be shown to the assigned leader.</div>}

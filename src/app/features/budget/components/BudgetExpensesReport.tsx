@@ -21,6 +21,8 @@ import { buildBudgetExpenseReportRows } from "../selectors/budgetSelectors";
 import { formatFundingRequestCode } from "../selectors/cashWorkflowRules";
 import { createReceiptSignedUrl } from "../services/budgetService";
 import { Input } from "../../../components/ui/input";
+import { useToast } from "../../../components/ui/Toast";
+import { readableUiError } from "../../../shared/userFacingError";
 import { BudgetCard, BudgetEmpty, peso } from "./budgetUi";
 import { DEFAULT_BUDGET_PAGE_SIZE, useBudgetPagination } from "../hooks/useBudgetPagination";
 import { BudgetPagination } from "./BudgetPagination";
@@ -30,6 +32,7 @@ export function BudgetExpensesReport({
 }: {
   data: DepartmentBudgetBundle & { loading?: boolean; error?: string };
 }) {
+  const { toast } = useToast();
   const rows = useMemo(() => buildBudgetExpenseReportRows(data), [data]);
   const [search, setSearch] = useState("");
   const [proposal, setProposal] = useState("all");
@@ -314,15 +317,26 @@ export function BudgetExpensesReport({
                             {liquidation.receipts.map((receipt) => (
                               <button
                                 key={receipt.id}
-                                onClick={async () =>
-                                  window.open(
-                                    await createReceiptSignedUrl(
-                                      receipt.filePath,
-                                    ),
-                                    "_blank",
-                                    "noopener,noreferrer",
-                                  )
-                                }
+                                onClick={async () => {
+                                  try {
+                                    window.open(
+                                      await createReceiptSignedUrl(
+                                        receipt.filePath,
+                                      ),
+                                      "_blank",
+                                      "noopener,noreferrer",
+                                    );
+                                  } catch (caught) {
+                                    toast(
+                                      readableUiError(
+                                        caught,
+                                        "Could not open receipt file.",
+                                        "read",
+                                      ),
+                                      "error",
+                                    );
+                                  }
+                                }}
                                 className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px] transition-colors hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 {receipt.vendor} · {peso.format(receipt.amount)}

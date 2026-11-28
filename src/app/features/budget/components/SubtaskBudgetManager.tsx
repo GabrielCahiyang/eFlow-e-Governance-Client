@@ -4,8 +4,8 @@ import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { Modal, ModalButton } from "../../../components/ui/Modal";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
+import { useToast } from "../../../components/ui/Toast";
 import { exceedsCentavos, formatPeso } from "../../../shared/currency";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import { readableUiError } from "../../../shared/userFacingError";
@@ -317,12 +317,14 @@ export function SubtaskBudgetManager({
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
+  const { toast } = useToast();
   const rows = context.subtaskBudgets ?? [];
   const sources = context.parentSources ?? [];
   const [draft, setDraft] = useState<Draft | undefined>(() =>
     buildInitialDraft(initialDraft, rows, sources),
   );
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [touched, setTouched] = useState<{ source?: boolean; amount?: boolean; reason?: boolean }>({});
@@ -371,17 +373,14 @@ export function SubtaskBudgetManager({
     : "";
   const visibleReasonError =
     touched.reason || Boolean(draft && draft.reason.length > 0) ? reasonError : "";
-  const submitBlockers =
+  const submitBlockedReason =
     !draft || !row
-      ? []
-      : [
-          !canManage ? "Only the current Task Lead can manage subtask budgets." : "",
-          row.blocked ? "Resolve the open cash request to change this budget." : "",
-          sourceError,
-          amountError,
-          reasonError,
-        ].filter(Boolean);
-  const submitBlockedReason = submitBlockers[0] || "";
+      ? ""
+      : (!canManage ? "Only the current Task Lead can manage subtask budgets." : "") ||
+        (row.blocked ? "Resolve the open cash request to change this budget." : "") ||
+        sourceError ||
+        amountError ||
+        reasonError;
   const submitDisabled = busy || !canManage || Boolean(row?.blocked) || Boolean(submitBlockedReason);
 
   function edit(item: SubtaskBudgetRow, mode: SubtaskBudgetActionMode) {
@@ -401,13 +400,14 @@ export function SubtaskBudgetManager({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!draft || !row || busy || !canManage || row.blocked) return;
+    if (!draft || !row || inFlight.current || busy || !canManage || row.blocked) return;
     setTouched({ source: true, amount: true, reason: true });
     if (submitBlockedReason) return;
     const signature = JSON.stringify([draft.mode, row.id, draft.expectedCapId, draft.source, draft.amount, draft.reason.trim()]);
     if (attempt.current?.signature !== signature) {
       attempt.current = { signature, key: crypto.randomUUID() };
     }
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
@@ -445,10 +445,18 @@ export function SubtaskBudgetManager({
       attempt.current = undefined;
       setDraft(undefined);
       await onChanged();
-      setNotice(command.mode === "return" ? "Unused funding returned to the task." : "Subtask budget saved.");
+      const successText =
+        command.mode === "return"
+          ? "Unused funding returned to the task."
+          : "Subtask budget saved.";
+      setNotice(successText);
+      toast(successText, "success");
     } catch (caught) {
-      setError(readableUiError(caught, "Could not save this budget change.", "write"));
+      const msg = readableUiError(caught, "Could not save this budget change.", "write");
+      setError(msg);
+      toast(msg, "error");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -490,26 +498,15 @@ export function SubtaskBudgetManager({
                   <strong className="mr-1 text-sm tabular-nums">{peso.format(item.amount)}</strong>
                   {item.capId && item.returnable > 0 && (() => {
                     const returnDisabled = !canManage || busy || item.blocked;
-                    const returnBlockers = [
-                      !canManage ? "Only the Task Lead can return unused subtask funds." : "",
-                      item.blocked ? "Resolve the open cash request before returning unused funds." : "",
-                    ];
                     return (
-                      <ActionBlockerGroup
-                        actionLabel="Return unused"
-                        blockers={returnDisabled ? returnBlockers : []}
-                        busy={busy}
-                        size="sm"
+                      <WorkspaceTooltip
+                        content="Returns unused subtask allocation back to the parent task budget."
+                        disabled={returnDisabled}
                       >
-                        <WorkspaceTooltip
-                          content="Returns unused subtask allocation back to the parent task budget."
-                          disabled={returnDisabled}
-                        >
-                          <ModalButton disabled={returnDisabled} onClick={() => edit(item, "return")}>
-                            Return unused
-                          </ModalButton>
-                        </WorkspaceTooltip>
-                      </ActionBlockerGroup>
+                        <ModalButton disabled={returnDisabled} onClick={() => edit(item, "return")}>
+                          Return unused
+                        </ModalButton>
+                      </WorkspaceTooltip>
                     );
                   })()}
                   {!(taskFinished || item.finished) && (() => {
@@ -518,24 +515,10 @@ export function SubtaskBudgetManager({
                       busy ||
                       item.blocked ||
                       (!item.capId && !sources.some((source) => source.available > 0));
-                    const editBlockers = [
-                      !canManage ? "Only the Task Lead can manage subtask budgets." : "",
-                      item.blocked ? "Resolve the open cash request to change this budget." : "",
-                      !item.capId && !sources.some((source) => source.available > 0)
-                        ? "No unallocated parent task funds are available."
-                        : "",
-                    ];
                     return (
-                      <ActionBlockerGroup
-                        actionLabel={item.capId ? "Edit budget" : "Allocate"}
-                        blockers={editDisabled ? editBlockers : []}
-                        busy={busy}
-                        size="sm"
-                      >
-                        <ModalButton disabled={editDisabled} onClick={() => edit(item, "save")}>
-                          {item.capId ? "Edit budget" : "Allocate"}
-                        </ModalButton>
-                      </ActionBlockerGroup>
+                      <ModalButton disabled={editDisabled} onClick={() => edit(item, "save")}>
+                        {item.capId ? "Edit budget" : "Allocate"}
+                      </ModalButton>
                     );
                   })()}
                 </div>
@@ -676,21 +659,14 @@ export function SubtaskBudgetManager({
                     >
                       Cancel
                     </ModalButton>
-                    <ActionBlockerGroup
-                      actionLabel={draft.mode === "return" ? "Confirm return" : "Save budget"}
-                      blockers={submitDisabled ? submitBlockers : []}
-                      busy={busy}
-                      size="md"
+                    <WorkspaceTooltip
+                      content="Returns unused subtask allocation back to the parent task budget."
+                      disabled={submitDisabled || draft.mode !== "return"}
                     >
-                      <WorkspaceTooltip
-                        content="Returns unused subtask allocation back to the parent task budget."
-                        disabled={submitDisabled || draft.mode !== "return"}
-                      >
-                        <ModalButton variant="primary" type="submit" disabled={submitDisabled}>
-                          {busy ? "Saving…" : draft.mode === "return" ? "Confirm return" : "Save budget"}
-                        </ModalButton>
-                      </WorkspaceTooltip>
-                    </ActionBlockerGroup>
+                      <ModalButton variant="primary" type="submit" disabled={submitDisabled}>
+                        {busy ? "Saving…" : draft.mode === "return" ? "Confirm return" : "Save budget"}
+                      </ModalButton>
+                    </WorkspaceTooltip>
                   </div>
                 </form>
               )}

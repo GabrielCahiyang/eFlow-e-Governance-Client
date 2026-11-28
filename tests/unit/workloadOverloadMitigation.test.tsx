@@ -33,6 +33,7 @@ function makeSummary(overrides: Partial<MemberWorkloadSummary> = {}): MemberWork
     isOfficeHead: false,
     activeProjectsLed: 2,
     planningProjectsLed: 1,
+    projectMemberships: 0,
     taskLeads: 2,
     taskContributions: 1,
     subtaskLeads: 1,
@@ -40,56 +41,56 @@ function makeSummary(overrides: Partial<MemberWorkloadSummary> = {}): MemberWork
     pendingReviews: 1,
     overdueCount: 0,
     dueSoonCount: 1,
-    loadPoints: 13.0,
+    loadPoints: 108.0,
     utilizationPercent: 108,
     tier: 'overloaded',
-    reasons: ['Load 13.0 pts reaches overload threshold 12.0 pts'],
+    reasons: ['Load score 108.0 pts reached the 100.0 pt overload threshold'],
     ...overrides,
   };
 }
 
 describe('Workload & Overload Mitigation — projection math & override rules', () => {
-  it('uses integer-tenth math cleanly and detects tipping into overload', () => {
+  it('uses integer-tenth math cleanly on the 100-point scale and detects tipping into overload', () => {
     const nearLimit = makeSummary({
       userId: 'u-heavy',
-      activeProjectsLed: 1,
+      activeProjectsLed: 2,
       planningProjectsLed: 0,
       taskLeads: 3,
       taskContributions: 1,
       subtaskLeads: 0,
       subtaskContributions: 1,
       pendingReviews: 0,
-      loadPoints: 10.5,
-      utilizationPercent: 88,
+      loadPoints: 97.0,
+      utilizationPercent: 97,
       tier: 'heavy',
       reasons: [],
     });
 
     const projected = projectMemberWorkload(nearLimit, 'task_lead', DEFAULT_WORKLOAD_THRESHOLDS);
     expect(projected).not.toBeNull();
-    expect(projected!.addedPoints).toBe(2.0);
-    expect(projected!.projectedPoints).toBe(12.5);
+    expect(projected!.addedPoints).toBe(5.0);
+    expect(projected!.projectedPoints).toBe(102.0);
     expect(projected!.projectedTier).toBe('overloaded');
     expect(projected!.tipsIntoOverload).toBe(true);
     expect(projected!.requiresOverride).toBe(true);
   });
 
   it('does not double-count or require override when viewing an existing assignment', () => {
-    const existing = makeSummary({ loadPoints: 12.5, tier: 'overloaded' });
+    const existing = makeSummary({ loadPoints: 105.0, tier: 'overloaded' });
     const projected = projectMemberWorkload(existing, 'task_lead', DEFAULT_WORKLOAD_THRESHOLDS, {
       alreadyAssignedInRole: true,
     });
     expect(projected!.addedPoints).toBe(0);
-    expect(projected!.projectedPoints).toBe(12.5);
+    expect(projected!.projectedPoints).toBe(105.0);
     expect(projected!.requiresOverride).toBe(false);
   });
 
   it('enforces hard role caps (maxActiveProjectLeads, maxActiveTaskLeads, maxOverdueItems)', () => {
     const lowPtsHighCap = makeSummary({
-      loadPoints: 4.5,
+      loadPoints: 45.0,
       tier: 'balanced',
       activeProjectsLed: 2,
-      taskLeads: 4,
+      taskLeads: 9,
       overdueCount: 0,
       reasons: [],
     });
@@ -98,6 +99,7 @@ describe('Workload & Overload Mitigation — projection math & override rules', 
       'project_lead_active',
       DEFAULT_WORKLOAD_THRESHOLDS,
     );
+    expect(projLead!.addedPoints).toBe(40.0);
     expect(projLead!.projectedTier).toBe('overloaded');
     expect(projLead!.reasons.some((r) => r.includes('Leading 3 active projects'))).toBe(true);
 
@@ -107,10 +109,10 @@ describe('Workload & Overload Mitigation — projection math & override rules', 
       DEFAULT_WORKLOAD_THRESHOLDS,
     );
     expect(taskLead!.projectedTier).toBe('overloaded');
-    expect(taskLead!.reasons.some((r) => r.includes('Leading 5 active tasks'))).toBe(true);
+    expect(taskLead!.reasons.some((r) => r.includes('Leading 10 active tasks'))).toBe(true);
 
     const overdueMember = makeSummary({
-      loadPoints: 5.0,
+      loadPoints: 25.0,
       tier: 'overloaded',
       activeProjectsLed: 0,
       taskLeads: 1,
@@ -243,8 +245,8 @@ describe('OverloadMitigationPanel — same-modal breakdown, 1-click switch & ove
       />,
     );
 
-    expect(screen.getByText(/Juan Dela Cruz is overloaded/i)).toBeInTheDocument();
-    expect(screen.getByText(/Projected load:/i)).toBeInTheDocument();
+    expect(screen.getByText('Juan Dela Cruz')).toBeInTheDocument();
+    expect(screen.getByText('Overloaded')).toBeInTheDocument();
 
     // Same-modal active commitments & filtered lighter-loaded teammate
     await waitFor(() => {
@@ -253,8 +255,8 @@ describe('OverloadMitigationPanel — same-modal breakdown, 1-click switch & ove
     expect(screen.getByText('Maria Santos')).toBeInTheDocument();
     expect(screen.queryByText('Excluded Project Lead')).not.toBeInTheDocument();
 
-    // 1-click Assign instead swap
-    fireEvent.click(screen.getByRole('button', { name: /Assign instead/i }));
+    // 1-click Assign swap
+    fireEvent.click(screen.getByRole('button', { name: /^Assign$/i }));
     expect(onSwitchMember).toHaveBeenCalledWith('u-light');
 
     // Override checkbox toggle

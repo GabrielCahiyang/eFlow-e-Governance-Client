@@ -1,40 +1,50 @@
 import { AlertTriangle, CheckCircle2, Flame } from 'lucide-react';
 import type { WorkloadTier } from '../types';
-import { formatLoadPoints } from '../selectors/workloadProjection';
+import { formatCapacityPercent, workloadTierLabel } from '../selectors/workloadProjection';
 import '../workload.css';
 
 export function WorkloadStatusTag({
   tier,
+  utilizationPercent,
   loadPoints,
   label: customLabel,
   compact = false,
+  showPercent,
   onClick,
   title,
 }: {
   tier: WorkloadTier;
+  utilizationPercent?: number;
+  /** Fallback on 100-point scale when utilizationPercent is omitted. */
   loadPoints?: number;
   label?: string;
   compact?: boolean;
+  showPercent?: boolean;
   onClick?: () => void;
   title?: string;
 }) {
-  const label =
-    customLabel ||
-    (tier === 'overloaded'
-      ? 'Overloaded'
-      : tier === 'heavy'
-        ? 'Heavy'
-        : 'Balanced');
+  const resolvedPercent =
+    typeof utilizationPercent === 'number'
+      ? Math.round(utilizationPercent)
+      : typeof loadPoints === 'number'
+        ? Math.round(loadPoints)
+        : undefined;
 
+  const label = customLabel || workloadTierLabel(tier, resolvedPercent);
   const Icon =
     tier === 'overloaded' ? Flame : tier === 'heavy' ? AlertTriangle : CheckCircle2;
+
+  const shouldShowPercent =
+    (showPercent ?? !compact) &&
+    typeof resolvedPercent === 'number' &&
+    resolvedPercent > 0;
 
   const content = (
     <>
       <Icon size={12} aria-hidden="true" />
       <span>{label}</span>
-      {!compact && typeof loadPoints === 'number' && (
-        <span>· {formatLoadPoints(loadPoints)} pts</span>
+      {shouldShowPercent && (
+        <span className="wl-tag__pct">{formatCapacityPercent(resolvedPercent)}</span>
       )}
     </>
   );
@@ -47,7 +57,7 @@ export function WorkloadStatusTag({
           event.stopPropagation();
           onClick();
         }}
-        title={title || `Inspect workload (${label})`}
+        title={title || `View workload (${label})`}
         className={`wl-tag wl-tag--${tier} wl-tag-btn`}
       >
         {content}

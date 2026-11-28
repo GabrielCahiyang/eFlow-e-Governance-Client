@@ -3,8 +3,8 @@ import { FeatureDialog } from '../../../components/ui/FeatureDialog';
 import { SelectInput } from '../../../components/ui/FormField';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { Button } from '../../../components/ui/button';
+import { useToast } from '../../../components/ui/Toast';
 import { requestNavigation, useNavigationBlocker } from '../../../shared/navigationGuard';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
 import { createProjectGroup, createWorkspaceTask, patchWorkspaceTask } from '../services/workspaceService';
@@ -16,6 +16,7 @@ import { projectPrerequisiteChoices, projectPrerequisiteError } from '../selecto
 
 /** Explicit creation from the toolbar; inline rows continue creating on blur. */
 export function CreateWorkDialog({ kind, projectId, groups, onClose, onCreated }: { kind: 'task' | 'group'; projectId: string; groups: ProjectGroup[]; onClose: () => void; onCreated?: () => void }) {
+  const { toast } = useToast();
   const { tasks } = useTasks();
   const titleId = useId();
   const groupIdAttr = useId();
@@ -58,8 +59,7 @@ export function CreateWorkDialog({ kind, projectId, groups, onClose, onCreated }
   const livePrereqError = kind === 'task' ? projectPrerequisiteError(tasks, projectId, '', prerequisites) : '';
   const visiblePrereqError = livePrereqError || prereqSubmitError;
 
-  const submitBlockers = [titleError, groupError, livePrereqError].filter(Boolean);
-  const submitDisabled = busy || submitBlockers.length > 0;
+  const submitDisabled = busy || Boolean(titleError || groupError || livePrereqError);
 
   return <FeatureDialog title={`New ${kind}`} onClose={close} preventClose={busy} contentClassName="pt-small-dialog pt-create-work-dialog">
     <form noValidate className="pt-planning-form" aria-busy={busy} onSubmit={event => {
@@ -83,6 +83,7 @@ export function CreateWorkDialog({ kind, projectId, groups, onClose, onCreated }
           }
           else await createProjectGroup(projectId, title, Math.max(-1, ...groups.map(group => group.position)) + 1);
           // Close the committed draft before any refresh; refresh failure must not recreate it.
+          toast(kind === 'group' ? 'Group added.' : 'Task added.', 'success');
           setTitle(''); pending.current = false; setBusy(false); onClose(); onCreated?.();
         } catch (caught) { setSubmitError(caught instanceof Error ? caught.message : `Could not add ${kind}.`); }
         finally { pending.current = false; setBusy(false); }
@@ -157,9 +158,7 @@ export function CreateWorkDialog({ kind, projectId, groups, onClose, onCreated }
       <div className="pt-planning-actions">
         <Button type="button" variant="outline" disabled={busy} onClick={close}>{created ? 'Close' : 'Cancel'}</Button>
         {!created && (
-          <ActionBlockerGroup actionLabel={`Add ${kind}`} blockers={submitBlockers} busy={busy}>
-            <Button type="submit" disabled={submitDisabled}>{busy ? 'Adding…' : `Add ${kind}`}</Button>
-          </ActionBlockerGroup>
+          <Button type="submit" disabled={submitDisabled}>{busy ? 'Adding…' : `Add ${kind}`}</Button>
         )}
       </div>
     </form>

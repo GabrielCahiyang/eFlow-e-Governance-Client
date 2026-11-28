@@ -6,6 +6,7 @@ import { BoundedTextInput, BoundedTextarea } from "../../../components/ui/Bounde
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { Button } from "../../../components/ui/button";
+import { useToast } from "../../../components/ui/Toast";
 import { deleteProject } from "../services/projectService";
 import { fetchProjectDeletionBlockers } from "../services/projectLifecycleService";
 import type { ProjectStatus } from "../services/types";
@@ -33,6 +34,7 @@ export function ProjectDeleteDialog({
   onDeleted: () => void;
   onArchive?: () => void;
 }) {
+  const { toast } = useToast();
   const [confirmation, setConfirmation] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [reasonTouched, setReasonTouched] = React.useState(false);
@@ -162,11 +164,12 @@ export function ProjectDeleteDialog({
       } else {
         await deleteProject(projectId, trimmedConfirm, trimmedReason);
       }
+      toast(draft ? "Project draft discarded." : "Project permanently deleted.", "success");
       onDeleted();
     } catch (caught) {
-      setError(
-        readableUiError(caught, "Project deletion failed.", 'write'),
-      );
+      const message = readableUiError(caught, "Project deletion failed.", 'write');
+      setError(message);
+      toast(message, "error");
       setCheck({});
       retryCheck();
     } finally {
@@ -211,7 +214,7 @@ export function ProjectDeleteDialog({
                 className="inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 active:bg-rose-800 shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
               >
                 {deleting && <Icons.Loader2 size={16} className="animate-spin" />}
-                {deleting ? "Deleting…" : draft ? "Discard draft" : "Delete permanently"}
+                {deleting ? (draft ? "Discarding…" : "Deleting…") : draft ? "Discard draft" : "Delete permanently"}
               </button>
               <FieldValidationTooltip
                 id={actionTooltipId}

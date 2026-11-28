@@ -435,7 +435,9 @@ export function NotificationBell({
         );
       } catch {
         if (recipientRef.current === recipient) {
-          setReadError("We couldn’t mark this notification as read. Try again.");
+          const message = "We couldn’t mark this notification as read. Try again.";
+          setReadError(message);
+          toastRef.current(message, "error");
         }
       } finally {
         if (recipientRef.current === recipient) setMarkingId(null);
@@ -462,7 +464,9 @@ export function NotificationBell({
       setLiveBanners([]);
     } catch {
       if (recipientRef.current === recipient) {
-        setReadError("We couldn’t mark your notifications as read. Try again.");
+        const message = "We couldn’t mark your notifications as read. Try again.";
+        setReadError(message);
+        toastRef.current(message, "error");
       }
     } finally {
       if (recipientRef.current === recipient) setMarkingAll(false);

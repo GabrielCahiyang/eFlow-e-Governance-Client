@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../../components/ui/dialog";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { motionTransition } from "../../../shared/motion/motionTokens";
 import { readableUiError } from "../../../shared/userFacingError";
@@ -21,6 +20,7 @@ import { acknowledgePettyCashRelease } from "../services/budgetService";
 import { buildDvCode } from "./DisbursementVoucherDialog";
 import { peso } from "./budgetUi";
 import { formatFundingRequestCode } from "../selectors/cashWorkflowRules";
+import { useToast } from "../../../components/ui/Toast";
 
 export function VoucherConfirmDialog({
   release,
@@ -35,6 +35,7 @@ export function VoucherConfirmDialog({
   onClose: () => void;
   onAcknowledged: () => Promise<void>;
 }) {
+  const { toast } = useToast();
   const voucherId = useId();
   const expected = buildDvCode(release, request, fiscalYear);
   const [input, setInput] = useState("");
@@ -52,12 +53,6 @@ export function VoucherConfirmDialog({
       : "";
   const visibleVoucherError = touched || input.length > 0 ? voucherError : "";
   const confirmDisabled = busy || !matches;
-  const confirmBlocker =
-    !input.trim()
-      ? "Enter the Disbursement Voucher number provided by the releasing officer."
-      : !matches
-        ? "Entered voucher number does not match this release's voucher code."
-        : "";
 
   const confirm = async () => {
     setTouched(true);
@@ -68,11 +63,14 @@ export function VoucherConfirmDialog({
     try {
       await acknowledgePettyCashRelease(release.id, expected);
     } catch (caught) {
-      setError(readableUiError(caught, "Acknowledgement could not be recorded.", "write"));
+      const msg = readableUiError(caught, "Acknowledgement could not be recorded.", "write");
+      setError(msg);
+      toast(msg, "error");
       inFlight.current = false;
       setBusy(false);
       return;
     }
+    toast("Cash receipt confirmed.", "success");
     onClose();
     await onAcknowledged();
   };
@@ -167,22 +165,15 @@ export function VoucherConfirmDialog({
           >
             Cancel
           </Button>
-          <ActionBlockerGroup
-            actionLabel="Confirm Receipt"
-            blockers={confirmDisabled ? confirmBlocker : []}
-            busy={busy}
-            size="sm"
+          <Button
+            kind="primary"
+            size="small"
+            disabled={confirmDisabled}
+            loading={busy}
+            onClick={() => { void confirm(); }}
           >
-            <Button
-              kind="primary"
-              size="small"
-              disabled={confirmDisabled}
-              loading={busy}
-              onClick={() => { void confirm(); }}
-            >
-              Confirm Receipt
-            </Button>
-          </ActionBlockerGroup>
+            Confirm Receipt
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

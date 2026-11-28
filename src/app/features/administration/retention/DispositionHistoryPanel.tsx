@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Download, FileCheck2 } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
+import { useToast } from "../../../components/ui/Toast";
 import { StatusPill } from "../../../components/ui/workspace/StatusPill";
 import { fetchDispositionCertificate, formatStorageBytes } from "./retentionService";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
@@ -25,7 +27,12 @@ export function DispositionHistoryPanel({
   dispositions: RetentionDisposition[];
   onError: (message: string) => void;
 }) {
+  const { toast } = useToast();
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
   const downloadCertificate = async (item: RetentionDisposition) => {
+    if (downloadingId) return;
+    setDownloadingId(item.id);
     try {
       const detail = await fetchDispositionCertificate(item.id);
       const blob = new Blob([JSON.stringify(detail, null, 2)], { type: "application/json" });
@@ -37,8 +44,14 @@ export function DispositionHistoryPanel({
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast("Disposition certificate downloaded.", "success");
     } catch (caught) {
-      onError(caught instanceof Error ? caught.message : "Could not download disposition certificate.");
+      const message =
+        caught instanceof Error ? caught.message : "Could not download disposition certificate.";
+      onError(message);
+      toast(message, "error");
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -127,10 +140,12 @@ export function DispositionHistoryPanel({
                       type="button"
                       variant="outline"
                       size="sm"
+                      pending={downloadingId === item.id}
+                      disabled={Boolean(downloadingId)}
                       onClick={() => void downloadCertificate(item)}
                     >
                       <Download size={13} aria-hidden="true" />
-                      JSON
+                      {downloadingId === item.id ? "Downloading…" : "JSON"}
                     </Button>
                   </td>
                 </tr>

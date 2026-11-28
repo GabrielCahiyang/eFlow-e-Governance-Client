@@ -1,11 +1,11 @@
 import { readableUiError } from '../../../shared/userFacingError';
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Wallet, Plus, X } from 'lucide-react';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
+import { useToast } from '../../../components/ui/Toast';
 import { diffCentavos, exceedsCentavos, formatPeso, sumCentavos, toCentavos } from '../../../shared/currency';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
 import { useProjectFlow } from '../useProjectFlow';
@@ -110,6 +110,7 @@ export function TaskProjectFunding({
  onChanged:()=>Promise<void>;
  onBusyChange?:(busy:boolean)=>void;
 }){
+ const { toast } = useToast();
  const flow=useProjectFlow(projectId),[lines,setLines]=useState([{sourceId:'',amount:0}]),[reason,setReason]=useState(''),[reasonTouched,setReasonTouched]=useState(false),[touchedRows,setTouchedRows]=useState<Record<number,boolean>>({}),[busy,setBusy]=useState(false),[error,setError]=useState('');const key=useRef(crypto.randomUUID()),pending=useRef(false),attempt=useRef<{lines:{sourceId:string;amount:number}[];reason:string}|null>(null);const [uncertain,setUncertain]=useState(false);
  const reasonId=useId();
  const data=flow.data;
@@ -185,8 +186,8 @@ export function TaskProjectFunding({
    attempt.current??={lines:lines.map(line=>({...line})),reason:reason.trim()};
    try{await projectFlowCall('allocate_project_task_funding',{p_task:taskId,p_lines:attempt.current.lines,p_reason:attempt.current.reason,p_key:key.current});}
    catch(e){if(e instanceof ProjectFlowError&&!uncertain){attempt.current=null;key.current=crypto.randomUUID();setUncertain(false);}else setUncertain(true);throw e;}
-   attempt.current=null;setUncertain(false);key.current=crypto.randomUUID();setReason('');setReasonTouched(false);setTouchedRows({});setLines([{sourceId:'',amount:0}]);await flow.reload();await onChanged();
-  }catch(e){setError(readableUiError(e, "Task allocation could not be saved.", 'write'));}finally{pending.current=false;setBusy(false);}
+   attempt.current=null;setUncertain(false);key.current=crypto.randomUUID();setReason('');setReasonTouched(false);setTouchedRows({});setLines([{sourceId:'',amount:0}]);await flow.reload();await onChanged();toast('Task budget allocated.','success');
+  }catch(e){const message=readableUiError(e, "Task allocation could not be saved.", 'write');setError(message);toast(message,'error');}finally{pending.current=false;setBusy(false);}
  }
 
  const fieldsetDisabled=busy||uncertain||!data.ready||!sources.length;
@@ -216,16 +217,12 @@ export function TaskProjectFunding({
       }}
      />
      <label>Amount <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">*</span><MoneyInput aria-label={`Task account ${index+1} amount`} min="0" max={INPUT_LIMITS.MONEY_MAX_BUDGET} availableMax={selected?.available} showCeilingHint={Boolean(selected)||Boolean(touchedRows[index])} externalError={issue?.amountErr} step="0.01" value={line.amount||''} onBlur={()=>setTouchedRows(prev=>({...prev,[index]:true}))} onValueChange={value=>{setTouchedRows(prev=>({...prev,[index]:true}));setLines(rows=>rows.map((row,i)=>i===index?{...row,amount:Number(value)}:row));}}/></label>
-     <ActionBlockerGroup actionLabel={`Remove task funding source ${index+1}`} blockers={removeDisabled?'At least one funding account is required.':''} busy={fieldsetDisabled} compact size="sm">
-      <WorkspaceTooltip content={`Remove task funding source ${index+1}`} disabled={removeDisabled||fieldsetDisabled}>
-       <button type="button" disabled={removeDisabled} aria-label={`Remove task funding source ${index+1}`} onClick={()=>{setLines(rows=>rows.filter((_,i)=>i!==index));setTouchedRows(prev=>{const next:Record<number,boolean>={};Object.entries(prev).forEach(([k,v])=>{const idx=Number(k);if(idx<index)next[idx]=v;else if(idx>index)next[idx-1]=v;});return next;});}}><X size={16}/></button>
-      </WorkspaceTooltip>
-     </ActionBlockerGroup>
+     <WorkspaceTooltip content={`Remove task funding source ${index+1}`} disabled={removeDisabled||fieldsetDisabled}>
+      <button type="button" disabled={removeDisabled} aria-label={`Remove task funding source ${index+1}`} onClick={()=>{setLines(rows=>rows.filter((_,i)=>i!==index));setTouchedRows(prev=>{const next:Record<number,boolean>={};Object.entries(prev).forEach(([k,v])=>{const idx=Number(k);if(idx<index)next[idx]=v;else if(idx>index)next[idx-1]=v;});return next;});}}><X size={16}/></button>
+     </WorkspaceTooltip>
     </div>;
    })}
-   <ActionBlockerGroup actionLabel="Add another account" blockers={addAccountDisabled?'All available project budget accounts are already added.':''} busy={fieldsetDisabled} compact size="sm">
-    <button type="button" className="pf-task-accounts__add" disabled={addAccountDisabled} onClick={()=>setLines(rows=>rows.length>=sources.length?rows:[...rows,{sourceId:'',amount:0}])}><Plus size={16}/>Add another account</button>
-   </ActionBlockerGroup>
+   <button type="button" className="pf-task-accounts__add" disabled={addAccountDisabled} onClick={()=>setLines(rows=>rows.length>=sources.length?rows:[...rows,{sourceId:'',amount:0}])}><Plus size={16}/>Add another account</button>
    <div className="pf-task-accounts__totals">{funded&&<div><span>Already allocated</span><strong>₱{existing.toLocaleString('en-PH')}</strong></div>}<div><span>{funded?'Adding now':'Task budget'}</span><strong>₱{added.toLocaleString('en-PH')}</strong></div>{funded&&<div><span>New task total</span><strong>₱{newTaskTotal.toLocaleString('en-PH')}</strong></div>}</div>
    <div className="pf-field">
     <label htmlFor={reasonId}>Allocation reason <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">*</span></label>
@@ -241,7 +238,7 @@ export function TaskProjectFunding({
      onBlur={()=>setReasonTouched(true)}
     />
    </div>
-   {!onActionState&&<ActionBlockerGroup actionLabel={funded?'Add to task budget':'Allocate task budget'} blockers={blockedReasons} busy={fieldsetDisabled}><button type="button" className="pf-primary" disabled={submitDisabled} onClick={()=>void save()}>{busy?'Saving…':funded?'Add to task budget':'Allocate task budget'}</button></ActionBlockerGroup>}
+   {!onActionState&&<button type="button" className="pf-primary" disabled={submitDisabled} onClick={()=>void save()}>{busy?'Saving…':funded?'Add to task budget':'Allocate task budget'}</button>}
   </fieldset>
   {!onActionState&&uncertain&&<button type="button" className="pf-primary" disabled={busy} onClick={()=>void save()}>Verify saved task allocation</button>}
   <FlowError error={error}/>

@@ -4,6 +4,7 @@ import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTool
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowLeft, ImagePlus, Info, Phone, Pin, Send, Video, X } from 'lucide-react';
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { useToast } from '../../../components/ui/Toast';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { deleteMessage, sendMessage } from '../../../services/chatService';
 import { initiateCall } from '../../../services/callService';
@@ -25,12 +26,14 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
   targetMessageId?: string; onClearTarget: () => void;
 }) {
   const { refresh: refreshList, outgoingCall, setOutgoingCall } = useMessages();
+  const { toast } = useToast();
   const thread = useConversation(conversation.channelId, conversation.unread, refreshList);
   const [showInfo, setShowInfo] = useState(false);
   const [draft, setDraft] = useState<ChatDraft>({ text: '', mentions: [] });
   const [image, setImage] = useState<{ file: File; preview: string }>();
   const [reply, setReply] = useState<Message>();
   const [busy, setBusy] = useState(false);
+  const [startingCall, setStartingCall] = useState(false);
   const [error, setError] = useState('');
   const [selectedPinId, setSelectedPin] = useState<string>();
   const selectedPin = thread.pinned.find(message => message.id === selectedPinId);
@@ -43,6 +46,7 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
   const composer = useRef<HTMLTextAreaElement>(null);
   const imagePicker = useRef<HTMLInputElement>(null);
   const sending = useRef(false);
+  const startingCallRef = useRef(false);
   const nearBottom = useRef(true);
   const group = conversation.channelType !== 'direct';
   const parentProject = conversation.parentProjectId ?? conversation.projectId;
@@ -130,20 +134,37 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
     } finally { sending.current = false; setBusy(false); }
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, successMessage?: string) {
     setError('');
-    try { await action(); await Promise.all([thread.refresh(), refreshList()]); }
-    catch (failure) { setError(errorMessage(failure, 'Could not update this message.')); }
+    try {
+      await action();
+      await Promise.all([thread.refresh(), refreshList()]);
+      if (successMessage) toast(successMessage, 'success');
+    } catch (failure) {
+      const message = errorMessage(failure, 'Could not update this message.');
+      setError(message);
+      toast(message, 'error');
+    }
   }
 
   async function startCall(callType: 'audio' | 'video') {
-    if (!userId || !conversation.otherUserId || outgoingCall) return;
+    if (!userId || !conversation.otherUserId || outgoingCall || startingCallRef.current) return;
+    startingCallRef.current = true;
+    setStartingCall(true);
+    setError('');
     const callerName = userName || 'Someone';
     try {
       const id = await initiateCall(conversation.channelId, userId, callerName, conversation.otherUserId, conversation.name, callType);
       setOutgoingCall({ id, channelId: conversation.channelId, callerId: userId, callerName,
         calleeId: conversation.otherUserId, calleeName: conversation.name, callType, status: 'ringing' });
-    } catch (failure) { setError(errorMessage(failure, 'Could not start the call.')); }
+    } catch (failure) {
+      const message = errorMessage(failure, 'Could not start the call.');
+      setError(message);
+      toast(message, 'error');
+    } finally {
+      startingCallRef.current = false;
+      setStartingCall(false);
+    }
   }
 
   function showPinned(message: Message) {
@@ -168,12 +189,16 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
         <div className="messages-thread-tools">
           {!conversation.archived && !conversation.projectId && <WorkspaceTooltip content={conversation.personalPin ? 'Unpin chat' : 'Pin chat'}><button type="button" className="messages-icon-button"
             aria-label={conversation.personalPin ? 'Unpin chat' : 'Pin chat'}
-            aria-pressed={Boolean(conversation.personalPin)} onClick={() => void run(async () => {
-              await setConversationPin(conversation.channelId, !conversation.personalPin); await refreshList();
-            })}><Pin size={17} /></button></WorkspaceTooltip>}
+            aria-pressed={Boolean(conversation.personalPin)} onClick={() => {
+              const nextPin = !conversation.personalPin;
+              void run(
+                () => setConversationPin(conversation.channelId, nextPin),
+                nextPin ? 'Conversation pinned.' : 'Conversation unpinned.',
+              );
+            }}><Pin size={17} /></button></WorkspaceTooltip>}
           {conversation.channelType === 'direct' && conversation.otherUserId && <>
-            <WorkspaceTooltip content="Start audio call"><button type="button" className="messages-icon-button" aria-label="Start audio call" onClick={() => void startCall('audio')}><Phone size={18} /></button></WorkspaceTooltip>
-            <WorkspaceTooltip content="Start video call"><button type="button" className="messages-icon-button" aria-label="Start video call" onClick={() => void startCall('video')}><Video size={19} /></button></WorkspaceTooltip>
+            <WorkspaceTooltip content="Start audio call"><button type="button" className="messages-icon-button" aria-label="Start audio call" disabled={startingCall || Boolean(outgoingCall)} onClick={() => void startCall('audio')}><Phone size={18} /></button></WorkspaceTooltip>
+            <WorkspaceTooltip content="Start video call"><button type="button" className="messages-icon-button" aria-label="Start video call" disabled={startingCall || Boolean(outgoingCall)} onClick={() => void startCall('video')}><Video size={19} /></button></WorkspaceTooltip>
           </>}
           <WorkspaceTooltip content="Chat details" disabled={showInfo}><button type="button" className="messages-icon-button" aria-label="Chat info" aria-expanded={showInfo} onClick={() => setShowInfo(value => !value)}><Info size={20} /></button></WorkspaceTooltip>
         </div>
@@ -211,14 +236,19 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
           userId={userId} group={group} historyRef={historyRef} nicknames={nicknames} highlightedId={targetMessageId} readOnly={conversation.archived}
           onReply={message => { setReply(message); composer.current?.focus(); }}
           onReact={(message, emoji) => void run(() => toggleMessageReaction(message.id, emoji))}
-          onPin={message => void run(() => setMessagePin(message.id, !message.pinned))}
+          onPin={message => {
+            const nextPin = !message.pinned;
+            void run(
+              () => setMessagePin(message.id, nextPin),
+              nextPin ? 'Message pinned.' : 'Message unpinned.',
+            );
+          }}
           onDelete={message => void (async () => {
             if (await confirmation.confirm({ title: 'Remove this message for everyone?', actionLabel: 'Remove for everyone', description: 'The message will be replaced by a deleted-message marker.', danger: true })) {
               await run(async () => {
                 await deleteMessage(message.id);
                 if (reply?.id === message.id) setReply(undefined);
-                await refreshList();
-              });
+              }, 'Message deleted.');
             }
           })()} />
       </div>

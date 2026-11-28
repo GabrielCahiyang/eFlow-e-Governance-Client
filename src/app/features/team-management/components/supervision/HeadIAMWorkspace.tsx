@@ -1,5 +1,7 @@
 import { readableUiError } from '../../../../shared/userFacingError';
 import { EmptyState } from '../../../../components/ui/EmptyState';
+import { useToast } from '../../../../components/ui/Toast';
+import { useConfirmation } from '../../../../components/ui/useConfirmation';
 import { useMemo, useState } from "react";
 import * as m from "motion/react-m";
 import {
@@ -31,6 +33,8 @@ function PeopleTab({
   employees: Employee[];
   roles: ReadonlyMap<string, string>;
 }) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
@@ -51,6 +55,16 @@ function PeopleTab({
   }, [employees, query]);
 
   const update = async (employee: Employee, assign: boolean) => {
+    if (!assign) {
+      const confirmed = await confirmation.confirm({
+        title: `Remove accounting access for ${employee.name}?`,
+        description:
+          "They will return to standard Member access and lose the Accounting Staff workspace.",
+        actionLabel: "Remove accounting access",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     setBusyId(employee.id);
     setError("");
     try {
@@ -59,10 +73,18 @@ function PeopleTab({
         ...cur,
         [employee.id]: assign ? "accounting_staff" : "member",
       }));
-    } catch (err) {
-      setError(
-        readableUiError(err, "Accounting access could not be updated.", 'write'),
+      toast(
+        assign ? "Accounting access assigned." : "Accounting access removed.",
+        "success",
       );
+    } catch (err) {
+      const message = readableUiError(
+        err,
+        "Accounting access could not be updated.",
+        "write",
+      );
+      setError(message);
+      toast(message, "error");
     } finally {
       setBusyId("");
     }
@@ -200,6 +222,7 @@ function PeopleTab({
           </div>
         </div>
       </div>
+      {confirmation.dialog}
     </m.div>
   );
 }

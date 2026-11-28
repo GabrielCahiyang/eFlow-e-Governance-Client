@@ -2,6 +2,8 @@ import {ProjectTaskEditDialog} from './ProjectTaskEditDialog';
 import { useRef, useState } from 'react';
 import { ArrowUp,ArrowDown,FolderInput,Pencil,Trash2,ChevronDown,ChevronRight,MoreHorizontal,PanelRight } from 'lucide-react';
 import { InlineEditableText, ActionMenu, WorkspaceTooltip } from '../../../components/ui/workspace';
+import { useToast } from '../../../components/ui/Toast';
+import { readableUiError } from '../../../shared/userFacingError';
 import { getTaskLeadId,isTaskLead,TASK_STATUS_LABELS,TaskTeamEditorDialog,type Task } from '../../tasks';
 import type { Subtask } from '../../subtasks';
 import type { UserProfile,Organization } from '../../../types';
@@ -25,8 +27,9 @@ export function ProjectTaskRow(props:ProjectTaskRowProps){
 }
 function SupportedTaskRow(props:ProjectTaskRowProps){const controller=useWorkTree(props.task.id);return <ProjectTaskRowContent {...props} controller={controller}/>;}
 function ProjectTaskRowContent({task,tasks,groups,profiles,orgs,columns,editable,delegatedEdit=false,canSetOffice=false,userId,subtasks,onOpen,onOpenSubitem,refreshSubitems,reorderable,onMove,run,locked=false,projectStatus,projectLeadId,projectStartDate,projectTargetDate,controller}:ProjectTaskRowProps & {controller?:WorkTreeController}){
+ const { toast } = useToast();
  const [expanded,setExpanded]=useState(false),[busy,setBusy]=useState(false),[createRequest,setCreateRequest]=useState(0),[collapsedIds,setCollapsedIds]=useState(new Set<string>());
- const focusSubitemOnClose=useRef(false), openTaskOnClose=useRef<boolean|TaskInspectorOrigin['section']>(false),openTeamOnClose=useRef(false),deleteOnClose=useRef(false), actionTrigger=useRef<HTMLButtonElement>(null), pendingEdit=useRef(false);
+ const focusSubitemOnClose=useRef(false), openTaskOnClose=useRef<boolean|TaskInspectorOrigin['section']>(false),openTeamOnClose=useRef(false),deleteOnClose=useRef(false), actionTrigger=useRef<HTMLButtonElement>(null), pendingEdit=useRef(false), moveInFlight=useRef(false);
  const [editOpen,setEditOpen]=useState(false);
  const [staffing,setStaffing]=useState(false),[teamEditor,setTeamEditor]=useState(false);
  const officeState=useProjectOfficeContext(), {user,userProfile,can}=useAuth();
@@ -62,7 +65,23 @@ function ProjectTaskRowContent({task,tasks,groups,profiles,orgs,columns,editable
  const save=(patch:Parameters<typeof patchWorkspaceTask>[1])=>write(()=>patchWorkspaceTask(task.id,patch));
 
  const statuses=inlineStatusOptions(task,userId,editable&&!readOnly);
- const moveActions=groups.filter(g=>g.id!==task.groupId).map(g=>({id:g.id,label:g.title,disabled:!canSetOffice&&!editable,onSelect:()=>{const position=Math.max(0,...tasks.filter(t=>t.groupId===g.id).map(t=>(t.workspacePosition||0)+1));void run(()=>canSetOffice&&shared?moveProjectOfficeTask(task.id,g.id,position):save({group_id:g.id,workspace_position:position}));}}));
+ const moveToGroup=(targetGroup:ProjectGroup)=>{
+  if(moveInFlight.current||pendingEdit.current||deletion.pending)return;
+  moveInFlight.current=true;
+  const position=Math.max(0,...tasks.filter(t=>t.groupId===targetGroup.id).map(t=>(t.workspacePosition||0)+1));
+  void run(async()=>{
+   try{
+    await write(()=>canSetOffice&&shared?moveProjectOfficeTask(task.id,targetGroup.id,position):patchWorkspaceTask(task.id,{group_id:targetGroup.id,workspace_position:position}));
+    toast('Task moved.','success');
+   }catch(error){
+    toast(readableUiError(error,'Could not move task.','write'),'error');
+    throw error;
+   }finally{
+    moveInFlight.current=false;
+   }
+  });
+ };
+ const moveActions=groups.filter(g=>g.id!==task.groupId).map(g=>({id:g.id,label:g.title,disabled:(!canSetOffice&&!editable)||busy||deletion.pending,onSelect:()=>moveToGroup(g)}));
  return <><tr className="pt-task-row">
  <td className="pt-row-actions-cell"><ActionMenu tooltip="Task actions" trigger={<button ref={actionTrigger} type="button" disabled={busy||deletion.pending} className="pt-row-actions-button" aria-label={'Actions for '+task.title}><MoreHorizontal size={16}/></button>} onCloseAutoFocus={event=>{
    if(deleteOnClose.current){deleteOnClose.current=false;event.preventDefault();requestAnimationFrame(()=>{actionTrigger.current?.focus();void deletion.remove();});return;}

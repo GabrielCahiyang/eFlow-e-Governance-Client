@@ -10,6 +10,7 @@ import {
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { motionTransition } from "../../../shared/motion/motionTokens";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { formatDate } from "../../../components/workflow/primitives";
 import type {
   CommittedProposalDeliverySummary,
@@ -42,6 +43,7 @@ export function CommittedProposalDeliveryPanel({
   onArchive: () => Promise<void>;
 }) {
   const [confirmArchive, setConfirmArchive] = React.useState(false);
+  const confirmation = useConfirmation();
   const [isArchivedOptimistic, setIsArchivedOptimistic] = React.useState(false);
 
   const effectiveStage = isArchivedOptimistic ? "archived" : summary.stage;
@@ -60,6 +62,19 @@ export function CommittedProposalDeliveryPanel({
   const totalAttention =
     summary.overdueCount + summary.changesRequestedCount;
 
+  const handleMarkCompleted = async () => {
+    if (busy) return;
+    const confirmed = await confirmation.confirm({
+      title: "Mark operational projects completed?",
+      description:
+        "This marks all operational projects for this proposal as completed and closes active delivery.",
+      actionLabel: "Mark completed",
+      tone: "approve",
+    });
+    if (!confirmed) return;
+    await onMarkCompleted();
+  };
+
   const handleConfirmArchive = async () => {
     setIsArchivedOptimistic(true);
     setConfirmArchive(false);
@@ -72,6 +87,7 @@ export function CommittedProposalDeliveryPanel({
 
   return (
     <div className="space-y-4">
+      {confirmation.dialog}
       {/* Stage Alert when attention or action is required */}
       {effectiveStage === "attention" && (
         <div className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800">
@@ -107,7 +123,7 @@ export function CommittedProposalDeliveryPanel({
             <Button
               size="small"
               disabled={busy}
-              onClick={() => void onMarkCompleted()}
+              onClick={() => void handleMarkCompleted()}
             >
               {busy ? "Updating…" : "Mark projects completed"}
             </Button>

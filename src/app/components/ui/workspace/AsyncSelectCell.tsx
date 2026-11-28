@@ -7,6 +7,11 @@ export function AsyncSelectCell({ value, label, disabled, onSave, children, clas
   const [draft, setDraft] = useState(value), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const pending = useRef(false), baseline = useRef(value), input = useRef<HTMLSelectElement>(null), errorId = useId();
   useEffect(() => { if (!error && !pending.current) { baseline.current = value; setDraft(value); } }, [value]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   useNavigationBlocker({ label, dirty: Boolean(error && draft !== baseline.current), pending: busy, pendingCheck: () => pending.current, onDiscard: () => { setDraft(baseline.current); setError(''); } });
   const commit = async (next: string) => {
     if (disabled || pending.current || next === baseline.current) return;

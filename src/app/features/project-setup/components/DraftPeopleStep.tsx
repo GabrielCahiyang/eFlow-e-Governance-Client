@@ -16,21 +16,29 @@ export function DraftPeopleStep({
   profilesLoading = false,
   orgId,
   projectLeadId,
+  officeHeadId,
   selectedIds,
+  editorIds = [],
   disabled = false,
   disabledReason = '',
   workloadByUser,
+  workloadLoading = false,
   onToggle,
+  onToggleEditor,
 }: {
   profiles: UserProfile[];
   profilesLoading?: boolean;
   orgId?: string;
   projectLeadId?: string;
+  officeHeadId?: string;
   selectedIds: string[];
+  editorIds?: string[];
   disabled?: boolean;
   disabledReason?: string;
   workloadByUser: Map<string, MemberWorkloadSummary>;
+  workloadLoading?: boolean;
   onToggle: (userId: string, checked: boolean) => void;
+  onToggleEditor?: (userId: string, canEdit: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
   const [inspectUserId, setInspectUserId] = useState<string | null>(null);
@@ -97,8 +105,8 @@ export function DraftPeopleStep({
       ) : (
         <div className="po-member-editor" aria-label="Own Office project team">
           <p className="po-help">
-            Select office members to join this project (optional). Your selections stay saved across tabs and apply
-            automatically when project setup finishes.
+            Select office members to join this project and check Can edit to grant project editing access. Your
+            selections apply automatically when project setup finishes.
           </p>
           <label className="po-search-field">
             <Search size={16} aria-hidden="true" />
@@ -115,10 +123,11 @@ export function DraftPeopleStep({
             <div className="po-member-access-heading">
               <span>Office members</span>
               <span>Workload</span>
-              <span>Team status</span>
+              <span>Editing access</span>
             </div>
             {people.map((person) => {
               const isLead = Boolean(projectLeadId && person.id === projectLeadId);
+              const isHead = Boolean(officeHeadId && person.id === officeHeadId) || person.role === 'head';
               const included = isLead || selectedIds.includes(person.id);
               const memberLoad = workloadByUser.get(person.id);
               return (
@@ -155,20 +164,42 @@ export function DraftPeopleStep({
                     {memberLoad ? (
                       <WorkloadStatusTag
                         tier={memberLoad.tier}
-                        loadPoints={memberLoad.loadPoints}
+                        utilizationPercent={memberLoad.utilizationPercent}
                         compact
+                        showPercent
                         onClick={() => setInspectUserId(person.id)}
-                        title={`Inspect ${person.full_name}'s workload breakdown`}
+                        title={`View ${person.full_name}'s workload (${memberLoad.utilizationPercent}% capacity)`}
                       />
+                    ) : workloadLoading ? (
+                      <span className="po-member-edit-head">Loading…</span>
                     ) : (
                       <span className="po-member-edit-head" aria-hidden="true">
                         —
                       </span>
                     )}
                   </div>
-                  <span className="po-member-edit-head">
-                    {isLead ? 'Project Lead' : included ? 'Selected' : '—'}
-                  </span>
+                  {included ? (
+                    isHead ? (
+                      <span className="po-member-edit-head">Office Head</span>
+                    ) : onToggleEditor ? (
+                      <label className="po-member-edit-check">
+                        <input
+                          type="checkbox"
+                          aria-label={`Can edit · ${person.full_name}`}
+                          checked={editorIds.includes(person.id)}
+                          disabled={disabled}
+                          onChange={(event) => onToggleEditor(person.id, event.target.checked)}
+                        />
+                        <span>Can edit</span>
+                      </label>
+                    ) : (
+                      <span className="po-member-edit-head">{isLead ? 'Project Lead' : 'Selected'}</span>
+                    )
+                  ) : (
+                    <span className="po-member-edit-head" aria-hidden="true">
+                      —
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -203,7 +234,7 @@ export function DraftPeopleStep({
                       className="wl-alt-card__btn"
                       onClick={() => setInspectUserId(member.userId)}
                     >
-                      View {member.fullName.split(' ')[0]}&apos;s load ({member.loadPoints.toFixed(1)} pts)
+                      View {member.fullName.split(' ')[0]} ({member.utilizationPercent}%)
                     </button>
                   ))}
                 </div>

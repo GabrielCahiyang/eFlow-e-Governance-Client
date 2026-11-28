@@ -5,8 +5,8 @@ export function downloadBudgetCsv(name: string, headings: string[], rows: Array<
   const blob=new Blob(['\uFEFF'+[headings,...rows].map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);
 }
-export function printBudgetTable(title:string,headings:string[],rows:Array<Array<string|number>>) {
-  const page=window.open('','_blank');if(!page)return;
+export function printBudgetTable(title:string,headings:string[],rows:Array<Array<string|number>>): boolean {
+  const page=window.open('','_blank');if(!page)return false;
   page.opener=null;
   const columns: ReportColumn<Array<string|number>>[] = headings.map((header, index) => ({
     key: `col_${index}`,
@@ -25,4 +25,5 @@ export function printBudgetTable(title:string,headings:string[],rows:Array<Array
   );
   page.document.write(html);
   page.document.close();
+  return true;
 }

@@ -1,8 +1,8 @@
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, ModalButton } from '../../../components/ui/Modal';
+import { useToast } from '../../../components/ui/Toast';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
 import { requestNavigation } from '../../../shared/navigationGuard';
@@ -27,6 +27,7 @@ export function InviteMemberDialog({
   onOpenChange: (open: boolean) => void;
   onSent: () => void;
 }) {
+  const { toast } = useToast();
   const [rows, setRows] = useState<Row[]>(() => [emptyRow()]);
   const [touchedRows, setTouchedRows] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
@@ -82,21 +83,14 @@ export function InviteMemberDialog({
     }
     return '';
   };
-  const rowBlockers = rows
-    .map((row, index) => {
-      const issue = getRowValidationError(row);
-      return issue ? `Fix Email address ${index + 1}: ${issue}` : '';
-    })
-    .filter(Boolean);
-  const sendBlockers =
-    nonEmptyRows.length === 0
-      ? ['Enter at least one valid email address before sending invitations.']
-      : rowBlockers;
+  const cannotSend =
+    nonEmptyRows.length === 0 ||
+    rows.some((row) => Boolean(getRowValidationError(row)));
 
   async function send(event: React.FormEvent) {
     event.preventDefault();
     if (guard.pendingRef.current) return;
-    if (sendBlockers.length > 0) {
+    if (cannotSend) {
       setTouchedRows((current) => {
         const next = { ...current };
         for (const row of rows) next[row.id] = true;
@@ -177,14 +171,24 @@ export function InviteMemberDialog({
         );
       }
       setRows((current) => current.filter((row) => !created.has(row.id)));
-      if (errors.length) setMessage(errors.join('\n'));
-      else {
+      if (errors.length) {
+        setMessage(errors.join('\n'));
+      } else {
+        const sentCount = created.size;
+        if (sentCount > 0) {
+          toast(
+            sentCount === 1 ? 'Invitation sent.' : `${sentCount} invitations sent.`,
+            'success',
+          );
+        }
         guard.markClean();
         onOpenChange(false);
         reset();
       }
     } catch (error) {
-      setMessage((error as Error).message);
+      const errorMessage = (error as Error).message;
+      setMessage(errorMessage);
+      toast(errorMessage || 'Could not send invitations.', 'error');
     } finally {
       guard.pendingRef.current = false;
       setBusy(false);
@@ -205,20 +209,14 @@ export function InviteMemberDialog({
             <ModalButton disabled={busy} onClick={close}>
               Remind me later
             </ModalButton>
-            <ActionBlockerGroup
-              actionLabel="Send invitations"
-              blockers={sendBlockers}
-              busy={busy}
+            <ModalButton
+              variant="primary"
+              pending={busy}
+              disabled={cannotSend}
+              onClick={() => formRef.current?.requestSubmit()}
             >
-              <ModalButton
-                variant="primary"
-                pending={busy}
-                disabled={sendBlockers.length > 0}
-                onClick={() => formRef.current?.requestSubmit()}
-              >
-                Send invitations
-              </ModalButton>
-            </ActionBlockerGroup>
+              Send invitations
+            </ModalButton>
           </>
         }
       >

@@ -5,12 +5,14 @@ import { INPUT_LIMITS } from "../../../../../shared/inputLimits";
 import { EmptyState } from '../../../../../components/ui/EmptyState';
 import { CornerUpLeft, MoreVertical, Send, Smile, X } from 'lucide-react';
 import { FeatureDialog } from '../../../../../components/ui/FeatureDialog';
+import { useToast } from '../../../../../components/ui/Toast';
 import { useConfirmation } from '../../../../../components/ui/useConfirmation';
 import { deleteMessage } from '../../../../../services/chatService';
 import { parseMessage } from './messageCodec';
 import { useTaskChat } from './useTaskChat';
 
 export function TaskChatSection({ taskId, currentUserId, currentUserName }: { taskId: string; currentUserId?: string; currentUserName?: string }) {
+  const { toast } = useToast();
   const { activeMoreMenuFor, activeReactionMenuFor, activeReactionTab, channelId, draft, handleSend, handleToggleReaction, messages, messagesEndRef, reactionsModalContent, replyingTo, sending, sendError, setSendError, setActiveMoreMenuFor, setActiveReactionMenuFor, setActiveReactionTab, setDraft, setReactionsModalContent, setReplyingTo } = useTaskChat(taskId, currentUserId, currentUserName);
   const confirmation = useConfirmation();
 
@@ -79,44 +81,43 @@ if (!channelId) {
                 <CornerUpLeft size={12} />
               </button></WorkspaceTooltip>
 
-              <div className="relative">
-                <WorkspaceTooltip content="More"><button type="button" aria-label="More"
-                  onClick={() => setActiveMoreMenuFor(activeMoreMenuFor === m.id ? null : m.id)}
-                  className="w-6 h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
-
-                >
-                  <MoreVertical size={12} />
-                </button></WorkspaceTooltip>
-                {activeMoreMenuFor === m.id && (
-                  <div className={`absolute z-50 ${isNearTop ? "top-8" : "bottom-8"} bg-white rounded-xl border border-neutral-200 shadow-xl py-1.5 w-28 ${mine ? "right-0" : "left-0"}`}>
-                    {mine && <button
-                      onClick={() => {
-                        setActiveMoreMenuFor(null);
-                        void (async () => {
-                          if (!await confirmation.confirm({
-                            title: 'Remove this message for everyone?', actionLabel: 'Remove for everyone',
-                            description: 'The message will be replaced by a deleted-message marker.', danger: true,
-                          })) return;
-                          try { await deleteMessage(m.id); }
-                          catch (error) { setSendError(readableUiError(error, "Could not remove this message.", 'write')); }
-                        })();
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-[11px] text-red-500 hover:bg-red-50 font-semibold cursor-pointer"
-                    >
-                      Remove
-                    </button>}
-                    {["Forward", "Pin", "Report"].map((opt) => (
+              {mine && (
+                <div className="relative">
+                  <WorkspaceTooltip content="More"><button type="button" aria-label="More"
+                    onClick={() => setActiveMoreMenuFor(activeMoreMenuFor === m.id ? null : m.id)}
+                    className="w-6 h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
+                  >
+                    <MoreVertical size={12} />
+                  </button></WorkspaceTooltip>
+                  {activeMoreMenuFor === m.id && (
+                    <div className={`absolute z-50 ${isNearTop ? "top-8" : "bottom-8"} bg-white rounded-xl border border-neutral-200 shadow-xl py-1.5 w-28 right-0`}>
                       <button
-                        key={opt}
-                        onClick={() => { alert(`${opt}!`); setActiveMoreMenuFor(null); }}
-                        className="w-full text-left px-3 py-1.5 text-[11px] text-neutral-700 hover:bg-neutral-50 font-normal"
+                        type="button"
+                        onClick={() => {
+                          setActiveMoreMenuFor(null);
+                          void (async () => {
+                            if (!await confirmation.confirm({
+                              title: 'Remove this message for everyone?', actionLabel: 'Remove for everyone',
+                              description: 'The message will be replaced by a deleted-message marker.', danger: true,
+                            })) return;
+                            try {
+                              await deleteMessage(m.id);
+                              toast("Message removed.", "success");
+                            } catch (error) {
+                              const message = readableUiError(error, "Could not remove this message.", 'write');
+                              setSendError(message);
+                              toast(message, "error");
+                            }
+                          })();
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-[11px] text-red-500 hover:bg-red-50 font-semibold cursor-pointer"
                       >
-                        {opt}
+                        Remove
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
 
@@ -214,13 +215,14 @@ if (!channelId) {
           <BoundedTextInput
             aria-label="Message the team"
             value={draft}
+            disabled={sending}
             maxLength={INPUT_LIMITS.REASON}
             error={sendError || undefined}
             onChange={(e) => { setDraft(e.target.value); if (sendError) setSendError(""); }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !sending) {
                 e.preventDefault();
-                handleSend();
+                void handleSend();
               }
             }}
             placeholder="Message the team…"
@@ -306,7 +308,6 @@ if (!channelId) {
                       </div>
                       <div>
                         <div className="text-[12.5px] font-bold text-neutral-100">{item.name}</div>
-                        <div className="text-[9px] text-neutral-400">Click to view profile</div>
                       </div>
                     </div>
                     <span className="text-[18px]">{item.emoji}</span>

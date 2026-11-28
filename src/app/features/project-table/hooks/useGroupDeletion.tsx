@@ -1,11 +1,13 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { useRef, useState } from 'react';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
+import { useToast } from '../../../components/ui/Toast';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import { deleteProjectGroup } from '../services/workspaceService';
 import type { ProjectGroup } from '../types';
 
 export function useGroupDeletion(group: ProjectGroup, refresh: () => Promise<void>, taskCount = 0, subitemCount = 0) {
+  const { toast } = useToast();
   const { confirm, dialog } = useConfirmation();
   const [error, setError] = useState(''), [refreshFailed, setRefreshFailed] = useState(false), [busy, setBusy] = useState(false);
   const pending = useRef(false), trigger = useRef<HTMLButtonElement>(null);
@@ -39,7 +41,7 @@ export function useGroupDeletion(group: ProjectGroup, refresh: () => Promise<voi
     try {
       await deleteProjectGroup(group.id);
       setRefreshFailed(true);
-      try { await refresh(); setRefreshFailed(false); }
+      try { await refresh(); setRefreshFailed(false); toast('Group deleted.', 'success'); }
       catch (caught) { setError('Group deleted, but could not refresh: ' + (caught instanceof Error ? caught.message : 'Please reload.')); }
     } catch (caught) { setError(readableUiError(caught, "Could not delete this group.", 'write')); }
     finally { pending.current = false; setBusy(false); }

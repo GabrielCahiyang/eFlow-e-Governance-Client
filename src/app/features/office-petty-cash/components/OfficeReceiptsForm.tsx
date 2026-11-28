@@ -1,5 +1,4 @@
 import { useEffect, useId, useState } from 'react';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { DateInput } from '../../../components/ui/DateInput';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
@@ -79,11 +78,6 @@ export function OfficeReceiptsForm({
   };
 
   const addDisabled = locked || receipts.length >= OFFICE_PETTY_MAX_RECEIPTS;
-  const addTooltip = locked
-    ? 'Wait for the current action or upload to finish.'
-    : receipts.length >= OFFICE_PETTY_MAX_RECEIPTS
-      ? `Maximum of ${OFFICE_PETTY_MAX_RECEIPTS} receipts reached.`
-      : '';
 
   const refundNumberId = `${idPrefix}-refund-number`;
   const refundDateId = `${idPrefix}-refund-date`;
@@ -180,9 +174,6 @@ export function OfficeReceiptsForm({
             const amountErr =
               touched[`r:${index}:amount`] || overReceiptLimit ? itemError?.amount || undefined : undefined;
             const fileErr = touched[`r:${index}:path`] ? itemError?.path || '' : '';
-            const removeTooltip = locked
-              ? 'Wait for the current action or upload to finish.'
-              : `Remove receipt ${index + 1} from this liquidation draft.`;
 
             return (
               <fieldset
@@ -366,27 +357,20 @@ export function OfficeReceiptsForm({
                       )}
                     </div>
                     <div>
-                      <ActionBlockerGroup
-                        actionLabel="Remove receipt"
-                        blockers={locked ? removeTooltip : []}
-                        busy={locked}
-                        size="sm"
+                      <button
+                        type="button"
+                        disabled={locked}
+                        onClick={() => {
+                          setInvalidDates((prev) => {
+                            const next = { ...prev };
+                            delete next[`r:${index}:date`];
+                            return next;
+                          });
+                          onReceiptsChange(receipts.filter((_, idx) => idx !== index));
+                        }}
                       >
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => {
-                            setInvalidDates((prev) => {
-                              const next = { ...prev };
-                              delete next[`r:${index}:date`];
-                              return next;
-                            });
-                            onReceiptsChange(receipts.filter((_, idx) => idx !== index));
-                          }}
-                        >
-                          Remove receipt
-                        </button>
-                      </ActionBlockerGroup>
+                        Remove receipt
+                      </button>
                     </div>
                   </>
                 )}
@@ -395,25 +379,18 @@ export function OfficeReceiptsForm({
           })}
 
           <div>
-            <ActionBlockerGroup
-              actionLabel="Add receipt"
-              blockers={addDisabled ? addTooltip : []}
-              busy={locked}
-              size="sm"
+            <button
+              type="button"
+              disabled={addDisabled}
+              onClick={() =>
+                onReceiptsChange([
+                  ...receipts,
+                  { vendor: '', number: '', date: transactionDate, amount: 0, path: '', description: '' },
+                ])
+              }
             >
-              <button
-                type="button"
-                disabled={addDisabled}
-                onClick={() =>
-                  onReceiptsChange([
-                    ...receipts,
-                    { vendor: '', number: '', date: transactionDate, amount: 0, path: '', description: '' },
-                  ])
-                }
-              >
-                Add receipt
-              </button>
-            </ActionBlockerGroup>
+              Add receipt
+            </button>
           </div>
         </>
       )}

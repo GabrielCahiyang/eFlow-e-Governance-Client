@@ -1,5 +1,4 @@
 import { readableUiError } from '../../../shared/userFacingError';
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { DateInput } from "../../../components/ui/DateInput";
@@ -10,7 +9,7 @@ import type {TaskInspectorOrigin} from '../../task-inspector';
 import {SubitemActionModal, type SubitemActionSection} from './SubitemActionModal';
 import {SubitemInspector} from './SubitemInspector';
 
-export function TaskSubtasksWidget(props: Parameters<typeof LegacyTaskSubtasksWidget>[0] & {onInspect?:(id:string,section:'work'|'review',origin:TaskInspectorOrigin)=>void;presentation?:'standard'|'project-table';fallback?:import('react').ReactNode;controller?:WorkTreeController;createRequest?:number;createFocusTarget?:HTMLElement;executionBlocked?:boolean;collapsedIds?:Set<string>;onCollapsedIdsChange?:(next:Set<string>)=>void}) {
+export function TaskSubtasksWidget(props: Parameters<typeof LegacyTaskSubtasksWidget>[0] & {onInspect?:(id:string,section:'work'|'review',origin:TaskInspectorOrigin)=>void;presentation?:'standard'|'project-table';fallback?:import('react').ReactNode;controller?:WorkTreeController;createRequest?:number;createFocusTarget?:HTMLElement;executionBlocked?:boolean;hideCreateAction?:boolean;emptyState?:import('react').ReactNode;collapsedIds?:Set<string>;onCollapsedIdsChange?:(next:Set<string>)=>void}) {
  const [opened,setOpened]=useState<{id:string;section:'work'|'review';origin:TaskInspectorOrigin}>();
  const [sectionModal,setSectionModal]=useState<{id:string;section:SubitemActionSection}>();
  const {user}=useAuth();
@@ -28,7 +27,7 @@ export function TaskSubtasksWidget(props: Parameters<typeof LegacyTaskSubtasksWi
   if(props.onInspect)props.onInspect(node.id,section,origin);else setOpened({id:node.id,section,origin});
  };
  const isProjectTable = props.presentation === 'project-table';
- return <><div hidden={!!opened && !isProjectTable}><WorkTree presentation={props.presentation} rootId={props.taskId} parentTask={props.parentTask} parentTitle={props.parentTask.title} parentStartDate={props.parentTask.startDate} controller={props.controller} createRequest={props.createRequest} createFocusTarget={props.createFocusTarget} collapsedIds={props.collapsedIds} onCollapsedIdsChange={props.onCollapsedIdsChange} executionBlocked={props.executionBlocked} readOnly={readOnly} fallback={props.fallback||<LegacyTaskSubtasksWidget {...props} readOnly={readOnly}/>} onOpenOfficeNode={(node,tree)=>open(node,tree,'work')} onReviewOfficeNode={(node,tree)=>open(node,tree,'review')} onSubtaskSection={(section,node)=>setSectionModal({id:node.id,section})}/></div>
+ return <><div hidden={!!opened && !isProjectTable}><WorkTree presentation={props.presentation} rootId={props.taskId} parentTask={props.parentTask} parentTitle={props.parentTask.title} parentStartDate={props.parentTask.startDate} controller={props.controller} createRequest={props.createRequest} createFocusTarget={props.createFocusTarget} collapsedIds={props.collapsedIds} onCollapsedIdsChange={props.onCollapsedIdsChange} executionBlocked={props.executionBlocked} hideCreateAction={props.hideCreateAction} emptyState={props.emptyState} readOnly={readOnly} fallback={props.fallback||<LegacyTaskSubtasksWidget {...props} readOnly={readOnly}/>} onOpenOfficeNode={(node,tree)=>open(node,tree,'work')} onReviewOfficeNode={(node,tree)=>open(node,tree,'review')} onSubtaskSection={(section,node)=>setSectionModal({id:node.id,section})}/></div>
  {opened&&<SubitemInspector key={opened.id} presentation={isProjectTable?'dialog':undefined} rootTask={props.parentTask} itemId={opened.id} controller={props.controller} initialSection={opened.section} origin={opened.origin} executionBlocked={props.executionBlocked} readOnly={readOnly} onClose={()=>setOpened(undefined)}/>}
  {sectionModal&&<SubitemActionModal key={`${sectionModal.id}:${sectionModal.section}`} rootTask={props.parentTask} itemId={sectionModal.id} section={sectionModal.section} controller={props.controller} readOnly={readOnly} executionBlocked={props.executionBlocked} onClose={()=>setSectionModal(undefined)}/>}
  </>;
@@ -48,6 +47,7 @@ import {
 } from "../../../services/subtaskService";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { startTaskIfTodo, type Task } from "../../../services/taskService";
 import { Modal } from "../../../components/ui/Modal";
 import { Button } from "../../../components/ui/button";
@@ -71,6 +71,8 @@ function LegacyTaskSubtasksWidget({
   readOnly = false,
   parentTask,
   startParentOnCreate = false,
+  hideCreateAction = false,
+  emptyState,
 }: {
   taskId: string;
   allowedAssignees?: { id: string; name: string; initials?: string }[];
@@ -78,6 +80,8 @@ function LegacyTaskSubtasksWidget({
   readOnly?:boolean;
   parentTask?: Task;
   startParentOnCreate?: boolean;
+  hideCreateAction?: boolean;
+  emptyState?: import('react').ReactNode;
 }) {
   canManage=canManage&&!readOnly;
   const { user, userProfile } = useAuth();
@@ -94,6 +98,7 @@ function LegacyTaskSubtasksWidget({
   const [reordering, setReordering] = useState(false);
   const pickerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const { toast } = useToast();
+  const confirmation = useConfirmation();
 
   const parentDue = parentTaskDueDate(parentTask?.deadline, parentTask?.dueDate);
   useEffect(() => {
@@ -131,8 +136,7 @@ function LegacyTaskSubtasksWidget({
       ? "Choose a subtask due date."
       : scheduledDateError(newDueDate, { latest: parentDue || "", label: "Subtask due date" });
   const visibleDueError = dueInvalidText || Boolean(newDueDate) ? dueError : "";
-  const addBlockers = [titleError, dueError].filter(Boolean);
-  const addDisabled = adding || addBlockers.length > 0;
+  const addDisabled = adding || Boolean(titleError || dueError);
 
   const handleAdd = async () => {
     setTitleTouched(true);
@@ -220,8 +224,41 @@ function LegacyTaskSubtasksWidget({
     }
   };
 
+  const handleUpdateAssignees = async (subtask: Subtask, nextIds: string[]) => {
+    try {
+      await updateSubtask(
+        subtask.id,
+        { assignedToIds: nextIds },
+        { id: user?.id || "", name: userProfile?.full_name || "Team Lead" },
+      );
+      toast(
+        nextIds.length === 0 ? "Subtask assignees cleared." : "Subtask assignees updated.",
+        "success",
+      );
+    } catch (error) {
+      toast(readableUiError(error, "Could not update subtask assignees.", "write"), "error");
+    }
+  };
+
+  const handleDeleteSubtask = async (subtask: Subtask) => {
+    const confirmed = await confirmation.confirm({
+      title: "Delete subtask?",
+      description: `Remove “${subtask.title}” from this task? This action cannot be undone.`,
+      actionLabel: "Delete subtask",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await deleteSubtask(subtask.id);
+      toast("Subtask deleted.", "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not delete subtask.", "write"), "error");
+    }
+  };
+
   return (
     <div className="min-w-0 pt-2">
+      {confirmation.dialog}
       <div className="flex items-center justify-between mb-2">
         <label className="text-[10px] uppercase tracking-[0.12em] text-neutral-400 font-semibold flex items-center gap-1.5">
           <CheckSquare size={12} className="text-neutral-500" />
@@ -236,6 +273,10 @@ function LegacyTaskSubtasksWidget({
           </div>
         )}
       </div>
+
+      {!subtasks.length && emptyState ? (
+        <div className="nw-hierarchy-surface">{emptyState}</div>
+      ) : null}
 
       <div className="space-y-1.5">
         {subtasks.map((st, index) => {
@@ -318,35 +359,28 @@ function LegacyTaskSubtasksWidget({
               )}
 
               {canManage && (
-                <ActionBlockerGroup
-                  actionLabel={st.isStandalone ? "Follow work order" : "Allow out of order"}
-                  blockers={executionModeLocked ? "Work order can’t change after work starts." : []}
-                  compact
-                  size="sm"
+                <WorkspaceTooltip
+                  content={
+                    st.isStandalone
+                      ? "Make this subtask follow the order of earlier steps."
+                      : "Let this subtask start without waiting for earlier steps."
+                  }
+                  disabled={executionModeLocked}
                 >
-                  <WorkspaceTooltip
-                    content={
-                      st.isStandalone
-                        ? "Make this subtask follow the order of earlier steps."
-                        : "Let this subtask start without waiting for earlier steps."
-                    }
+                  <button
+                    type="button"
+                    onClick={() => void toggleStandalone(st)}
                     disabled={executionModeLocked}
+                    aria-label={st.isStandalone ? `Follow work order for ${st.title}` : `Allow ${st.title} out of order`}
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[8.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      st.isStandalone
+                        ? "border-violet-200 bg-violet-50 text-violet-700"
+                        : "border-neutral-200 bg-white text-neutral-500 hover:border-violet-300 hover:text-violet-700"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => void toggleStandalone(st)}
-                      disabled={executionModeLocked}
-                      aria-label={st.isStandalone ? `Follow work order for ${st.title}` : `Allow ${st.title} out of order`}
-                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[8.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                        st.isStandalone
-                          ? "border-violet-200 bg-violet-50 text-violet-700"
-                          : "border-neutral-200 bg-white text-neutral-500 hover:border-violet-300 hover:text-violet-700"
-                      }`}
-                    >
-                      <Unlink2 size={9} /> {st.isStandalone ? "Follow work order" : "Allow out of order"}
-                    </button>
-                  </WorkspaceTooltip>
-                </ActionBlockerGroup>
+                    <Unlink2 size={9} /> {st.isStandalone ? "Follow work order" : "Allow out of order"}
+                  </button>
+                </WorkspaceTooltip>
               )}
 
               <span className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-medium ${
@@ -418,11 +452,7 @@ function LegacyTaskSubtasksWidget({
                       <button
                         type="button"
                         onClick={() => {
-                          updateSubtask(
-                            st.id,
-                            { assignedToIds: [] },
-                            { id: user?.id || "", name: userProfile?.full_name || "Team Lead" },
-                          );
+                          void handleUpdateAssignees(st, []);
                         }}
                         className="w-full text-left px-3 py-1 text-[11px] hover:bg-red-50 text-red-600 font-medium border-b border-neutral-100 mb-1 pb-1.5"
                       >
@@ -439,11 +469,7 @@ function LegacyTaskSubtasksWidget({
                             const nextIds = selected
                               ? assignedIds.filter((id) => id !== e.id)
                               : [...assignedIds, e.id];
-                            updateSubtask(
-                              st.id,
-                              { assignedToIds: nextIds },
-                              { id: user?.id || "", name: userProfile?.full_name || "Team Lead" },
-                            );
+                            void handleUpdateAssignees(st, nextIds);
                           }}
                           className={`w-full text-left px-3 py-1.5 text-[11px] hover:bg-neutral-50 flex items-center justify-between gap-2 ${
                             selected ? "bg-blue-50/50 font-medium text-blue-900" : "text-neutral-700"
@@ -466,7 +492,7 @@ function LegacyTaskSubtasksWidget({
               {canManage && (
                 <WorkspaceTooltip content="Delete subtask"><button aria-label="Delete subtask"
                   type="button"
-                  onClick={() => deleteSubtask(st.id)}
+                  onClick={() => void handleDeleteSubtask(st)}
                   className="shrink-0 p-0.5 text-neutral-500 opacity-100 transition hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100"
 
                 >
@@ -482,7 +508,7 @@ function LegacyTaskSubtasksWidget({
         <p className="mt-2 text-[9.5px] text-amber-700">Sequence is locked while the parent task is under review, completed, cancelled, or archived.</p>
       ) : null}
 
-      {canManage && <div className="mt-2 space-y-1">
+      {canManage && !hideCreateAction && <div className="mt-2 space-y-1">
         <div className="flex min-w-0 flex-wrap items-start gap-2 sm:flex-nowrap">
           <div className="min-w-0 basis-full flex-1 sm:basis-0">
             <BoundedTextInput
@@ -530,22 +556,14 @@ function LegacyTaskSubtasksWidget({
               <span className="inline-flex items-center gap-1"><Unlink2 size={11} /> Allow out of order</span>
             </button>
           </WorkspaceTooltip>
-          <ActionBlockerGroup
-            actionLabel="Add subtask"
-            blockers={addBlockers}
-            busy={adding}
-            size="sm"
-            className="shrink-0"
+          <button
+            type="button"
+            onClick={() => void handleAdd()}
+            disabled={addDisabled}
+            className="h-[32px] px-3 rounded-lg bg-neutral-900 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-neutral-800 shrink-0 inline-flex items-center gap-1"
           >
-            <button
-              type="button"
-              onClick={() => void handleAdd()}
-              disabled={addDisabled}
-              className="h-[32px] px-3 rounded-lg bg-neutral-900 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-neutral-800 shrink-0 inline-flex items-center gap-1"
-            >
-              <Plus size={13} /> Add
-            </button>
-          </ActionBlockerGroup>
+            {adding ? "Adding…" : <><Plus size={13} /> Add</>}
+          </button>
         </div>
         {visibleDueError && <p role="alert" className="eflow-field-error text-[10.5px]">{visibleDueError}</p>}
       </div>}

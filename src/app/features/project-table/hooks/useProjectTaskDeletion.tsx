@@ -1,9 +1,11 @@
 import { useRef } from 'react';
 import { deleteTask, type Task } from '../../tasks';
 import { useReviewedMutation } from '../../../shared/useReviewedMutation';
+import { useToast } from '../../../components/ui/Toast';
 
 /** Uses the existing audited soft-delete command; project history is retained. */
 export function useProjectTaskDeletion(task: Task, allowed: boolean, hasStartedSubtask=false) {
+  const { toast } = useToast();
   const hasWorkHistory = ['in_progress','changes_requested'].includes(task.status) ||
     (task.percentComplete ?? 0) !== 0 || !!task.subtaskCompletedCount || hasStartedSubtask;
   const current = useRef({ task, allowed, hasWorkHistory });
@@ -13,7 +15,7 @@ export function useProjectTaskDeletion(task: Task, allowed: boolean, hasStartedS
   const remove = async () => {
     if (!allowed) return;
     if(hasWorkHistory)return;
-    await action.run({
+    const deleted = await action.run({
       key: `delete:${task.updatedAt}`,
       confirmation: {
         title: 'Delete task?',
@@ -28,6 +30,7 @@ export function useProjectTaskDeletion(task: Task, allowed: boolean, hasStartedS
       operation: () => deleteTask(task.id),
       success: 'Task deleted.',
     });
+    if (deleted) toast('Task deleted.', 'success');
   };
   return { ...action, label, remove, unavailable:hasWorkHistory };
 }

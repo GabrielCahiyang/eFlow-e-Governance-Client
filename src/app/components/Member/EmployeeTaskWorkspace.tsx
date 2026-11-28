@@ -2,12 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell } from "lucide-react";
 import { MondayBoard } from "../../features/tasks";
 import { PageHeader } from "../workflow/primitives";
+import { useToast } from "../ui/Toast";
+import { readableUiError } from "../../shared/userFacingError";
 import { useAuth } from "../../contexts/AuthContext";
 import { useCurrentUserTasks } from "../../hooks/useCurrentUserTasks";
 import {
   assignTask,
   submitTaskForReview,
   updateTaskStatus,
+  type TaskAssignmentDetails,
 } from "../../services/taskService";
 import { useDeptDirectoryEmployees } from "../../features/members";
 import {
@@ -19,6 +22,7 @@ import { TaskDetailDrawer } from "../../features/task-inspector";
 import { useNotificationNavigationIntent } from "../../features/notifications";
 
 export function EmployeeTaskWorkspace() {
+  const { toast } = useToast();
   const { tasks, loading } = useCurrentUserTasks();
   const { user, userProfile, can } = useAuth();
   const canAssignTasks = typeof can === "function" ? can("tasks.assign") : false;
@@ -83,10 +87,30 @@ export function EmployeeTaskWorkspace() {
   }, [notifications, projects, tasks]);
 
   const startTask = async (taskId: string) => {
-    await updateTaskStatus(taskId, "in_progress", {
-      id: user?.id,
-      name: userProfile?.full_name || "Member",
-    });
+    try {
+      await updateTaskStatus(taskId, "in_progress", {
+        id: user?.id,
+        name: userProfile?.full_name || "Member",
+      });
+      toast("Task started.", "success");
+    } catch (reason) {
+      toast(readableUiError(reason, "Could not start this task.", "write"), "error");
+    }
+  };
+
+  const handleAssignTask = async (
+    taskId: string,
+    assigneeId: string,
+    assigneeName: string,
+    assignment?: TaskAssignmentDetails,
+  ) => {
+    try {
+      await assignTask(taskId, assigneeId, assigneeName, assignment);
+      toast("Task assigned.", "success");
+    } catch (reason) {
+      toast(readableUiError(reason, "Could not save team assignment.", "write"), "error");
+      throw reason;
+    }
   };
 
   const submitTask = async (
@@ -147,7 +171,7 @@ export function EmployeeTaskWorkspace() {
           role="member"
           currentUserId={user?.id}
           currentUserName={userProfile?.full_name || ""}
-          onAssign={canAssignTasks ? assignTask : undefined}
+          onAssign={canAssignTasks ? handleAssignTask : undefined}
           onExecute={startTask}
           onSubmit={submitTask}
         />

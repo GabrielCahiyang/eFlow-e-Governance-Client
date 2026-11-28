@@ -24,6 +24,8 @@ export interface WorkHierarchyProps {
  branchActions?:boolean;
  presentation?:'standard'|'project-table';
  heading?:ReactNode;
+ hideCreateAction?:boolean;
+ emptyState?:ReactNode;
  controller?:WorkTreeController;
  parentTask?:Task;
  parentTitle?:string;
@@ -33,7 +35,7 @@ export interface WorkHierarchyProps {
 }
 const mobileQuery='(max-width: 639px)';
 /** Presentation only: one supplied authorized snapshot, no tree/service ownership. */
-export function WorkHierarchy({snapshot,readOnly,executionBlocked,authorityFresh,focusedNodeId,collapsedIds,onCollapsedIdsChange,onOpenNode,onRequestAction,branchParentId,branchActions=false,presentation='standard',heading,controller,parentTask,parentTitle,parentStartDate,onCreateInline,onRenameNode}:WorkHierarchyProps) {
+export function WorkHierarchy({snapshot,readOnly,executionBlocked,authorityFresh,focusedNodeId,collapsedIds,onCollapsedIdsChange,onOpenNode,onRequestAction,branchParentId,branchActions=false,presentation='standard',heading,hideCreateAction=false,emptyState,controller,parentTask,parentTitle,parentStartDate,onCreateInline,onRenameNode}:WorkHierarchyProps) {
  const {user}=useAuth();
  const context={actorId:user?.id||null,rootId:snapshot.root.id,projectId:snapshot.root.project,officeId:snapshot.root.office,kind:snapshot.root.kind,revision:snapshot.revision,readOnly,executionBlocked};
  const snapshotCurrent=isCurrentWorkSnapshot(snapshot,context);
@@ -68,7 +70,7 @@ export function WorkHierarchy({snapshot,readOnly,executionBlocked,authorityFresh
   };
   if(!isRowNode)add('staff','Choose people',['manage_contributors','appoint_lead']);
   const projectSubtask=!!snapshot.root.project&&!!node;
-  if(!projectSubtask)add('create','Add subtask',['create_child']);
+  if(!projectSubtask&&!(hideCreateAction&&!node))add('create','Add subtask',['create_child']);
   // nodeId names the parent. No displayed/filtered IDs are sent as an order list.
   if(!projectSubtask)add('order','Reorder subtasks',['order_children']);
   if(node){
@@ -92,6 +94,6 @@ export function WorkHierarchy({snapshot,readOnly,executionBlocked,authorityFresh
  if(!snapshotCurrent||branchParentId&&!byId.has(branchParentId))return <section className="nw-hierarchy" aria-label="Subtask work"><p role="alert">Verify current work access. Reload the work.</p></section>;
  return <section ref={section} className="nw-hierarchy" aria-label="Subtask work">
   {presentation!=='project-table'&&<div className={`nw-hierarchy-toolbar${heading?' nw-hierarchy-toolbar--heading':''}`}>{heading}<WorkNodeActionMenu prominent={!!heading} label={branchParentId?'Child work actions':'Add subtask'} actions={actionsFor(branchParentId).filter(action=>!branchParentId?action.id==='create':(branchActions?!['open','review'].includes(action.id):['create','order'].includes(action.id)))}/></div>}
-  {presentation==='project-table'?<WorkTreeTable {...props} tableSurface headerAction={<WorkNodeActionMenu compact label={branchParentId?'Child work actions':'Task work actions'} actions={actionsFor(branchParentId).filter(action=>!branchParentId||(branchActions?!['open','review'].includes(action.id):['create','order'].includes(action.id)))}/>} createAction={createAction} surfaceProps={{snapshot,context,controller,authorityFresh,parentTask,parentTitle,parentStartDate,canInlineCreate:!!createAction,inlineCreateDisabled:!!createAction?.disabled||!!controller?.pending,recoverableStaffNodeIds,onCreateInline,onRenameNode,onStaffNode:id=>onRequestAction('staff',id)}}/>:<div className="nw-hierarchy-surface">{!rows.length?<EmptyState illustration="tasks" size="compact" title="No subtasks yet."/>:mobile?<WorkTreeMobileList {...props}/>:<WorkTreeTable {...props}/>}</div>}
+  {presentation==='project-table'?<WorkTreeTable {...props} tableSurface headerAction={<WorkNodeActionMenu compact label={branchParentId?'Child work actions':'Task work actions'} actions={actionsFor(branchParentId).filter(action=>!branchParentId||(branchActions?!['open','review'].includes(action.id):['create','order'].includes(action.id)))}/>} createAction={createAction} surfaceProps={{snapshot,context,controller,authorityFresh,parentTask,parentTitle,parentStartDate,canInlineCreate:!!createAction,inlineCreateDisabled:!!createAction?.disabled||!!controller?.pending,recoverableStaffNodeIds,onCreateInline,onRenameNode,onStaffNode:id=>onRequestAction('staff',id)}}/>:<div className="nw-hierarchy-surface">{!rows.length?(emptyState||<EmptyState illustration="tasks" size="compact" title="No subtasks yet."/>):mobile?<WorkTreeMobileList {...props}/>:<WorkTreeTable {...props}/>}</div>}
  </section>;
 }

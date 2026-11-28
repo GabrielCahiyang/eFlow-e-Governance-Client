@@ -3,7 +3,7 @@ import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
+import { useToast } from "../../../components/ui/Toast";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { diffCentavos, exceedsCentavos, formatPeso, sumCentavos, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
@@ -51,10 +51,11 @@ export function DirectWorkFunding({
   ]);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const pending = useRef(false);
   const key = useRef(crypto.randomUUID());
   const confirmation = useConfirmation();
+  const { toast } = useToast();
   const baseline = useRef({ taskId, lines });
   const showForm = data.summary?.status === "locked" && data.sectionsAvailable;
   const dirty = Boolean(
@@ -118,18 +119,11 @@ export function DirectWorkFunding({
   });
   const visibleReasonError = reasonTouched || reason.length > 0 ? reasonError : "";
 
-  const lineBlockers =
-    lines.length === 0
-      ? ["Add at least one funding account line."]
-      : lineValidation.flatMap((entry, idx) => {
-          const prefix = lines.length > 1 ? `Line ${idx + 1}: ` : "";
-          return [
-            entry.accountError ? `${prefix}${entry.accountError}` : "",
-            entry.amountError ? `${prefix}${entry.amountError}` : "",
-          ].filter(Boolean);
-        });
-  const submitBlockers = [workError, ...lineBlockers, reasonError].filter(Boolean);
-  const valid = submitBlockers.length === 0;
+  const valid =
+    !workError &&
+    lines.length > 0 &&
+    lineValidation.every((entry) => !entry.accountError && !entry.amountError) &&
+    !reasonError;
 
   const submit = async () => {
     setWorkTouched(true);
@@ -138,7 +132,7 @@ export function DirectWorkFunding({
     pending.current = true;
     draft.pendingRef.current = true;
     setBusy(true);
-    setMessage("");
+    setFeedback(null);
     try {
       if (
         !(await confirmation.confirm({
@@ -164,10 +158,17 @@ export function DirectWorkFunding({
       setReasonTouched(false);
       setLineTouched({});
       key.current = crypto.randomUUID();
-      setMessage("Work funding authorized.");
+      setFeedback({ tone: "success", text: "Work funding authorized." });
       await onChanged();
+      toast("Work funding authorized.", "success");
     } catch (caught) {
-      setMessage(readableUiError(caught, "Funding could not be authorized. Refresh before retrying.", "write"));
+      const msg = readableUiError(
+        caught,
+        "Funding could not be authorized. Refresh before retrying.",
+        "write",
+      );
+      setFeedback({ tone: "error", text: msg });
+      toast(msg, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -239,7 +240,6 @@ export function DirectWorkFunding({
       {lines.map((line, index) => (
         <DirectFundingLineRow
           key={index}
-          index={index}
           line={line}
           leaves={leaves}
           busy={busy}
@@ -307,34 +307,37 @@ export function DirectWorkFunding({
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <strong className="text-[14px] tabular-nums">Funding total: {peso.format(total)}</strong>
-        <ActionBlockerGroup
-          actionLabel="Authorize work funding"
-          blockers={!valid ? submitBlockers : []}
-          busy={busy}
-          size="md"
+        <WorkspaceTooltip
+          content="Charges the selected annual office budget accounts once upon confirmation."
+          disabled={busy || !valid}
         >
-          <WorkspaceTooltip
-            content="Charges the selected annual office budget accounts once upon confirmation."
+          <button
+            type="button"
             disabled={busy || !valid}
+            onClick={() => void submit()}
+            className="rounded-lg bg-primary px-4 py-2 text-[12px] text-primary-foreground disabled:opacity-40"
           >
-            <button
-              type="button"
-              disabled={busy || !valid}
-              onClick={() => void submit()}
-              className="rounded-lg bg-primary px-4 py-2 text-[12px] text-primary-foreground disabled:opacity-40"
-            >
-              Authorize work funding
-            </button>
-          </WorkspaceTooltip>
-        </ActionBlockerGroup>
+            {busy ? "Authorizing…" : "Authorize work funding"}
+          </button>
+        </WorkspaceTooltip>
       </div>
-      {message && <p role="status" className="mt-3 text-[12px]">{message}</p>}
+      {feedback && (
+        <p
+          role={feedback.tone === "error" ? "alert" : "status"}
+          className={`mt-3 rounded-lg px-3 py-2 text-[12px] ${
+            feedback.tone === "error"
+              ? "border border-destructive/30 bg-destructive/10 text-destructive"
+              : "border border-emerald-200 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          {feedback.text}
+        </p>
+      )}
     </section>
   );
 }
 
 function DirectFundingLineRow({
-  index,
   line,
   leaves,
   busy,
@@ -348,7 +351,6 @@ function DirectFundingLineRow({
   onChangeAmount,
   onRemove,
 }: {
-  index: number;
   line: DirectFundingLine;
   leaves: BudgetSection[];
   busy: boolean;
@@ -452,22 +454,14 @@ function DirectFundingLineRow({
       </div>
 
       <div className="self-start pt-[22px]">
-        <ActionBlockerGroup
-          actionLabel={`Remove funding account line ${index + 1}`}
-          blockers={!canRemove ? "At least one funding account line is required." : []}
-          busy={busy}
-          compact
-          size="sm"
+        <button
+          type="button"
+          disabled={removeDisabled}
+          onClick={onRemove}
+          className="rounded-lg border p-2 text-[12px] disabled:opacity-40"
         >
-          <button
-            type="button"
-            disabled={removeDisabled}
-            onClick={onRemove}
-            className="rounded-lg border p-2 text-[12px] disabled:opacity-40"
-          >
-            Remove
-          </button>
-        </ActionBlockerGroup>
+          Remove
+        </button>
       </div>
     </div>
   );

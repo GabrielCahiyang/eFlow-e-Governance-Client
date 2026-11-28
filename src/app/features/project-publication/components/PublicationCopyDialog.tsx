@@ -4,8 +4,8 @@ import { FileUp, AlertTriangle } from "lucide-react";
 import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { Modal } from "../../../components/ui/Modal";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { Button } from "../../../components/ui/button";
+import { useToast } from "../../../components/ui/Toast";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import { replacePublicationFile } from "../services/publicationService";
 import type { ArchiveFile } from "../types";
@@ -22,6 +22,7 @@ export function PublicationCopyDialog({
   onUpdated: () => Promise<void>;
   onBusy: (busy: boolean) => void;
 }) {
+  const { toast } = useToast();
   const [copy, setCopy] = useState<File | null>(null),
     [fileTouched, setFileTouched] = useState(false),
     [fileFocused, setFileFocused] = useState(false),
@@ -54,14 +55,26 @@ export function PublicationCopyDialog({
     onBusy(true);
     setError("");
     try {
-      await replacePublicationFile(id, file.sha256, copy, reason.trim());
-      await onUpdated();
+      try {
+        await replacePublicationFile(id, file.sha256, copy, reason.trim());
+      } catch (e) {
+        const message = readableUiError(
+          e,
+          "Could not save the publication copy.",
+          "write",
+        );
+        setError(message);
+        toast(message, "error");
+        await onUpdated().catch(() => {});
+        return;
+      }
+      try {
+        await onUpdated();
+        toast("Publication copy saved.", "success");
+      } catch {
+        toast("Publication copy saved, but the preview could not refresh.", "warning");
+      }
       onClose();
-    } catch (e) {
-      setError(
-        readableUiError(e, "Could not save the publication copy.", 'write'),
-      );
-      await onUpdated().catch(() => {});
     } finally {
       setBusy(false);
       onBusy(false);
@@ -82,18 +95,12 @@ export function PublicationCopyDialog({
             <Button variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <ActionBlockerGroup
-              actionLabel="Save publication copy"
-              blockers={saveDisabled ? [fileError, reasonError] : []}
-              busy={busy}
+            <Button
+              disabled={saveDisabled}
+              onClick={() => void save()}
             >
-              <Button
-                disabled={saveDisabled}
-                onClick={() => void save()}
-              >
-                {busy ? "Saving copy…" : "Save publication copy"}
-              </Button>
-            </ActionBlockerGroup>
+              {busy ? "Saving copy…" : "Save publication copy"}
+            </Button>
           </div>
         </div>
       }

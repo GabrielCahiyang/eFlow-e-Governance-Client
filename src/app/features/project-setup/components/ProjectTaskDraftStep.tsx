@@ -2,9 +2,9 @@ import { readableUiError } from '../../../shared/userFacingError';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@vibe/core';
 import { BookmarkPlus, ClipboardList, RotateCcw, X } from 'lucide-react';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { DecisionModal } from '../../../components/ui/DecisionModal';
+import { useToast } from '../../../components/ui/Toast';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { ProjectImportSaveError, saveReviewedProject } from '../../project-import';
 import {
@@ -62,6 +62,7 @@ export function ProjectTaskDraftStep({
   formId?: string;
   onSaveStateChange?: (state: { label: string; disabled: boolean }) => void;
 }) {
+  const { toast } = useToast();
   const [groups, setGroups] = useState<ProjectTaskGroup[]>(initialTemplate?.groups ?? []);
   const [omitted, setOmitted] = useState<Set<string>>(new Set());
   const [template, setTemplate] = useState(initialTemplate?.id ?? '');
@@ -280,7 +281,9 @@ export function ProjectTaskDraftStep({
     try {
       await action();
     } catch (reason) {
-      setError(readableUiError(reason, 'Could not finish this action.', 'write'));
+      const message = readableUiError(reason, 'Could not finish this action.', 'write');
+      setError(message);
+      toast(message, 'error');
     } finally {
       pending.current = false;
       setBusy(undefined);
@@ -294,11 +297,13 @@ export function ProjectTaskDraftStep({
       return;
     }
     if (projectId || !onEnsureReady) {
+      toast('Project setup completed.', 'success');
       onSaved(projectId || undefined);
       return;
     }
     void run('saving', async () => {
       const targetId = await onEnsureReady();
+      toast('Project setup completed.', 'success');
       onSaved(targetId);
     });
   };
@@ -339,6 +344,7 @@ export function ProjectTaskDraftStep({
         throw reason;
       }
       request.current = undefined;
+      toast('Project created with tasks.', 'success');
       onSaved(targetId);
     });
   };
@@ -607,124 +613,73 @@ export function ProjectTaskDraftStep({
               {savedTemplateNotice}
             </p>
           )}
-          {saveTemplateOpen && (() => {
-            const saveStarterDisabled = !saveTemplateName.trim() || !taskCount || !!busy;
-            const saveStarterTip = busy
-              ? ''
-              : !saveTemplateName.trim()
-                ? 'Enter a starter template name before saving.'
-                : !taskCount
-                  ? 'Select at least one task to include in this template.'
-                  : '';
-            return (
-              <div className="pf-task-draft-save-bar">
-                <BoundedTextInput
-                  aria-label="New starter template name"
-                  aria-required="true"
-                  maxLength={INPUT_LIMITS.GROUP_TITLE}
-                  placeholder="Starter template name"
-                  value={saveTemplateName}
-                  disabled={!!busy}
-                  error={visibleSaveTemplateNameError || undefined}
-                  onBlur={() => setSaveTemplateNameTouched(true)}
-                  onChange={(event) => {
-                    setSaveTemplateName(event.target.value);
-                    if (!saveTemplateNameTouched) setSaveTemplateNameTouched(true);
-                  }}
-                />
-                <ActionBlockerGroup
-                  actionLabel="Save starter template"
-                  blockers={saveStarterDisabled ? saveStarterTip : []}
-                  busy={Boolean(busy)}
-                  size="sm"
-                >
-                  <Button
-                    type="button"
-                    kind="primary"
-                    size="small"
-                    disabled={saveStarterDisabled}
-                    onClick={saveAsTemplate}
-                  >
-                    {busy === 'saving-template' ? 'Saving template…' : 'Save starter template'}
-                  </Button>
-                </ActionBlockerGroup>
-                <Button
-                  type="button"
-                  kind="tertiary"
-                  size="small"
-                  disabled={!!busy}
-                  onClick={() => {
-                    setSaveTemplateOpen(false);
-                    setSaveTemplateNameTouched(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            );
-          })()}
+          {saveTemplateOpen && (
+            <div className="pf-task-draft-save-bar">
+              <BoundedTextInput
+                aria-label="New starter template name"
+                aria-required="true"
+                maxLength={INPUT_LIMITS.GROUP_TITLE}
+                placeholder="Starter template name"
+                value={saveTemplateName}
+                disabled={!!busy}
+                error={visibleSaveTemplateNameError || undefined}
+                onBlur={() => setSaveTemplateNameTouched(true)}
+                onChange={(event) => {
+                  setSaveTemplateName(event.target.value);
+                  if (!saveTemplateNameTouched) setSaveTemplateNameTouched(true);
+                }}
+              />
+              <Button
+                type="button"
+                kind="primary"
+                size="small"
+                disabled={!saveTemplateName.trim() || !taskCount || !!busy}
+                onClick={saveAsTemplate}
+              >
+                {busy === 'saving-template' ? 'Saving template…' : 'Save starter template'}
+              </Button>
+              <Button
+                type="button"
+                kind="tertiary"
+                size="small"
+                disabled={!!busy}
+                onClick={() => {
+                  setSaveTemplateOpen(false);
+                  setSaveTemplateNameTouched(false);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
           <footer className="pf-task-draft-options">
             <p>
               {taskCount} selected {taskCount === 1 ? 'task' : 'tasks'} · {subtaskCount}{' '}
               {subtaskCount === 1 ? 'subtask' : 'subtasks'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {(() => {
-                const saveAsTemplateDisabled = !taskCount || !!busy || retry;
-                const saveAsTemplateTip = busy
-                  ? ''
-                  : retry
-                    ? 'Finish retrying the pending task save before saving as a template.'
-                    : !taskCount
-                      ? 'Select at least one task before saving as a template.'
-                      : '';
-                const addTasksDisabled = !taskCount || !!busy;
-                const addTasksTip = busy
-                  ? ''
-                  : !taskCount
-                    ? 'Select at least one task to add to this project.'
-                    : '';
-                return (
-                  <>
-                    <ActionBlockerGroup
-                      actionLabel="Save as template"
-                      blockers={saveAsTemplateDisabled ? saveAsTemplateTip : []}
-                      busy={Boolean(busy)}
-                      size="sm"
-                    >
-                      <Button
-                        type="button"
-                        kind="secondary"
-                        size="small"
-                        disabled={saveAsTemplateDisabled}
-                        onClick={() => {
-                          setSavedTemplateNotice('');
-                          setSaveTemplateNameTouched(false);
-                          setSaveTemplateName((current) =>
-                            current || `${project.title.trim() || 'Project'} starter`.slice(0, INPUT_LIMITS.GROUP_TITLE),
-                          );
-                          setSaveTemplateOpen(true);
-                        }}
-                      >
-                        <BookmarkPlus size={15} style={{ marginRight: 5 }} />
-                        Save as template
-                      </Button>
-                    </ActionBlockerGroup>
-                    {!formId && (
-                      <ActionBlockerGroup
-                        actionLabel="Add tasks and open project"
-                        blockers={addTasksDisabled ? addTasksTip : []}
-                        busy={Boolean(busy)}
-                        size="sm"
-                      >
-                        <button type="button" className="pf-primary" disabled={addTasksDisabled} onClick={save}>
-                          {busy === 'saving' ? 'Saving…' : retry ? 'Retry saving tasks' : 'Add tasks and open project'}
-                        </button>
-                      </ActionBlockerGroup>
-                    )}
-                  </>
-                );
-              })()}
+              <Button
+                type="button"
+                kind="secondary"
+                size="small"
+                disabled={!taskCount || !!busy || retry}
+                onClick={() => {
+                  setSavedTemplateNotice('');
+                  setSaveTemplateNameTouched(false);
+                  setSaveTemplateName((current) =>
+                    current || `${project.title.trim() || 'Project'} starter`.slice(0, INPUT_LIMITS.GROUP_TITLE),
+                  );
+                  setSaveTemplateOpen(true);
+                }}
+              >
+                <BookmarkPlus size={15} style={{ marginRight: 5 }} />
+                Save as template
+              </Button>
+              {!formId && (
+                <button type="button" className="pf-primary" disabled={!taskCount || !!busy} onClick={save}>
+                  {busy === 'saving' ? 'Saving…' : retry ? 'Retry saving tasks' : 'Add tasks and open project'}
+                </button>
+              )}
             </div>
           </footer>
         </>

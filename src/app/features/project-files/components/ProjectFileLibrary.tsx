@@ -1,6 +1,8 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { useConfirmation } from '../../../components/ui/useConfirmation';
+import { useToast } from '../../../components/ui/Toast';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ExternalLink, FileText, FolderPlus, Search, Trash2, Unlink2, UploadCloud } from 'lucide-react';
@@ -18,6 +20,8 @@ export function ProjectFileLibrary({ projectId, taskId, readOnly = false }: { pr
 
 function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { projectId: string; taskId?: string; readOnly?: boolean }) {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [data, setData] = useState<ProjectFileSnapshot>(),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
@@ -81,13 +85,29 @@ function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { pr
       }
       guard.markClean();
       setSaved(message);
+      toast(message, 'success');
       await refresh();
     } catch (reason) {
-      setError(readableUiError(reason, 'Could not save project file.', 'write'));
+      const msg = readableUiError(reason, 'Could not save project file.', 'write');
+      setError(msg);
+      toast(msg, 'error');
     } finally {
       guard.pendingRef.current = false;
       setBusy(false);
     }
+  }
+
+  async function confirmRemove(file: ProjectFile, message: string) {
+    if (guard.pendingRef.current || !canWrite) return;
+    const confirmed = await confirmation.confirm({
+      title: `Remove "${file.file_name}" from library?`,
+      description:
+        'This permanently removes the file from the project library while retaining its audit provenance. This cannot be undone.',
+      actionLabel: 'Remove from library',
+      danger: true,
+    });
+    if (!confirmed) return;
+    await run(() => projectFileCommand(projectId, taskId, 'remove', { id: file.id }), message);
   }
 
   async function open(file: ProjectFile) {
@@ -95,7 +115,9 @@ function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { pr
       const url = await openProjectFile(file);
       if (mounted.current) window.open(url, '_blank', 'noopener,noreferrer');
     } catch (reason) {
-      setError(readableUiError(reason, 'Could not open file.', 'read'));
+      const msg = readableUiError(reason, 'Could not open file.', 'read');
+      setError(msg);
+      toast(msg, 'error');
     }
   }
 
@@ -269,7 +291,7 @@ function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { pr
                             type="button"
                             className="r6-btn r6-btn--danger"
                             disabled={busy || !!draft}
-                            onClick={() => void run(() => projectFileCommand(projectId, taskId, 'remove', { id: file.id }), 'Document removed from library.')}
+                            onClick={() => void confirmRemove(file, 'Document removed from library.')}
                           >
                             Remove {file.file_name}
                           </button>
@@ -355,7 +377,7 @@ function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { pr
                           type="button"
                           className="r6-btn r6-btn--danger"
                           disabled={busy || !!draft}
-                          onClick={() => void run(() => projectFileCommand(projectId, taskId, 'remove', { id: file.id }), 'Document removed from the library; provenance retained.')}
+                          onClick={() => void confirmRemove(file, 'Document removed from the library; provenance retained.')}
                         >
                           <Trash2 size={13} aria-hidden="true" />
                           <span>Remove from library</span>
@@ -369,6 +391,7 @@ function ProjectFileLibraryContent({ projectId, taskId, readOnly = false }: { pr
           ))}
         </ul>
       )}
+      {confirmation.dialog}
     </section>
   );
 }

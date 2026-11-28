@@ -1,4 +1,7 @@
+import { Button } from '@vibe/core';
+import { Play } from 'lucide-react';
 import {WorkActivity,WorkRootOwner,isTaskSubtaskPlanningBlocked,supportsNestedWork,useWorkTree,type WorkTreeController} from '../../nested-work';
+import { EmptyState } from '../../../components/ui/EmptyState';
 import { isAppointedOfficeHead } from '../../../shared/officeAuthority';
 import { pendingTaskDependencies, taskStartBlocker } from '../../tasks';
 import { StaffingDialog, staffingEntryReason } from '../../staffing';
@@ -61,7 +64,11 @@ function TaskInspectorContent({
   const [updatesView, setUpdatesView] = useState<'discussion' | 'activity'>(() =>
     origin?.section === 'activity' ? 'activity' : 'discussion',
   );
-  const lifecycle = useInspectorLifecycle(task || null, onChanged, onClose);
+  const handleLifecycleChanged = () => {
+    void controller?.reload();
+    onChanged?.();
+  };
+  const lifecycle = useInspectorLifecycle(task || null, handleLifecycleChanged, onClose);
   const officeState = useProjectOfficeContext();
   const { orgs } = useOrgs();
   const [staffingOpen, setStaffingOpen] = useState(false);
@@ -142,8 +149,62 @@ function TaskInspectorContent({
   const tab = selectedTab;
   const reviewAvailable = effectiveCanReview && task.status === 'for_review' && canUserReviewTask(task, user?.id, userProfile?.role);
   const canExecuteWork = Boolean(capabilities.canPostProgress || canStart || canResume || canSubmit);
+  const isPlanningProject =
+    isPrivatePlanning ||
+    operationalProject?.status === 'planning' ||
+    controller?.data?.root.project_status === 'planning';
+  const hideAddSubtaskUntilStarted = task.status === 'todo' && !isPlanningProject;
   const directSubtasks = taskSubtasks.filter(s => !s.parentSubtaskId);
   const completedSubtaskCount = directSubtasks.filter(s => s.status === 'completed').length;
+  const rootSubtaskCount = controller?.data
+    ? controller.data.nodes.filter(n => !n.parent_subtask_id).length
+    : directSubtasks.length;
+  const completedRootSubtaskCount = controller?.data
+    ? controller.data.nodes.filter(n => !n.parent_subtask_id && n.status === 'completed').length
+    : completedSubtaskCount;
+  const totalSubtaskCount = controller?.data ? controller.data.nodes.length : taskSubtasks.length;
+  const startAction =
+    !isProjectOnHold && (canStart || canResume)
+      ? {
+          mode: (canResume ? 'resume' : 'start') as 'start' | 'resume',
+          busy: lifecycle.busy,
+          subtaskCount: rootSubtaskCount,
+          rejectionNote: task.rejectionNote,
+          onStart: lifecycle.start,
+        }
+      : undefined;
+  const useUnifiedWorkStart =
+    !reviewAvailable &&
+    task.status === 'todo' &&
+    !isProjectOnHold &&
+    canStart &&
+    dependencyCount === 0 &&
+    !startBlockedReason &&
+    totalSubtaskCount === 0 &&
+    (!controller || !controller.error);
+  const isStartBannerOnly =
+    !useUnifiedWorkStart &&
+    !reviewAvailable &&
+    !isProjectOnHold &&
+    dependencyCount === 0 &&
+    !startBlockedReason &&
+    (canStart || canResume);
+  const workStartEmptyState = useUnifiedWorkStart ? (
+    <EmptyState
+      illustration="tasks"
+      size="compact"
+      title="Start work to add subtasks"
+      description="Begin this task first to add subtasks, post updates, and submit work for review."
+      action={
+        <Button size="medium" disabled={lifecycle.busy} onClick={lifecycle.start}>
+          <span className="task-start-btn-label">
+            <Play size={14} aria-hidden="true" />
+            <span>{lifecycle.busy ? 'Starting…' : 'Start work'}</span>
+          </span>
+        </Button>
+      }
+    />
+  ) : undefined;
   const headerReadOnly = readOnly && (clearanceReadOnly || !currentUserIsLead);
   const taskLeadId = task.assigneeId || task.recommendationLeadId || undefined;
   const taskLeadName =
@@ -209,9 +270,10 @@ function TaskInspectorContent({
                 authorityPending={!!controller&&(!controller.authorityFresh||controller.refreshPending||controller.pending)}
                 fundingTask={controller?.data?{...task,assigneeId:controller.data.root.lead||undefined,recommendationLeadId:undefined}:undefined}
                 budgetReadOnly={readOnly||!!task.archivedAt||executionBlocked||!!controller&&controller.data?.people.find(person=>person.id===user?.id)?.eligible!==true}
-                subtaskSummary={{ total: directSubtasks.length, completed: completedSubtaskCount }}
+                subtaskSummary={{ total: rootSubtaskCount, completed: completedRootSubtaskCount }}
                 onOpenWork={() => void requestNavigation(() => setTab('work'))}
                 teamSlot={overviewTeamSlot}
+                startAction={startAction}
               />
             </section>
           )}
@@ -232,8 +294,11 @@ function TaskInspectorContent({
                 <section aria-label="Submission review" className="task-page__review">
                   <TaskReviewPanel task={task} canReview showDecision onDone={() => { onChanged?.(); }} />
                 </section>
-              ) : canExecuteWork || isProjectOnHold || dependencyCount > 0 ? (
-                <section aria-label="Update task work" className="task-page__card">
+              ) : useUnifiedWorkStart ? null : canExecuteWork || isProjectOnHold || dependencyCount > 0 ? (
+                <section
+                  aria-label="Update task work"
+                  className={isStartBannerOnly ? 'task-page__card task-page__card--kickoff' : 'task-page__card'}
+                >
                   <InspectorExecution
                     hideClearancePanel
                     isProjectOnHold={isProjectOnHold}
@@ -255,8 +320,8 @@ function TaskInspectorContent({
               ) : (
                 <div className="task-page__compact-status" role="status">
                   <strong>
-                    {directSubtasks.length > 0
-                      ? `${completedSubtaskCount} of ${directSubtasks.length} step${directSubtasks.length === 1 ? '' : 's'} complete`
+                    {rootSubtaskCount > 0
+                      ? `${completedRootSubtaskCount} of ${rootSubtaskCount} step${rootSubtaskCount === 1 ? '' : 's'} complete`
                       : `Status: ${task.status.replace('_', ' ')}`}
                   </strong>
                   <span>Assigned team handles execution updates.</span>
@@ -286,6 +351,8 @@ function TaskInspectorContent({
                   currentUserIsLead={currentUserIsLead}
                   readOnly={readOnly || proposedOffice || lifecycle.busy}
                   subtaskReadOnly={readOnly || proposedOffice || lifecycle.busy || subtaskPlanningBlocked}
+                  hideCreateAction={hideAddSubtaskUntilStarted}
+                  emptyState={workStartEmptyState}
                   onManage={() => setTeamEditorOpen(true)}
                   staffingReason={staffingReason}
                   onRecommend={() => setStaffingOpen(true)}

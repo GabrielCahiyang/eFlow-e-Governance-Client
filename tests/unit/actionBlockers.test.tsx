@@ -114,11 +114,22 @@ describe("Red Stop Blocker Button & ActionBlockersModal", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("integrates directly with shared Button disabledReason prop", () => {
-    render(
+  it("only renders a red Stop button on shared Button when explicit workflow blockers are passed (not plain disabledReason)", () => {
+    const { rerender } = render(
       <Button
         disabled
-        disabledReason="Late liquidations require Office Head authorization before Accounting can settle."
+        disabledReason="Enter a project title before continuing."
+      >
+        Next
+      </Button>,
+    );
+
+    expect(screen.queryByRole("button", { name: /blocker/i })).toBeNull();
+
+    rerender(
+      <Button
+        disabled
+        blockers="Late liquidations require Office Head authorization before Accounting can settle."
       >
         Settle & post
       </Button>,

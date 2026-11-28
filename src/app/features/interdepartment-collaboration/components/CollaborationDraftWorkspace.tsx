@@ -1,4 +1,5 @@
 import { readableUiError } from '../../../shared/userFacingError';
+import { MutationRejectedError } from "../../../shared/MutationRejectedError";
 import { requestNavigation } from "../../../shared/navigationGuard";
 import * as React from "react";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
@@ -276,7 +277,7 @@ export function CollaborationDraftWorkspace({
   const saveUpdate = async (
     next: CollaborationDraftSnapshot,
     save: () => Promise<unknown>,
-  ) => {
+  ): Promise<boolean> => {
     const previous =
       state.revisions.find((item) => item.id === state.draft?.currentRevisionId)
         ?.snapshot || state.draft?.snapshot;
@@ -297,8 +298,9 @@ export function CollaborationDraftWorkspace({
           "Participating offices must review the updated responsibilities, team, schedule, or budget before this plan can be published.",
         actionLabel: "Save and resend",
       }))
-    )
-      throw new Error("Save cancelled. Your edits are still available.");
+    ) {
+      return false;
+    }
     await act(
       () =>
         saveReviewUpdate(
@@ -310,11 +312,12 @@ export function CollaborationDraftWorkspace({
         : "Plan changes saved.",
       true,
     );
+    return true;
   };
   const saveRevision = (
     snapshot: CollaborationDraftSnapshot,
     summary: string,
-  ) =>
+  ): Promise<boolean> =>
     saveUpdate(snapshot, () =>
       saveCollaborationRevision(draftId, snapshot, summary),
     );
@@ -322,7 +325,16 @@ export function CollaborationDraftWorkspace({
     snapshot: CollaborationDraftSnapshot,
     summary: string,
   ) => {
-    if (isOwner) return saveRevision(snapshot, summary);
+    if (isOwner) {
+      const saved = await saveRevision(snapshot, summary);
+      if (!saved) {
+        throw new MutationRejectedError(
+          "Save cancelled. Your edits are still available.",
+          "save_cancelled",
+        );
+      }
+      return;
+    }
     if (!reviewOrganization)
       throw new Error("No organization is selected for this staffing review.");
     return act(
@@ -462,16 +474,18 @@ export function CollaborationDraftWorkspace({
                   true,
                 )
               }
-              onSaveOrganizations={(next) =>
-                saveUpdate(next, () =>
+              onSaveOrganizations={async (next) => {
+                await saveUpdate(next, () =>
                   setCollaborationOrganizations(
                     draftId,
                     next.organizations,
                     next,
                   ),
-                )
-              }
-              onSaveRevision={saveRevision}
+                );
+              }}
+              onSaveRevision={async (next, summary) => {
+                await saveRevision(next, summary);
+              }}
             />
           )}
           {tab === "board" && isCommittedDraft && (
@@ -498,9 +512,13 @@ export function CollaborationDraftWorkspace({
               organizations={organizations}
               profiles={profiles}
               onSend={(message) =>
-                act(async () => {
-                  await sendCollaborationMessage({ draftId, message });
-                }, "Message sent.")
+                act(
+                  async () => {
+                    await sendCollaborationMessage({ draftId, message });
+                  },
+                  "Message sent.",
+                  true,
+                )
               }
             />
           )}
@@ -669,7 +687,9 @@ export function CollaborationDraftWorkspace({
                   isOwner &&
                   !["committed", "archived", "deleted"].includes(draft.status)
                 }
-                onSave={saveRevision}
+                onSave={async (next, summary) => {
+                  await saveRevision(next, summary);
+                }}
               />
             )}
             {secondaryTab === "people" && (
@@ -697,13 +717,17 @@ export function CollaborationDraftWorkspace({
                 canRequest={canDecide && !isOwner}
                 canResolve={isOwner}
                 onCreate={(input) =>
-                  act(async () => {
-                    await createCollaborationChangeRequest({
-                      draftId,
-                      organizationId: reviewOrganization?.orgId,
-                      ...input,
-                    });
-                  }, "Formal revision request submitted.")
+                  act(
+                    async () => {
+                      await createCollaborationChangeRequest({
+                        draftId,
+                        organizationId: reviewOrganization?.orgId,
+                        ...input,
+                      });
+                    },
+                    "Formal revision request submitted.",
+                    true,
+                  )
                 }
                 onResolve={(id, status) =>
                   act(async () => {
@@ -738,7 +762,9 @@ export function CollaborationDraftWorkspace({
                 onRefresh={async () => {
                   await Promise.all([state.refresh(), governance.refresh()]);
                 }}
-                onSaveRevision={saveRevision}
+                onSaveRevision={async (next, summary) => {
+                  await saveRevision(next, summary);
+                }}
               />
             )}
           </div>

@@ -21,7 +21,7 @@ import {WorkNodeReadSummary} from './WorkNodeReadSummary';
 import type {Task} from '../../tasks';
 import type {WorkHierarchyAction} from '../types';
 const draftLabels:Record<string,string>={create:'new subtask',edit:'details',move:'move',order:'sequence',delete:'deletion',progress:'progress',submit:'submission',review:'review'};
-export interface WorkTreeProps {rootId:string;branchParentId?:string;branchActions?:boolean;presentation?:'standard'|'project-table';parentTask?:Task;parentTitle?:string;parentStartDate?:string;controller?:WorkTreeController;fallback?:ReactNode;readOnly?:boolean;executionBlocked?:boolean;createRequest?:number;createFocusTarget?:HTMLElement;collapsedIds?:Set<string>;onCollapsedIdsChange?:(next:Set<string>)=>void;focusedNodeId?:string;onOpenOfficeNode?:(node:WorkNode,tree:WorkTreeSnapshot)=>void;onReviewOfficeNode?:(node:WorkNode,tree:WorkTreeSnapshot)=>void;onSubtaskSection?:(section:'evidence'|'funding'|'files',node:WorkNode,tree:WorkTreeSnapshot)=>void}
+export interface WorkTreeProps {rootId:string;branchParentId?:string;branchActions?:boolean;presentation?:'standard'|'project-table';parentTask?:Task;parentTitle?:string;parentStartDate?:string;controller?:WorkTreeController;fallback?:ReactNode;readOnly?:boolean;executionBlocked?:boolean;hideCreateAction?:boolean;emptyState?:ReactNode;createRequest?:number;createFocusTarget?:HTMLElement;collapsedIds?:Set<string>;onCollapsedIdsChange?:(next:Set<string>)=>void;focusedNodeId?:string;onOpenOfficeNode?:(node:WorkNode,tree:WorkTreeSnapshot)=>void;onReviewOfficeNode?:(node:WorkNode,tree:WorkTreeSnapshot)=>void;onSubtaskSection?:(section:'evidence'|'funding'|'files',node:WorkNode,tree:WorkTreeSnapshot)=>void}
 export function WorkTree(props:WorkTreeProps){
  const {user}=useAuth(),key=JSON.stringify([user?.id,props.rootId]);
  if(props.controller){
@@ -33,7 +33,7 @@ export function WorkTree(props:WorkTreeProps){
  return <ConnectedWorkTree key={key} {...props}/>;
 }
 function ConnectedWorkTree(props:WorkTreeProps){const tree=useWorkTree(props.rootId);return <WorkTreeContent {...props} tree={tree}/>;}
-function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation='standard',parentTask,parentTitle,parentStartDate,fallback,readOnly=false,executionBlocked=false,createRequest=0,createFocusTarget,collapsedIds:controlledCollapsed,onCollapsedIdsChange,focusedNodeId,onOpenOfficeNode,onReviewOfficeNode,onSubtaskSection,tree}:WorkTreeProps & {tree:WorkTreeController}){
+function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation='standard',parentTask,parentTitle,parentStartDate,fallback,readOnly=false,executionBlocked=false,hideCreateAction=false,emptyState,createRequest=0,createFocusTarget,collapsedIds:controlledCollapsed,onCollapsedIdsChange,focusedNodeId,onOpenOfficeNode,onReviewOfficeNode,onSubtaskSection,tree}:WorkTreeProps & {tree:WorkTreeController}){
  const {user}=useAuth();
  const [edit,setEdit]=useState<WorkEdit>(),[saved,setSaved]=useState('');
  const [localCollapsed,setLocalCollapsed]=useState(new Set<string>()),[opened,setOpened]=useState<string>(),[activity,setActivity]=useState(false);
@@ -49,7 +49,7 @@ function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation
  useEffect(()=>{
   if(!createRequest||createHandled.current===createRequest)return;
   createHandled.current=createRequest;
-  if(!data||!tree.authorityFresh||tree.pending)return;
+  if(hideCreateAction||!data||!tree.authorityFresh||tree.pending)return;
   const allowed=selectRootWorkCapability(data,'create_child',{actorId:user?.id||null,rootId,projectId:data.root.project,officeId:data.root.office,kind:data.root.kind,revision:data.revision,readOnly,executionBlocked}).allowed;
   if(!allowed)return;
   if(presentation==='project-table'){
@@ -58,7 +58,7 @@ function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation
    return;
   }
   void requestNavigation(()=>{returnFocus.current=createFocusTarget||null;setEdit({command:'create',parent:null});});
- },[createRequest,createFocusTarget,data,presentation,tree.authorityFresh,tree.pending,readOnly,executionBlocked,rootId,user?.id]);
+ },[createRequest,createFocusTarget,data,presentation,tree.authorityFresh,tree.pending,readOnly,executionBlocked,hideCreateAction,rootId,user?.id]);
  useLayoutEffect(()=>{
   if(!edit)return;
   const form=section.current?.querySelector<HTMLFormElement>('.r7-form'),entryFocus=document.activeElement;
@@ -94,6 +94,7 @@ function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation
   if(command==='activity'&&!branchParentId){void requestNavigation(()=>setActivity(true));return;}
   if(command==='activity'||branchParentId&&(id!==branchParentId&&!isBranchNode(id||'')||!id))return;
   if(!data||!tree.authorityFresh||tree.pending||readOnly)return;
+  if(hideCreateAction&&command==='create'&&!id)return;
   if(data.root.project&&(command==='move'||id&&(command==='create'||command==='order')))return;
   if(presentation==='project-table'&&command==='create'&&!id){
    requestAnimationFrame(()=>section.current?.querySelector<HTMLInputElement>('.pt-inline-create__title')?.focus());
@@ -159,7 +160,7 @@ function WorkTreeContent({rootId,branchParentId,branchActions=false,presentation
   {tree.loading&&!data&&<p role="status">Loading subtasks…</p>}{tree.error&&<p role="alert">{tree.error}<button type="button" onClick={()=>void tree.reload()}>Retry work</button></p>}{saved&&<p role="status">{saved}</p>}
   {data&&<>
    {!edit&&recovered.map(record=><button type="button" key={`${record.mode}:${record.baseline.nodeId}:${record.baseline.fields.parent}:${record.baseline.revision}`} onClick={()=>void requestNavigation(()=>setEdit({command:record.baseline.command,itemId:record.baseline.nodeId||undefined,recoveryRevision:record.baseline.revision,node:data.nodes.find(node=>node.id===record.baseline.nodeId),parent:record.baseline.fields.parent||null}))}>Recover {draftLabels[record.baseline.command]||'work'} draft</button>)}
-   <WorkHierarchy heading={heading} presentation={presentation} snapshot={data} readOnly={readOnly} executionBlocked={executionBlocked} authorityFresh={tree.authorityFresh&&!tree.refreshPending&&!tree.pending&&!edit} focusedNodeId={focusedNodeId} branchParentId={branchParentId} branchActions={branchActions} officeReviewAvailable={!!onReviewOfficeNode} controller={{...tree,save}} parentTask={parentTask} parentTitle={parentTitle} parentStartDate={parentStartDate} onCreateInline={onCreateInline} onRenameNode={onRenameNode}
+   <WorkHierarchy heading={heading} hideCreateAction={hideCreateAction} emptyState={emptyState} presentation={presentation} snapshot={data} readOnly={readOnly} executionBlocked={executionBlocked} authorityFresh={tree.authorityFresh&&!tree.refreshPending&&!tree.pending&&!edit} focusedNodeId={focusedNodeId} branchParentId={branchParentId} branchActions={branchActions} officeReviewAvailable={!!onReviewOfficeNode} controller={{...tree,save}} parentTask={parentTask} parentTitle={parentTitle} parentStartDate={parentStartDate} onCreateInline={onCreateInline} onRenameNode={onRenameNode}
     collapsedIds={collapsedIds} onCollapsedIdsChange={next=>{void requestNavigation(()=>setCollapsedIds(next));}} onOpenNode={openNode} onRequestAction={action}/>
    {opened&&data.nodes.some(node=>node.id===opened)&&<WorkNodeReadSummary node={data.nodes.find(node=>node.id===opened)!} snapshot={data} onClose={()=>setOpened(undefined)}/>}
    {activity&&<Modal isOpen title="Task work activity" description="Work changes for this task and its subtasks." width="max-w-2xl" bodyClassName="r7-work" footer={<div className="r7-work nw-create-footer"><div className="r7-actions"><button type="button" onClick={()=>setActivity(false)}>Close activity</button></div></div>} onClose={()=>setActivity(false)}><aside aria-label="Task work activity"><WorkActivity roots={[rootId]}/></aside></Modal>}

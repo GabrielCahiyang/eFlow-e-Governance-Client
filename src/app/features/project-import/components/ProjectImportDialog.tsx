@@ -2,7 +2,6 @@ import { getPhilippineCalendarDate, scheduledDateError } from '../../../shared/c
 import { ImportImpact } from './ImportImpact';
 import { useId, useState } from 'react';
 import { BoundedTextarea, BoundedTextInput } from '../../../components/ui/BoundedInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { ReviewSectionNav, WorkspaceTooltip } from '../../../components/ui/workspace';
 import { DateInput } from '../../../components/ui/DateInput';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
@@ -79,7 +78,6 @@ export function ProjectImportDialog({ open, onClose, projectId, projectTitle, gr
   const changeTask = (key: string, patch: Partial<ImportTask>) => setDraft(current => current ? { ...current, groups: current.groups.map(g => ({ ...g, tasks: g.tasks.map(t => t.key === key ? { ...t, ...patch } : t) })) } : current);
   const generateDisabled = !!busy || sourceWords < 20;
   const addDisabled = !!busy || !included.length;
-  const addBlocker = !included.length ? 'Select at least one task to add to this project.' : '';
   const retryEnabledTip = !addDisabled && retryPending
     ? 'Retries the same locked import batch safely without creating duplicates.'
     : '';
@@ -209,18 +207,10 @@ export function ProjectImportDialog({ open, onClose, projectId, projectTitle, gr
         {!result && (draft ? <>
           <button disabled={locked} onClick={() => void requestNavigation(() => setDraft(null))}>Edit source</button>
           <button disabled={locked} onClick={() => void requestNavigation(() => { void state.generate(); })}>Regenerate</button>
-          <ActionBlockerGroup
-            actionLabel={retryPending ? 'Retry same import' : 'Add to Project'}
-            blockers={addBlocker}
-            busy={Boolean(busy)}
-          >
-            <WorkspaceTooltip content={retryEnabledTip} disabled={!retryEnabledTip}>
-              <button className="pi-primary" disabled={addDisabled} onClick={() => { void confirmImport(); }}>{retryPending ? 'Retry same import' : 'Add to Project'}</button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
-        </> : <ActionBlockerGroup actionLabel="Generate draft" blockers={sourceError} busy={Boolean(busy)}>
-          <button className="pi-primary" disabled={generateDisabled} onClick={() => { setSourceTouched(true); void state.generate(); }}>Generate draft</button>
-        </ActionBlockerGroup>)}
+          <WorkspaceTooltip content={retryEnabledTip} disabled={!retryEnabledTip}>
+            <button className="pi-primary" disabled={addDisabled} onClick={() => { void confirmImport(); }}>{retryPending ? 'Retry same import' : 'Add to Project'}</button>
+          </WorkspaceTooltip>
+        </> : <button className="pi-primary" disabled={generateDisabled} onClick={() => { setSourceTouched(true); void state.generate(); }}>Generate draft</button>)}
       </div>
     </footer>
   </DialogContent></Dialog>;

@@ -1,4 +1,5 @@
 import { readableUiError } from '../../../shared/userFacingError';
+import { useToast } from "../../../components/ui/Toast";
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { AccountingAccount, DepartmentBudgetBundle } from "../types";
@@ -13,9 +14,10 @@ export function BudgetAccountMappings({
   data: DepartmentBudgetBundle;
   onChanged: () => Promise<void>;
 }) {
+  const { toast } = useToast();
   const [accounts, setAccounts] = useState<AccountingAccount[]>([]);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -24,7 +26,12 @@ export function BudgetAccountMappings({
         if (active) setAccounts(rows.filter((a) => a.classification === "expense"));
       })
       .catch((e) => {
-        if (active) setMessage(readableUiError(e, "We couldn’t load the account mappings.", 'read'));
+        if (active) {
+          setFeedback({
+            tone: "error",
+            text: readableUiError(e, "We couldn’t load the account mappings.", "read"),
+          });
+        }
       });
     return () => {
       active = false;
@@ -34,13 +41,16 @@ export function BudgetAccountMappings({
   const map = async (id: string, code: string) => {
     if (!code || busy) return;
     setBusy(true);
-    setMessage("");
+    setFeedback(null);
     try {
       await mapOfficeBudgetAccount(id, code);
       await onChanged();
-      setMessage("Journal account mapping saved.");
+      setFeedback({ tone: "success", text: "Journal account mapping saved." });
+      toast("Journal account mapping saved.", "success");
     } catch (e) {
-      setMessage(readableUiError(e, "Mapping could not be saved.", 'write'));
+      const msg = readableUiError(e, "Mapping could not be saved.", "write");
+      setFeedback({ tone: "error", text: msg });
+      toast(msg, "error");
     } finally {
       setBusy(false);
     }
@@ -100,7 +110,7 @@ export function BudgetAccountMappings({
                 onChange={(e) => void map(s.id, e.target.value)}
                 className="h-9 w-full rounded-[6px] border border-border bg-card px-2.5 text-[12px] text-foreground"
               >
-                <option value="">Default expense account</option>
+                <option value="" disabled>Default expense account</option>
                 {accounts.map((a) => (
                   <option key={a.code} value={a.code}>
                     {a.code} · {a.title}
@@ -110,9 +120,16 @@ export function BudgetAccountMappings({
             </label>
           ))}
         </div>
-        {message && (
-          <p role="status" className="border-t border-border bg-muted/40 px-4 py-2 text-[12px] text-foreground">
-            {message}
+        {feedback && (
+          <p
+            role={feedback.tone === "error" ? "alert" : "status"}
+            className={`border-t border-border px-4 py-2 text-[12px] ${
+              feedback.tone === "error"
+                ? "bg-destructive/10 text-destructive"
+                : "bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            {feedback.text}
           </p>
         )}
       </div>

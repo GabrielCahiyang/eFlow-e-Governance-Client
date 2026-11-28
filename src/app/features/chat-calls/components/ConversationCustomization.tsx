@@ -1,5 +1,6 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
+import { useToast } from '../../../components/ui/Toast';
 import { useState } from 'react';
 import { Pencil, UserRoundPen } from 'lucide-react';
 import { editConversationGroup, setConversationNickname, type ChatPerson, type Conversation } from '../services/messagesWorkspace';
@@ -8,6 +9,7 @@ import { removeChatImage, uploadChatImage } from '../services/chatImages';
 export function EditGroupChat({ conversation, userId, onChanged }: {
   conversation: Conversation; userId: string; onChanged: () => Promise<void>;
 }) {
+  const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [photo, setPhoto] = useState<File>();
@@ -19,19 +21,23 @@ export function EditGroupChat({ conversation, userId, onChanged }: {
     setBusy(true);
     setError('');
     let uploaded: string | undefined;
+    let saved = false;
     try {
       if (photo) uploaded = await uploadChatImage(conversation.channelId, userId, photo, true);
       await editConversationGroup(conversation.channelId, name, uploaded ?? (reset ? null : conversation.avatarPath ?? null));
+      saved = true;
+      if ((uploaded || reset) && conversation.avatarPath) void removeChatImage(conversation.avatarPath).catch(() => {});
+      await onChanged();
+      setOpen(false);
+      toast('Group chat updated.', 'success');
     } catch (failure) {
-      if (uploaded) void removeChatImage(uploaded).catch(() => {});
-      setError(readableUiError(failure, "Could not save the group chat.", 'write'));
+      if (uploaded && !saved) void removeChatImage(uploaded).catch(() => {});
+      const message = readableUiError(failure, "Could not save the group chat.", 'write');
+      setError(message);
+      toast(message, 'error');
+    } finally {
       setBusy(false);
-      return;
     }
-    if ((uploaded || reset) && conversation.avatarPath) void removeChatImage(conversation.avatarPath).catch(() => {});
-    setOpen(false);
-    setBusy(false);
-    await onChanged();
   }
   return open ? <form className="messages-settings-form" onSubmit={event => { event.preventDefault(); void save(); }}>
     <label>Chat name<input value={name} onChange={event => setName(event.target.value)} maxLength={100} placeholder={conversation.defaultName} disabled={busy} /></label>
@@ -55,6 +61,7 @@ export function EditGroupChat({ conversation, userId, onChanged }: {
 export function ConversationNicknames({ conversation, people, onChanged }: {
   conversation: Conversation; people: ChatPerson[]; onChanged: () => Promise<void>;
 }) {
+  const { toast } = useToast();
   const [editing, setEditing] = useState<string>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -67,7 +74,12 @@ export function ConversationNicknames({ conversation, people, onChanged }: {
       await setConversationNickname(conversation.channelId, personId, value);
       await onChanged();
       setEditing(undefined);
-    } catch (failure) { setError(readableUiError(failure, "Could not save the nickname.", 'write')); }
+      toast(value.trim() ? 'Nickname saved.' : 'Nickname cleared.', 'success');
+    } catch (failure) {
+      const message = readableUiError(failure, "Could not save the nickname.", 'write');
+      setError(message);
+      toast(message, 'error');
+    }
     finally { setBusy(false); }
   }
   return <details><summary><UserRoundPen size={16} /> Nicknames</summary>
@@ -79,7 +91,7 @@ export function ConversationNicknames({ conversation, people, onChanged }: {
           <div className="messages-settings-actions">
             <button type="button" disabled={busy} onClick={() => setEditing(undefined)}>Cancel</button>
             {person.nickname && <button type="button" disabled={busy} onClick={() => void save(person.id, '')}>Clear nickname</button>}
-            <button type="submit" disabled={busy}>Save nickname</button>
+            <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save nickname'}</button>
           </div>
           {error && <p className="messages-error" role="alert">{error}</p>}
         </form> : <WorkspaceTooltip content="Edit nickname"><button type="button" className="messages-icon-button" aria-label={'Edit nickname for ' + person.name} disabled={busy}

@@ -1,5 +1,6 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useToast } from "../../../components/ui/Toast";
 import { useTasks } from "../../../hooks/useFirebaseData";
 import { withEmployeeDeadlineWorkload } from "../../tasks";
 import { Layers, Plus } from "lucide-react";
@@ -115,7 +116,7 @@ export function CollaborationPlanEditPanel({
   snapshot: CollaborationDraftSnapshot;
   organizations: Organization[];
   editable: boolean;
-  onSave: (snapshot: CollaborationDraftSnapshot, summary: string) => Promise<void>;
+  onSave: (snapshot: CollaborationDraftSnapshot, summary: string) => Promise<boolean | void>;
 }) {
   // When not editable, delegate to the existing read-only panel
   if (!editable) {
@@ -124,7 +125,9 @@ export function CollaborationPlanEditPanel({
         snapshot={snapshot}
         organizations={organizations}
         editable={false}
-        onSave={onSave}
+        onSave={async (next, summary) => {
+          await onSave(next, summary);
+        }}
       />
     );
   }
@@ -144,8 +147,9 @@ function CollaborationPlanEditPanelInner({
 }: {
   snapshot: CollaborationDraftSnapshot;
   organizations: Organization[];
-  onSave: (snapshot: CollaborationDraftSnapshot, summary: string) => Promise<void>;
+  onSave: (snapshot: CollaborationDraftSnapshot, summary: string) => Promise<boolean | void>;
 }) {
+  const { toast } = useToast();
   const { allEmployees: directoryEmployees } = useDeptDirectoryEmployees({
     scope: "exact",
     includeCurrentUser: true,
@@ -173,6 +177,7 @@ function CollaborationPlanEditPanelInner({
   const [assignModalTaskKey, setAssignModalTaskKey] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
 
   const currentDraftTask = useMemo(
     () => (assignModalTaskKey ? draftTasks.find((dt) => dt.key === assignModalTaskKey) : null),
@@ -247,18 +252,23 @@ function CollaborationPlanEditPanelInner({
 
   const handleCommit = useCallback(async () => {
     setCommitting(true);
+    setCommitMessage("");
+    setSaveError("");
     try {
       const updatedTasks = draftTasksToSnapshotTasks(draftTasks, snapshot.tasks);
       const updatedSnapshot = withSynchronizedProposalBudget(snapshot, updatedTasks);
-      await onSave(updatedSnapshot, "Work breakdown updated");
+      const saved = await onSave(updatedSnapshot, "Work breakdown updated");
+      if (saved === false) return;
       snapshotRef.current = updatedSnapshot;
       setCommitMessage("Plan saved successfully.");
     } catch (error) {
-      setCommitMessage(readableUiError(error, "The plan could not be saved.", 'write'));
+      const msg = readableUiError(error, "The plan could not be saved.", 'write');
+      setSaveError(msg);
+      toast(msg, "error");
     } finally {
       setCommitting(false);
     }
-  }, [draftTasks, snapshot, onSave]);
+  }, [draftTasks, snapshot, onSave, toast]);
 
   // When draftTasks is empty (e.g. all deleted), show add-program prompt
   if (draftTasks.length === 0) {
@@ -296,6 +306,7 @@ function CollaborationPlanEditPanelInner({
         onCommit={() => void handleCommit()}
         committing={committing}
         commitMessage={commitMessage}
+        saveError={saveError}
         autoSaveState={undefined}
         onAddProgram={handleAddProgram}
         onAddProject={handleAddProject}

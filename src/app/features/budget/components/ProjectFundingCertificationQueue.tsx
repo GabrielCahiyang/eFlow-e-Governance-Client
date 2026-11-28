@@ -7,6 +7,8 @@ import {
 } from "../../../components/ui/action-blockers";
 import { Button } from "../../../components/ui/button";
 import { DecisionModal } from "../../../components/ui/DecisionModal";
+import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { readableUiError } from "../../../shared/userFacingError";
 import { formatManilaDateTime } from "../../../shared/calendarDisplay";
 import type { PendingFundingCertification } from "../../project-setup";
@@ -36,6 +38,9 @@ export function ProjectFundingCertificationQueue({
   const [declineReason, setDeclineReason] = useState("");
   const [intentFocus, setIntentFocus] = useState<{ projectId?: string; requestId?: string } | null>(null);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
+  const inFlight = useRef(false);
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
 
   useNotificationNavigationIntent(
     (intent) => intent.kind === "budget" && intent.financialRecordType === "project_funding",
@@ -101,12 +106,24 @@ export function ProjectFundingCertificationQueue({
     approve: boolean,
     reason: string,
   ) => {
-    if (busyId) return false;
-    setBusyId(item.id);
+    if (inFlight.current || busyId) return false;
+    const isHeadStage = item.status === "pending";
+    inFlight.current = true;
     setError("");
     setNotice("");
-    const isHeadStage = item.status === "pending";
     try {
+      if (approve) {
+        const ok = await confirmation.confirm({
+          title: isHeadStage ? "Endorse project funding?" : "Certify and reserve funds?",
+          description: isHeadStage
+            ? `Endorse ${peso.format(item.totalAmount)} for "${item.projectTitle}" and forward to Accounting Staff for certification.`
+            : `Certify ${peso.format(item.totalAmount)} for "${item.projectTitle}" and reserve funds from the annual accounts.`,
+          actionLabel: isHeadStage ? "Endorse for Accounting" : "Certify & reserve funds",
+          tone: "approve",
+        });
+        if (!ok) return false;
+      }
+      setBusyId(item.id);
       const rpcName = isHeadStage ? "decide_project_funding" : "certify_project_funding";
       const { error: rpcError } = await supabase.rpc(rpcName, {
         p_request: item.id,
@@ -114,23 +131,35 @@ export function ProjectFundingCertificationQueue({
         p_reason: reason,
       });
       if (rpcError) throw rpcError;
-      setNotice(
-        isHeadStage
-          ? approve
-            ? `Endorsed ${peso.format(item.totalAmount)} for "${item.projectTitle}" and forwarded to Accounting Staff for certification.`
-            : `Declined funding request for "${item.projectTitle}".`
-          : approve
-            ? `Certified ${peso.format(item.totalAmount)} for "${item.projectTitle}". Funds are reserved and the project is now Waiting for activation.`
-            : `Declined funding certification for "${item.projectTitle}".`,
-      );
+      const noticeText = isHeadStage
+        ? approve
+          ? `Endorsed ${peso.format(item.totalAmount)} for "${item.projectTitle}" and forwarded to Accounting Staff for certification.`
+          : `Declined funding request for "${item.projectTitle}".`
+        : approve
+          ? `Certified ${peso.format(item.totalAmount)} for "${item.projectTitle}". Funds are reserved and the project is now Waiting for activation.`
+          : `Declined funding certification for "${item.projectTitle}".`;
+      setNotice(noticeText);
       window.dispatchEvent(new Event("eflow:project-setup"));
       await load();
       await onChanged?.();
+      toast(
+        isHeadStage
+          ? approve
+            ? "Project funding endorsed for Accounting."
+            : "Project funding request declined."
+          : approve
+            ? "Project funding certified and reserved."
+            : "Project funding certification declined.",
+        "success",
+      );
       return true;
     } catch (caught) {
-      setError(readableUiError(caught, "Could not process funding approval.", "write"));
+      const msg = readableUiError(caught, "Could not process funding approval.", "write");
+      setError(msg);
+      toast(msg, "error");
       return false;
     } finally {
+      inFlight.current = false;
       setBusyId("");
     }
   };
@@ -401,6 +430,7 @@ export function ProjectFundingCertificationQueue({
           busy={Boolean(busyId)}
           error={error}
           onCancel={() => {
+            if (busyId || inFlight.current) return;
             setDeclineTarget(null);
             setDeclineReason("");
             setError("");
@@ -416,6 +446,7 @@ export function ProjectFundingCertificationQueue({
           }}
         />
       )}
+      {confirmation.dialog}
     </section>
   );
 }

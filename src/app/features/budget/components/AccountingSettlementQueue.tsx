@@ -40,6 +40,7 @@ import {
 } from "../selectors/cashWorkflowRules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
+import { useToast } from "../../../components/ui/Toast";
 import { useExplicitDraft } from "../../../shared/useExplicitDraft";
 import { requestNavigation } from "../../../shared/navigationGuard";
 import { Button as ActionButton } from "../../../components/ui/button";
@@ -250,6 +251,7 @@ export function AccountingSettlementQueue({
   latestData.current = data;
   const pending = useRef(false);
   const confirmation = useConfirmation();
+  const { toast } = useToast();
   const [receipt, setReceipt] = useState("");
   const [uncertain, setUncertain] = useState("");
   const draft = useExplicitDraft(
@@ -283,19 +285,27 @@ export function AccountingSettlementQueue({
         draft.markClean();
         setReason("");
         setRejecting("");
-      } else
-        setError(
-          "We couldn’t confirm a settlement or request for corrections. Check financial history with Accounting before submitting another decision.",
+        toast(
+          row.status === "approved"
+            ? "Settlement confirmed."
+            : "Correction request confirmed.",
+          "success",
         );
+      } else {
+        const msg =
+          "We couldn’t confirm a settlement or request for corrections. Check financial history with Accounting before submitting another decision.";
+        setError(msg);
+        toast(msg, "error");
+      }
       await Promise.all([onChanged(), loadAssignmentReviews()]);
     } catch (caught) {
-      setError(
-        financialErrorMessage(
-          caught,
-          "We couldn’t check the settlement record. Reload financial history before continuing.",
-          "read",
-        ),
+      const msg = financialErrorMessage(
+        caught,
+        "We couldn’t check the settlement record. Reload financial history before continuing.",
+        "read",
       );
+      setError(msg);
+      toast(msg, "error");
     } finally {
       pending.current = false;
       setBusy("");
@@ -328,9 +338,10 @@ export function AccountingSettlementQueue({
 
     if (financialOutcome(keyFor(id))) {
       setUncertain(financialOutcome(keyFor(id)) === "uncertain" ? id : "");
-      setError(
-        "A previous decision already has a saved or uncertain result. Verify current records before continuing.",
-      );
+      const msg =
+        "A previous decision already has a saved or uncertain result. Verify current records before continuing.";
+      setError(msg);
+      toast(msg, "error");
       return;
     }
     const reviewedSnapshot = JSON.stringify({ item, request });
@@ -375,9 +386,10 @@ export function AccountingSettlementQueue({
         JSON.stringify({ item: currentItem, request: currentRequest }) !==
         reviewedSnapshot
       ) {
-        setError(
-          "The liquidation package changed while being reviewed. Review its current evidence and authorization before deciding.",
-        );
+        const staleMsg =
+          "The liquidation package changed while being reviewed. Review its current evidence and authorization before deciding.";
+        setError(staleMsg);
+        toast(staleMsg, "error");
         return;
       }
       submitted = true;
@@ -397,6 +409,10 @@ export function AccountingSettlementQueue({
       setRejecting("");
       setReason("");
       await Promise.all([onChanged(), loadAssignmentReviews()]);
+      toast(
+        approve ? "Liquidation settled and posted." : "Liquidation corrections requested.",
+        "success",
+      );
     } catch (caught) {
       if (
         submitted &&
@@ -406,15 +422,15 @@ export function AccountingSettlementQueue({
         recordFinancialOutcome(keyFor(id), "uncertain");
         setUncertain(id);
       }
-      setError(
-        financialWriteFeedback(caught, {
-          outcome: financialOutcome(keyFor(id)),
-          submitted,
-          action: approve ? "The settlement" : "Your request for corrections",
-          record: "financial history",
-          draft: approve ? undefined : "Your reason is still in the form.",
-        }),
-      );
+      const msg = financialWriteFeedback(caught, {
+        outcome: financialOutcome(keyFor(id)),
+        submitted,
+        action: approve ? "The settlement" : "Your request for corrections",
+        record: "financial history",
+        draft: approve ? undefined : "Your reason is still in the form.",
+      });
+      setError(msg);
+      toast(msg, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -471,14 +487,18 @@ export function AccountingSettlementQueue({
       setRejecting("");
       setReason("");
       await Promise.all([loadAssignmentReviews(), onChanged()]);
-    } catch (caught) {
-      setError(
-        financialErrorMessage(
-          caught,
-          "Could not save your receipt review decision.",
-          "write",
-        ),
+      toast(
+        approve ? "Subtask receipts approved." : "Receipt corrections requested.",
+        "success",
       );
+    } catch (caught) {
+      const msg = financialErrorMessage(
+        caught,
+        "Could not save your receipt review decision.",
+        "write",
+      );
+      setError(msg);
+      toast(msg, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -494,13 +514,13 @@ export function AccountingSettlementQueue({
         "noopener,noreferrer",
       );
     } catch (caught) {
-      setError(
-        financialErrorMessage(
-          caught,
-          "We couldn’t open the receipt. Reopen the package to check the available files.",
-          "read",
-        ),
+      const msg = financialErrorMessage(
+        caught,
+        "We couldn’t open the receipt. Reopen the package to check the available files.",
+        "read",
       );
+      setError(msg);
+      toast(msg, "error");
     }
   };
 
@@ -515,13 +535,13 @@ export function AccountingSettlementQueue({
         "noopener,noreferrer",
       );
     } catch (caught) {
-      setError(
-        financialErrorMessage(
-          caught,
-          "We couldn’t open this receipt attachment.",
-          "read",
-        ),
+      const msg = financialErrorMessage(
+        caught,
+        "We couldn’t open this receipt attachment.",
+        "read",
       );
+      setError(msg);
+      toast(msg, "error");
     }
   };
 
@@ -740,6 +760,7 @@ export function AccountingSettlementQueue({
                         <Button
                           kind="tertiary"
                           size="small"
+                          disabled={Boolean(busy)}
                           onClick={() => {
                             void requestNavigation(() => {
                               setRejecting("");
@@ -1021,6 +1042,7 @@ export function AccountingSettlementQueue({
                         <Button
                           kind="tertiary"
                           size="small"
+                          disabled={Boolean(busy)}
                           onClick={() => {
                             void requestNavigation(() => {
                               setRejecting("");

@@ -2,7 +2,6 @@ import { useId, useRef, useState } from "react";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { BoundedTextarea } from "../../../components/ui/BoundedInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import {
@@ -18,6 +17,7 @@ import { overridePettyCashReleaseSchedule } from "../services/budgetService";
 import { peso } from "./budgetUi";
 import { getCurrentFiscalYear } from "../constants";
 import { formatFundingRequestCode } from "../selectors/cashWorkflowRules";
+import { useToast } from "../../../components/ui/Toast";
 
 import { useExplicitDraft } from "../../../shared/useExplicitDraft";
 import { requestNavigation } from "../../../shared/navigationGuard";
@@ -43,6 +43,7 @@ export function CashReleaseOverrideDialog({
   onClose: () => void;
   onReleased: () => Promise<void>;
 }) {
+  const { toast } = useToast();
   const [reason, setReason] = useState("");
   const [reasonTouched, setReasonTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -110,7 +111,9 @@ export function CashReleaseOverrideDialog({
     } catch (caught) {
       if (financialFailureIsUncertain(caught))
         recordFinancialOutcome(key, "uncertain");
-      setError(financialWriteFeedback(caught, { outcome: financialOutcome(key), submitted: true, action: 'The cash release', record: 'the release record', draft: 'Your entries are still in the form.' }));
+      const msg = financialWriteFeedback(caught, { outcome: financialOutcome(key), submitted: true, action: 'The cash release', record: 'the release record', draft: 'Your entries are still in the form.' });
+      setError(msg);
+      toast(msg, "error");
       inFlight.current = false;
       draft.pendingRef.current = false;
       setBusy(false);
@@ -122,9 +125,12 @@ export function CashReleaseOverrideDialog({
     setReceipt("Release recorded. Refreshing financial records.");
     try {
       await onReleased();
+      toast("Override release recorded.", "success");
       onClose();
     } catch (caught) {
-      setError(financialWriteFeedback(caught, { outcome: 'saved', submitted: true, action: 'The cash release', record: 'the release record' }));
+      const msg = financialWriteFeedback(caught, { outcome: 'saved', submitted: true, action: 'The cash release', record: 'the release record' });
+      setError(msg);
+      toast(msg, "error");
       inFlight.current = false;
       setBusy(false);
     }
@@ -236,37 +242,24 @@ export function CashReleaseOverrideDialog({
           </button>
           {(() => {
             const confirmDisabled = busy || Boolean(financialOutcome(key)) || Boolean(reasonError);
-            const confirmBlockers = [
-              financialOutcome(key)
-                ? "A previous release attempt already completed or requires verification."
-                : "",
-              reasonError,
-            ];
             return (
-              <ActionBlockerGroup
-                actionLabel="Confirm override & release"
-                blockers={confirmDisabled ? confirmBlockers : []}
-                busy={busy}
-                size="md"
+              <WorkspaceTooltip
+                content="Audited action: your identity, override reason, and release timestamp are permanently logged."
+                disabled={confirmDisabled}
               >
-                <WorkspaceTooltip
-                  content="Audited action: your identity, override reason, and release timestamp are permanently logged."
+                <button
+                  type="button"
                   disabled={confirmDisabled}
+                  onClick={() => {
+                    setReasonTouched(true);
+                    void confirm();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-sm text-white disabled:opacity-40"
                 >
-                  <button
-                    type="button"
-                    disabled={confirmDisabled}
-                    onClick={() => {
-                      setReasonTouched(true);
-                      void confirm();
-                    }}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-sm text-white disabled:opacity-40"
-                  >
-                    {busy && <Loader2 size={14} className="animate-spin" />} Confirm
-                    override & release
-                  </button>
-                </WorkspaceTooltip>
-              </ActionBlockerGroup>
+                  {busy && <Loader2 size={14} className="animate-spin" />} Confirm
+                  override & release
+                </button>
+              </WorkspaceTooltip>
             );
           })()}
         </DialogFooter>

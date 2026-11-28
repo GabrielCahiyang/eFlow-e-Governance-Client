@@ -9,6 +9,7 @@ export interface ProjectDraftRecovery {
  base?:ProjectFlow['project'];
  creationAttempt?:{id:string;title:string};
  people?:string[];
+ editors?:string[];
  projectType?:string;
  importPdf?:boolean;
  readyProjectId?:string;
@@ -28,6 +29,7 @@ export function readProjectDraft(key:string):ProjectDraftRecovery|undefined {
    (value.readyProjectId===undefined||value.readyProjectId===''||value.readyProjectId===value.projectId)&&
    (value.peopleProjectId===undefined||value.peopleProjectId===''||value.peopleProjectId===value.projectId)&&
    (!value.people||Array.isArray(value.people)&&value.people.every(id=>typeof id==='string'))&&
+   (!value.editors||Array.isArray(value.editors)&&value.editors.every(id=>typeof id==='string'))&&
    (!value.peopleRequest||typeof value.peopleRequest.id==='string'&&Array.isArray(value.peopleRequest.users)&&value.peopleRequest.users.every(id=>typeof id==='string'))&&
    ['title','description','scope','lead','start','end'].every(field=>typeof value.values[field as keyof SetupDraft]==='string')&&
    typeof value.values.noFunding==='boolean')return value;

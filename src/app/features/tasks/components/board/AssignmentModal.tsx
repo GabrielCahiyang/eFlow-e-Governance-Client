@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Crown, Search, X } from "lucide-react";
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
+import { useToast } from "../../../../components/ui/Toast";
+import { readableUiError } from "../../../../shared/userFacingError";
 import type { Employee } from "../../../../services/employeeService";
 import type { EmployeeNotesMap } from "../../../../services/employeeNotesService";
 import { getInitials } from "./model";
@@ -17,6 +19,7 @@ export function AssignmentModal({
   selectedIds,
   leadId,
   onConfirm,
+  toastOnSuccess = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,11 +27,15 @@ export function AssignmentModal({
   employeeNotes?: EmployeeNotesMap;
   selectedIds: string[];
   leadId: string | null;
-  onConfirm: (memberIds: string[], leadId: string | null) => void;
+  onConfirm: (memberIds: string[], leadId: string | null) => Promise<void> | void;
+  toastOnSuccess?: boolean;
 }) {
+  const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<string[]>(selectedIds);
   const [draftLead, setDraftLead] = useState<string | null>(leadId);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -36,6 +43,8 @@ export function AssignmentModal({
       setDraft(selectedIds);
       setDraftLead(leadId);
       setSearch("");
+      setSaving(false);
+      setError("");
       setTimeout(() => searchRef.current?.focus(), 50);
     }
   }, [open]);
@@ -52,6 +61,8 @@ export function AssignmentModal({
   }, [employees, search]);
 
   const toggle = (id: string) => {
+    if (saving) return;
+    setError("");
     setDraft((prev) => {
       const next = prev.includes(id)
         ? prev.filter((x) => x !== id)
@@ -61,13 +72,30 @@ export function AssignmentModal({
     });
   };
 
+  async function handleConfirm() {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onConfirm(draft, draftLead);
+      if (toastOnSuccess) toast("Assignment saved.", "success");
+      onClose();
+    } catch (reason) {
+      const message = readableUiError(reason, "Could not save team assignment.", "write");
+      setError(message);
+      toast(message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!open) return null;
 
   return (
     <TaskBoardDialog
       eyebrow="Team assignment"
       maxWidthClassName="max-w-[540px]"
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       open={open}
       title="Select team members"
       footer={(
@@ -78,21 +106,24 @@ export function AssignmentModal({
               : "No members selected"}
           </p>
           <div className="flex justify-end gap-2">
-            <Button type="button" onClick={onClose} variant="outline">Cancel</Button>
+            <Button type="button" onClick={onClose} disabled={saving} variant="outline">Cancel</Button>
             <Button
               type="button"
-              onClick={() => {
-                onConfirm(draft, draftLead);
-                onClose();
-              }}
+              disabled={saving}
+              onClick={() => void handleConfirm()}
             >
-              Confirm assignment
+              {saving ? "Saving…" : "Confirm assignment"}
             </Button>
           </div>
         </div>
       )}
     >
       <div className="-mx-5 -mt-5 flex min-h-0 flex-1 flex-col">
+        {error && (
+          <div role="alert" className="mx-5 mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </div>
+        )}
         <div className="shrink-0 border-b border-border px-5 pb-3 pt-4">
           <div className="relative flex h-[38px] items-center rounded-lg border border-input bg-background transition focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25">
             <Search size={14} className="ml-3 shrink-0 text-muted-foreground" />

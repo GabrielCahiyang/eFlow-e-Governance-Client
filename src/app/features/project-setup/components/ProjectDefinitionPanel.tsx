@@ -1,4 +1,5 @@
 import {useAuth} from '../../../contexts/AuthContext';
+import { useToast } from '../../../components/ui/Toast';
 import { readableUiError } from '../../../shared/userFacingError';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
 import {useEffect,useRef,useState} from 'react';
@@ -36,6 +37,7 @@ const toDraft=(p:ProjectFlow['project']):SetupDraft=>({
 
 export function ProjectDefinitionPanel({projectId,profiles,profilesLoading,organizations,tasks,governed,onReady,section='all'}:{projectId:string;profiles:UserProfile[];profilesLoading?:boolean;organizations?:Organization[];tasks?:Task[];governed?:boolean;onReady?:()=>void;section?:'all'|'details'|'funding'}){
  const {user}=useAuth();
+ const { toast } = useToast();
  const flow=useProjectFlow(projectId),[open,setOpen]=useState(false),[initialStep,setInitialStep]=useState(0);
  const [draft,setDraft]=useState<SetupDraft>({title:'',description:'',scope:'',lead:'',start:'',end:'',noFunding:false});
  const [busy,setBusy]=useState(false),[fundingModeBusy,setFundingModeBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -132,8 +134,11 @@ export function ProjectDefinitionPanel({projectId,profiles,profilesLoading,organ
    syncedRef.current='';
    await flow.reload();
    setNotice('Project settings saved.');
+   toast('Project settings saved.', 'success');
   }catch(e){
-   setError(readableUiError(e, "Could not save project settings.", 'write'));
+   const message = readableUiError(e, "Could not save project settings.", 'write');
+   setError(message);
+   toast(message, 'error');
   }finally{
    setBusy(false);
   }
@@ -146,15 +151,22 @@ export function ProjectDefinitionPanel({projectId,profiles,profilesLoading,organ
   try{
    const latest=await readProjectFlow(projectId);
    const current=latest.project;
-   if(latest.total>0||latest.fundingRequests.length>0){await flow.reload();return;}
+   if(latest.total>0||latest.fundingRequests.length>0){
+    await flow.reload();
+    toast('Cannot mark as no funding required while funding or requests exist.', 'warning');
+    return;
+   }
    await projectFlowCall<ProjectFlow['project']>('save_project_definition',{
     p_project:projectId,
     p_details:{...toDraft(current),noFunding:nextNoFunding,version:current.updated_at},
    });
    syncedRef.current='';
    await flow.reload();
+   toast(nextNoFunding ? 'Marked as no funding required.' : 'Project funding enabled.', 'success');
   }catch(e){
-   setError(readableUiError(e, "Could not update funding requirement.", 'write'));
+   const message = readableUiError(e, "Could not update funding requirement.", 'write');
+   setError(message);
+   toast(message, 'error');
   }finally{
    setFundingModeBusy(false);
   }

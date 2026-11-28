@@ -7,8 +7,8 @@ import { FeatureDialog } from '../../../components/ui/FeatureDialog';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
 import { Modal, ModalButton } from '../../../components/ui/Modal';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
+import { useToast } from '../../../components/ui/Toast';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useOrgs } from '../../../hooks/useSupabaseData';
 import { exceedsCentavos, formatPeso } from '../../../shared/currency';
@@ -212,6 +212,7 @@ function SubtaskBudgetModalContent({
   );
   const funding = useTaskFundingContext(task.id, subtaskId, version, canManage);
   const safety = useReviewedMutation(`${task.id}:${subtaskId}:${currentUserId}`);
+  const { toast } = useToast();
   const context = funding.context;
 
   const [lineId, setLineId] = useState('');
@@ -293,18 +294,16 @@ function SubtaskBudgetModalContent({
     max: INPUT_LIMITS.FUNDING_REASON,
   });
   const visibleReasonError = touched.reason || reason.length > 0 ? reasonError : '';
-  const submitBlockers = [
-    !hasAvailableLines
+  const submitBlockedReason =
+    (!hasAvailableLines
       ? 'All approved Task funds are committed. Free up funds on the parent Task first.'
-      : '',
-    capHasActiveRequest
+      : '') ||
+    (capHasActiveRequest
       ? 'Settle, reject, or cancel the active cash request before changing this subtask cap.'
-      : '',
-    accountError,
-    amountError,
-    reasonError,
-  ].filter(Boolean);
-  const submitBlockedReason = submitBlockers[0] || '';
+      : '') ||
+    accountError ||
+    amountError ||
+    reasonError;
   const submitDisabled =
     saving || capHasActiveRequest || !hasAvailableLines || Boolean(submitBlockedReason);
 
@@ -336,8 +335,11 @@ function SubtaskBudgetModalContent({
       attempt.current = undefined;
       onCapRead(amount);
       await refreshAll();
+      toast('Subtask budget saved.', 'success');
     } catch (caught) {
-      setError(readableUiError(caught, "Subtask allocation could not be saved.", 'write'));
+      const msg = readableUiError(caught, "Subtask allocation could not be saved.", 'write');
+      setError(msg);
+      toast(msg, 'error');
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -348,7 +350,8 @@ function SubtaskBudgetModalContent({
     const cap = context?.cap;
     if (!cap || !canEdit || capHasActiveRequest || inFlight.current) return;
     let removalReason = '';
-    await safety.run({
+    let removalFailed: unknown = null;
+    const ok = await safety.run({
       key: `${cap.id}:remove`,
       confirmation: {
         title: 'Return unused cap to the task pool?',
@@ -361,13 +364,26 @@ function SubtaskBudgetModalContent({
           onAccept: value => { removalReason = value; },
         },
       },
-      operation: () => removeSubtaskBudgetCap({ capId: cap.id, reason: removalReason, idempotencyKey: crypto.randomUUID() }),
-      success: 'Unused cap returned to the task pool.',
+      operation: async () => {
+        try {
+          return await removeSubtaskBudgetCap({ capId: cap.id, reason: removalReason, idempotencyKey: crypto.randomUUID() });
+        } catch (caught) {
+          removalFailed = caught;
+          throw caught;
+        }
+      },
+      success: 'Unused allocation returned to task pool.',
+      onSaved: () => {
+        toast('Unused allocation returned to task pool.', 'success');
+      },
       refresh: async () => {
         onCapRead(0);
         await refreshAll();
       },
     });
+    if (!ok && removalFailed) {
+      toast(readableUiError(removalFailed, 'Subtask allocation could not be removed.', 'write'), 'error');
+    }
   }
 
   return (
@@ -526,16 +542,9 @@ function SubtaskBudgetModalContent({
             </div>
           </fieldset>
           <div className="mt-3">
-            <ActionBlockerGroup
-              actionLabel={context.cap ? 'Update subtask budget' : 'Allocate subtask budget'}
-              blockers={submitDisabled ? submitBlockers : []}
-              busy={saving}
-              size="md"
-            >
-              <button type="button" className="bk-primary" disabled={submitDisabled} onClick={() => void saveCap()}>
-                {saving ? 'Saving…' : context.cap ? 'Update subtask budget' : 'Allocate subtask budget'}
-              </button>
-            </ActionBlockerGroup>
+            <button type="button" className="bk-primary" disabled={submitDisabled} onClick={() => void saveCap()}>
+              {saving ? 'Saving…' : context.cap ? 'Update subtask budget' : 'Allocate subtask budget'}
+            </button>
           </div>
         </section>
       )}
@@ -547,7 +556,19 @@ function SubtaskBudgetModalContent({
           (canManage ? 'Ask the assigned Task Lead, or the appointed Project Lead during Planning, to check allocation access.'
             : 'This budget is read-only in the current view.')}</p>
       )}
-      {(error || funding.error || safety.message) && (
+      {safety.message && safety.tone !== 'error' && (
+        <div
+          role="status"
+          className={
+            safety.tone === 'warning'
+              ? 'rounded-[9px] border border-amber-200 bg-amber-50 p-3.5 text-[13px] text-amber-900'
+              : 'rounded-[9px] border border-emerald-200 bg-emerald-50 p-3.5 text-[13px] text-emerald-800'
+          }
+        >
+          {safety.message}
+        </div>
+      )}
+      {(error || funding.error || (safety.message && safety.tone === 'error')) && (
         <div role="alert" className="bk-error">
           {error || funding.error || safety.message}
           {funding.error && <button type="button" onClick={() => void funding.refresh()}>Retry funding</button>}

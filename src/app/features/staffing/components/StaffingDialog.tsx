@@ -1,5 +1,5 @@
 import { useConfirmation } from '../../../components/ui/useConfirmation';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
+import { useToast } from '../../../components/ui/Toast';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
 import { requestNavigation } from '../../../shared/navigationGuard';
 import { useStaffingReview } from '../hooks/useStaffingReview';
@@ -10,7 +10,17 @@ import { type Task } from '../../tasks';
 import { supportsNestedWork, WorkRootStaffingDialog, type WorkTreeController } from '../../nested-work';
 import '../staffing.css';
 export function StaffingDialog({task, projectLeadId, onClose, onAssigned, controller}: {task: Task; projectLeadId?: string; onClose: () => void; onAssigned?: () => void | Promise<void>; controller?: WorkTreeController}) {
-  const state = useStaffingReview(task, onAssigned, onClose, projectLeadId);
+  const { toast } = useToast();
+  const handleAssigned = async () => {
+    try {
+      await onAssigned?.();
+      toast('Owner assigned.', 'success');
+    } catch (err) {
+      toast('Owner assigned, but the task could not refresh. Reload to verify.', 'warning');
+      throw err;
+    }
+  };
+  const state = useStaffingReview(task, handleAssigned, onClose, projectLeadId);
   const { context, rows, loading, busy, error, progress, selected, setSelected, saved, assigning } = state;
   const confirmation = useConfirmation();
   const guard = useExplicitDraft('Staffing recommendation selection', !!selected && !saved && !state.appointment, assigning, () => setSelected(''));
@@ -24,27 +34,14 @@ export function StaffingDialog({task, projectLeadId, onClose, onAssigned, contro
   if (state.appointment) return <WorkRootStaffingDialog rootId={task.id} controller={controller} preselectedLeadId={state.appointment.leadId} projectLeadId={projectLeadId} onClose={state.cancelAppointment} onChanged={state.appointmentSaved}/>;
 
   const confirmDisabled = busy || loading || saved || !selected || !rows.some(row => row.userId === selected);
-  const confirmBlocker = saved
-    ? 'Owner already assigned.'
-    : !rows.length
-      ? 'Generate recommendations first, then select a candidate.'
-      : !selected || !rows.some(row => row.userId === selected)
-        ? 'Select a recommended candidate to confirm.'
-        : '';
-
   const refreshDisabled = busy || loading || saved;
-  const refreshBlocker = saved ? 'Owner already assigned.' : '';
-
   const generateDisabled = busy || !context?.candidates.length;
-  const generateBlocker = !context?.candidates.length
-    ? 'No confirmed eligible profiles are available in this office.'
-    : '';
 
-  return <Modal isOpen onClose={close} title="Recommend staff" width="max-w-5xl" preventClose={assigning} overlayClassName="p7-staff-dialog" bodyClassName="p7-staff-body" footer={<div className="p7-staff-footer"><p>Choose a recommendation, then confirm its owner. AI never assigns automatically.</p><Button kind="secondary" onClick={close} disabled={assigning}>Cancel</Button><ActionBlockerGroup actionLabel="Confirm owner" blockers={confirmBlocker} busy={assigning || busy || loading}><Button disabled={confirmDisabled} onClick={()=>void confirm()}>Confirm owner</Button></ActionBlockerGroup></div>}>
+  return <Modal isOpen onClose={close} title="Recommend staff" width="max-w-5xl" preventClose={assigning} overlayClassName="p7-staff-dialog" bodyClassName="p7-staff-body" footer={<div className="p7-staff-footer"><p>Choose a recommendation, then confirm its owner. AI never assigns automatically.</p><Button kind="secondary" onClick={close} disabled={assigning}>Cancel</Button><Button disabled={confirmDisabled} onClick={()=>void confirm()}>{assigning ? 'Saving…' : 'Confirm owner'}</Button></div>}>
     <div className="p7-staff">{confirmation.dialog}{saved && <p role="status">{supported?'Lead appointed.':'Owner assigned.'}</p>}<header><span className="p7-staff-eyebrow">Office Head decision</span><h2>{task.title}</h2><p>Recommendations compare confirmed professional profiles with task requirements and current Office workload.</p></header>
-      {error&&<div className="p7-staff-error" role="alert">{error}<ActionBlockerGroup actionLabel="Refresh eligible context" blockers={refreshBlocker} busy={busy || loading} size="sm"><button type="button" className="eflow-text-button" disabled={refreshDisabled} onClick={()=>void state.refresh()}>Refresh eligible context</button></ActionBlockerGroup></div>}
+      {error&&<div className="p7-staff-error" role="alert">{error}<button type="button" className="eflow-text-button" disabled={refreshDisabled} onClick={()=>void state.refresh()}>Refresh eligible context</button></div>}
       {loading?<div role="status" aria-label="Loading eligible profiles"><Skeleton type="rectangle" size="custom" height={320} fullWidth/></div>:context&&<>
-        <div className="p7-staff-context"><strong>{context.candidates.length} eligible confirmed profiles</strong><details className="p7-staff-notes"><summary>Profile and workload notes</summary><p>{context.excludedUnconfirmed} profiles excluded until confirmed. Active task counts and availability require the Head’s judgment. Sensitive PDS fields are excluded.</p></details><ActionBlockerGroup actionLabel={rows.length?'Refresh recommendations':'Generate recommendations'} blockers={generateBlocker} busy={busy || loading}><Button disabled={generateDisabled} onClick={()=>void generate()}>{rows.length?'Refresh recommendations':'Generate recommendations'}</Button></ActionBlockerGroup></div>
+        <div className="p7-staff-context"><strong>{context.candidates.length} eligible confirmed profiles</strong><details className="p7-staff-notes"><summary>Profile and workload notes</summary><p>{context.excludedUnconfirmed} profiles excluded until confirmed. Active task counts and availability require the Head’s judgment. Sensitive PDS fields are excluded.</p></details><Button disabled={generateDisabled} onClick={()=>void generate()}>{rows.length?'Refresh recommendations':'Generate recommendations'}</Button></div>
         {progress&&<p role="status" className="p7-staff-progress">{progress} You can close this dialog while generation continues; no owners will be assigned.</p>}
         {!rows.length&&!busy&&<p className="p7-staff-empty">{context.candidates.length?'Generate recommendations to review skills and workload before choosing an owner.':'Ask team members to confirm their professional profiles, or select an owner manually in Main table.'}</p>}
         <div className="p7-staff-list">{rows.map((row,i)=>{const person=context.candidates.find(p=>p.id===row.userId);if(!person)return null;return <m.label key={row.userId} className={'p7-staff-card '+(selected===row.userId?'p7-staff-card--selected':'')} initial={{opacity:0,y:5}} animate={{opacity:1,y:0}}><div className="p7-staff-person"><input type="radio" name="staff-owner" value={row.userId} checked={selected===row.userId} disabled={busy} onChange={()=>setSelected(row.userId)}/><div><h3>{person.name}</h3><span>Recommendation {i+1} · advisory ranking</span></div></div><ul>{row.evidence.map((fact,j)=><li key={j}>{fact}</li>)}</ul><div className="p7-staff-workload"><span>{row.activeTasks} active tasks</span></div></m.label>;})}</div>

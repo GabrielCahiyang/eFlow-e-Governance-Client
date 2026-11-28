@@ -3,6 +3,7 @@ import { AlertCircle, Banknote, RotateCcw, Wallet } from "lucide-react";
 import { Modal, ModalButton } from "../../../components/ui/Modal";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
+import { useToast } from "../../../components/ui/Toast";
 import { exceedsCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { readableUiError } from "../../../shared/userFacingError";
@@ -76,11 +77,13 @@ export function AssignMoneyModal({
       ? String(first.existingTargetAmount)
       : "";
   });
+  const { toast } = useToast();
   const [note, setNote] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [recallingId, setRecallingId] = useState<string>("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const inFlight = useRef(false);
   const attemptRef = useRef<{ signature: string; key: string } | undefined>(undefined);
 
   const handleTargetChange = (nextTarget: string) => {
@@ -145,7 +148,8 @@ export function AssignMoneyModal({
   };
 
   const handleRecall = async (assignment: WorkCashAssignment) => {
-    if (busy || recallingId) return;
+    if (inFlight.current || busy || recallingId) return;
+    inFlight.current = true;
     setRecallingId(assignment.id);
     setError("");
     setNotice("");
@@ -157,19 +161,22 @@ export function AssignMoneyModal({
         reason: "Returned unspent cash back to unassigned pool",
       });
       await onChanged();
-      setNotice(
-        `Returned ${peso.format(assignment.unspentAmount)} back to ${assignment.sourceLabel}.`,
-      );
+      const noticeText = `Returned ${peso.format(assignment.unspentAmount)} back to ${assignment.sourceLabel}.`;
+      setNotice(noticeText);
+      toast("Unused cash returned to pool.", "success");
     } catch (caught) {
-      setError(readableUiError(caught, "Could not return unspent cash to the pool.", "write"));
+      const msg = readableUiError(caught, "Could not return unspent cash to the pool.", "write");
+      setError(msg);
+      toast(msg, "error");
     } finally {
+      inFlight.current = false;
       setRecallingId("");
     }
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !selectedOption || selectedOption.kind === "budget_cap") return;
+    if (inFlight.current || busy || Boolean(recallingId) || !selectedOption || selectedOption.kind === "budget_cap") return;
     const validationErr = validateCashAssignmentAmount(rawAmount, selectedOption);
     if (validationErr) {
       setError(validationErr);
@@ -192,6 +199,7 @@ export function AssignMoneyModal({
       attemptRef.current = { signature, key: crypto.randomUUID() };
     }
 
+    inFlight.current = true;
     setBusy(true);
     setError("");
     setNotice("");
@@ -211,14 +219,17 @@ export function AssignMoneyModal({
       const targetName = targetSubtaskId
         ? openSubtasks.find((s) => s.id === targetSubtaskId)?.title || "subtask"
         : `${taskTitle} (This task)`;
-      setNotice(
-        `Assigned ${peso.format(numericAmount)} from ${selectedOption.label} to ${targetName}.`,
-      );
+      const noticeText = `Assigned ${peso.format(numericAmount)} from ${selectedOption.label} to ${targetName}.`;
+      setNotice(noticeText);
+      toast("Cash assignment saved.", "success");
       setAmount("");
       setNote("");
     } catch (caught) {
-      setError(readableUiError(caught, "Could not save this cash assignment.", "write"));
+      const msg = readableUiError(caught, "Could not save this cash assignment.", "write");
+      setError(msg);
+      toast(msg, "error");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -504,6 +515,7 @@ export function AssignMoneyModal({
                 type="submit"
                 disabled={
                   busy ||
+                  Boolean(recallingId) ||
                   !selectedOption ||
                   !rawAmount ||
                   Boolean(amountError) ||

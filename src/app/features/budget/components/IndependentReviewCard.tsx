@@ -4,7 +4,6 @@ import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { DecisionModal } from '../../../components/ui/DecisionModal';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
 import { useToast } from '../../../components/ui/Toast';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { Button } from '../../../components/ui/button';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
@@ -29,7 +28,7 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
   const [reviewerTouched, setReviewerTouched] = useState(false);
   const [reviewerActive, setReviewerActive] = useState(false);
   const [routingReasonTouched, setRoutingReasonTouched] = useState(false);
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [uncertain, setUncertain] = useState(false);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [messageTone, setMessageTone] = useState<'status' | 'error'>('status'), [uncertain, setUncertain] = useState(false);
   const reviewerRef = useRef<HTMLSelectElement | null>(null);
   const reviewerId = useId();
   const reviewerTipId = useId();
@@ -54,12 +53,12 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
           : fresh.review.reviewer_id === attemptedReviewer && fresh.review.route_reason === attemptedReason));
         if (confirmed) {
           sessionStorage.setItem(key, JSON.stringify({ ...attempt, outcome: 'saved' }));
-          draft.markClean(); setReason(''); setUncertain(false); setMessage('The saved review outcome is confirmed from current records.');
-        } else { setUncertain(true); setMessage("We couldn't confirm the earlier decision. Keep this review open and check with Accounting before making another decision."); }
-      } else { setMessage('Current review refreshed.'); setUncertain(false); }
+          draft.markClean(); setReason(''); setUncertain(false); setMessageTone('status'); setMessage('The saved review outcome is confirmed from current records.');
+        } else { setUncertain(true); setMessageTone('error'); setMessage("We couldn't confirm the earlier decision. Keep this review open and check with Accounting before making another decision."); }
+      } else { setMessageTone('status'); setMessage('Current review refreshed.'); setUncertain(false); }
       await onChanged();
     }
-    catch (caught) { setMessage(financialErrorMessage(caught, 'We couldn’t check the current review. Reload its record before continuing.', 'read')); }
+    catch (caught) { setMessageTone('error'); setMessage(financialErrorMessage(caught, 'We couldn’t check the current review. Reload its record before continuing.', 'read')); }
     finally { pending.current = false; setBusy(false); }
   };
   const run = async (decision?: ReviewDecision, takeReview = false) => {
@@ -112,6 +111,7 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
         : 'Independent review saved. Accounting settlement remains separate.', decision === 'changes_requested' || decision === 'rejected' ? 'warning' : 'success');
       try { await onChanged(); } catch { toast('Review saved. Could not load the latest status.', 'warning'); }
     } catch (caught) {
+      setMessageTone('error');
       setMessage(financialWriteFeedback(caught, {
         outcome: saved ? 'saved' : unconfirmed ? 'uncertain' : undefined,
         submitted, action: decision ? 'Your review decision' : 'Your reviewer selection', record: 'the current review',
@@ -153,28 +153,7 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
     routingReasonTouched || reason.length > 0 ? routingReasonError : '';
 
   const takeReviewDisabled = busy || uncertain || Boolean(reviewer || reason.trim());
-  const takeReviewTip = busy
-    ? ''
-    : uncertain
-      ? 'Verify the earlier review outcome before continuing.'
-      : Boolean(reviewer || reason.trim())
-        ? 'Clear the reviewer and routing reason fields to take this review yourself.'
-        : 'Assign this independent review directly to yourself as Office Head.';
-
   const sendReviewDisabled = busy || uncertain || !reviewer || Boolean(routingReasonError);
-  const sendReviewTip = busy
-    ? ''
-    : uncertain
-      ? 'Verify the earlier review outcome before continuing.'
-      : !reviewer
-        ? 'Choose an independent leadership reviewer first.'
-        : routingReasonError || '';
-
-  const decideBlockedTip = busy
-    ? ''
-    : uncertain
-      ? 'Verify the earlier review outcome before continuing.'
-      : '';
 
   const modalDisabled = uncertain || (decision === 'approve_escalation' ? !canApproveEscalation : !canDecide);
   const modalDisabledReason = uncertain
@@ -210,33 +189,19 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
       {context.review.decision_reason && <div><dt className="text-muted-foreground">Review note</dt><dd className="break-words">{context.review.decision_reason}</dd></div>}
     </dl></details>}
     {canApproveEscalation && (
-      <ActionBlockerGroup
-        actionLabel={canPostAsHead ? 'Approve & post settlement' : 'Approve'}
-        blockers={uncertain ? decideBlockedTip : []}
-        busy={busy}
-        size="sm"
+      <WorkspaceTooltip
+        content={!uncertain && canPostAsHead ? 'Settles this cash advance and posts the journal as Office Head.' : ''}
+        disabled={uncertain || !canPostAsHead}
       >
-        <WorkspaceTooltip
-          content={!uncertain && canPostAsHead ? 'Settles this cash advance and posts the journal as Office Head.' : ''}
-          disabled={uncertain || !canPostAsHead}
-        >
-          <span className="inline-flex">
-            <Button disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('approve_escalation'); }}><UserRoundCheck size={15} /> {canPostAsHead ? 'Approve & post settlement' : 'Approve'}</Button>
-          </span>
-        </WorkspaceTooltip>
-      </ActionBlockerGroup>
+        <span className="inline-flex">
+          <Button disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('approve_escalation'); }}><UserRoundCheck size={15} /> {canPostAsHead ? 'Approve & post settlement' : 'Approve'}</Button>
+        </span>
+      </WorkspaceTooltip>
     )}
     {!settlementBlocked && !canApproveEscalation && !approved && context.escalationRequired && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">Escalation required: {context.candidates.length === 0 ? 'no independent appointed reviewer is available. ' : ''}{context.eligibleSettlers === 0 ? 'No separate eligible Accounting Officer is available to settle and post. ' : ''}Ask your administrator to resolve the appointment or Accounting assignment. No self-approval or delegated posting is allowed.</p>}
     {(canDecide || canRoute) && <>
       {canTakeReview && (
-        <ActionBlockerGroup
-          actionLabel="Take review"
-          blockers={takeReviewDisabled ? takeReviewTip : []}
-          busy={busy}
-          size="sm"
-        >
-          <Button disabled={takeReviewDisabled} onClick={() => void run(undefined, true)}>Take review</Button>
-        </ActionBlockerGroup>
+        <Button disabled={takeReviewDisabled} onClick={() => void run(undefined, true)}>{busy ? 'Working…' : 'Take review'}</Button>
       )}
       {canRoute && (
         <div className="block">
@@ -309,40 +274,12 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
       <div className="flex flex-wrap items-center gap-2">
         {canDecide ? (
           <>
-            <ActionBlockerGroup
-              actionLabel="Approve review"
-              blockers={uncertain ? decideBlockedTip : []}
-              busy={busy}
-              size="sm"
-            >
-              <Button disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('approved'); }}><UserRoundCheck size={15} /> Approve review</Button>
-            </ActionBlockerGroup>
-            <ActionBlockerGroup
-              actionLabel="Request changes"
-              blockers={uncertain ? decideBlockedTip : []}
-              busy={busy}
-              size="sm"
-            >
-              <Button variant="outline" className="border-amber-300 text-amber-800 bg-amber-50" disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('changes_requested'); }}>Request changes</Button>
-            </ActionBlockerGroup>
-            <ActionBlockerGroup
-              actionLabel="Reject package"
-              blockers={uncertain ? decideBlockedTip : []}
-              busy={busy}
-              size="sm"
-            >
-              <Button variant="outline" className="border-amber-300 text-amber-800 bg-amber-50" disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('rejected'); }}>Reject package</Button>
-            </ActionBlockerGroup>
+            <Button disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('approved'); }}><UserRoundCheck size={15} /> Approve review</Button>
+            <Button variant="outline" className="border-amber-300 text-amber-800 bg-amber-50" disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('changes_requested'); }}>Request changes</Button>
+            <Button variant="outline" className="border-amber-300 text-amber-800 bg-amber-50" disabled={busy || uncertain} onClick={() => { setMessage(''); setDecision('rejected'); }}>Reject package</Button>
           </>
         ) : (
-          <ActionBlockerGroup
-            actionLabel="Send for independent review"
-            blockers={sendReviewDisabled ? sendReviewTip : []}
-            busy={busy}
-            size="sm"
-          >
-            <Button disabled={sendReviewDisabled} onClick={() => void run()}>Send for independent review</Button>
-          </ActionBlockerGroup>
+          <Button disabled={sendReviewDisabled} onClick={() => void run()}>{busy ? 'Working…' : 'Send for independent review'}</Button>
         )}
       </div>
     </>}
@@ -366,7 +303,18 @@ export function IndependentReviewCard({ id, version, returnedAmount, context, er
         onConfirm={() => void run(decision)}
       />
     )}
-    {!decision && message && <p role="status" className="break-words">{message}</p>}
+    {!decision && message && (
+      <p
+        role={messageTone === 'error' ? 'alert' : 'status'}
+        className={
+          messageTone === 'error'
+            ? 'break-words rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive'
+            : 'break-words rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800'
+        }
+      >
+        {message}
+      </p>
+    )}
     {uncertain && <Button variant="outline" disabled={busy} onClick={() => void verify()}><RefreshCw size={14} /> Verify review outcome</Button>}
   </section>;
 }

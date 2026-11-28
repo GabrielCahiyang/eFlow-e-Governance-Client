@@ -3,6 +3,8 @@ import { useMemo, useState } from "react";
 import { AttentionBox, Button, Search as VibeSearch } from "@vibe/core";
 import { BadgeCheck, ShieldCheck, UserRoundCog } from "lucide-react";
 import { EmptyState } from "../../../../components/ui/EmptyState";
+import { useToast } from "../../../../components/ui/Toast";
+import { useConfirmation } from "../../../../components/ui/useConfirmation";
 import type { Employee } from "../../../../services/employeeService";
 import { getRoleLabel } from "../../../../shared/roles";
 import { setDepartmentAccountingStaff } from "../../services/departmentIdentityService";
@@ -14,6 +16,8 @@ export function OfficeIdentityAccessPanel({
   employees: Employee[];
   roles: ReadonlyMap<string, string>;
 }) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
@@ -38,6 +42,16 @@ export function OfficeIdentityAccessPanel({
   }, [employees, query]);
 
   const update = async (employee: Employee, assigned: boolean) => {
+    if (!assigned) {
+      const confirmed = await confirmation.confirm({
+        title: `Remove accounting access for ${employee.name}?`,
+        description:
+          "They will return to standard Member access and lose the Accounting Staff workspace.",
+        actionLabel: "Remove accounting access",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     setBusyId(employee.id);
     setError("");
     try {
@@ -46,10 +60,18 @@ export function OfficeIdentityAccessPanel({
         ...current,
         [employee.id]: assigned ? "accounting_staff" : "member",
       }));
-    } catch (caught) {
-      setError(
-        readableUiError(caught, "Accounting access could not be updated.", 'write'),
+      toast(
+        assigned ? "Accounting access assigned." : "Accounting access removed.",
+        "success",
       );
+    } catch (caught) {
+      const message = readableUiError(
+        caught,
+        "Accounting access could not be updated.",
+        "write",
+      );
+      setError(message);
+      toast(message, "error");
     } finally {
       setBusyId("");
     }
@@ -177,6 +199,7 @@ export function OfficeIdentityAccessPanel({
           )}
         </div>
       </div>
+      {confirmation.dialog}
     </section>
   );
 }

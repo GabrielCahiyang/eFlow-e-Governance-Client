@@ -4,7 +4,6 @@ import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { useToast } from "../../../components/ui/Toast";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { textLengthError } from "../../../shared/inputLimits";
 import { readableUiError } from "../../../shared/userFacingError";
@@ -358,60 +357,45 @@ export function CashReturnPanel({
                 />
               </div>
               {current.canAcknowledge && (
-                <ActionBlockerGroup
-                  actionLabel="Acknowledge cash received"
-                  blockers={actionDisabled ? referenceError : []}
-                  busy={busy}
-                  size="sm"
+                <WorkspaceTooltip
+                  content="Confirms you physically received the returned cash."
+                  disabled={actionDisabled}
                 >
-                  <WorkspaceTooltip
-                    content="Confirms you physically received the returned cash."
+                  <button
+                    type="button"
                     disabled={actionDisabled}
+                    onClick={() => void send("acknowledge")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
                   >
-                    <button
-                      type="button"
-                      disabled={actionDisabled}
-                      onClick={() => void send("acknowledge")}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                    >
-                      <CheckCircle2 size={13} />
-                      {busy ? "Saving…" : "Acknowledge cash received"}
-                    </button>
-                  </WorkspaceTooltip>
-                </ActionBlockerGroup>
+                    <CheckCircle2 size={13} />
+                    {busy ? "Saving…" : "Acknowledge cash received"}
+                  </button>
+                </WorkspaceTooltip>
               )}
             </div>
           );
         })()}
 
       {!readOnly && !!recovery && (() => {
-        const checkBusy = loading || busy;
-        const checkDisabled = checkBusy || !!error || !!recoveryError;
+        const checkDisabled = loading || busy || !!error || !!recoveryError;
         return (
-          <ActionBlockerGroup
-            actionLabel="Check saved return action"
-            blockers={checkDisabled ? [error, recoveryError] : []}
-            busy={checkBusy}
-            size="sm"
+          <WorkspaceTooltip
+            content="Verify whether the earlier cash return action was saved."
+            disabled={checkDisabled}
           >
-            <WorkspaceTooltip
-              content="Verify whether the earlier cash return action was saved."
+            <button
+              type="button"
               disabled={checkDisabled}
+              onClick={() =>
+                void send(
+                  recovery.args.p_action === "approve" ? "approve" : "acknowledge",
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground disabled:opacity-50"
             >
-              <button
-                type="button"
-                disabled={checkDisabled}
-                onClick={() =>
-                  void send(
-                    recovery.args.p_action === "approve" ? "approve" : "acknowledge",
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground disabled:opacity-50"
-              >
-                <RefreshCw size={12} /> Check saved return action
-              </button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+              <RefreshCw size={12} /> Check saved return action
+            </button>
+          </WorkspaceTooltip>
         );
       })()}
     </section>

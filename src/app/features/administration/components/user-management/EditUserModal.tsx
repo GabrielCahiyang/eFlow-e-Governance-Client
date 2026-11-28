@@ -9,7 +9,6 @@ import {
 import { FeedbackState } from "../../../../components/ui/FeedbackState";
 import { Modal, ModalButton } from "../../../../components/ui/Modal";
 import { useToast } from "../../../../components/ui/Toast";
-import { ActionBlockerGroup } from "../../../../components/ui/action-blockers";
 import { INPUT_LIMITS } from "../../../../shared/inputLimits";
 import type { Organization, UserProfile } from "../../../../types";
 import { getAssignableRoleOptions } from "./userManagementPrimitives";
@@ -165,11 +164,6 @@ export function EditUserModal({
       ? rawFullNameIssue
       : "";
   const lastAdminRoleBlocked = lastAdmin && !isAdminRole(resolvedRole.role);
-  const saveBlockers = [
-    rawFullNameIssue,
-    lastAdminRoleBlocked ? "The last active Admin must keep Admin access." : "",
-    leadershipConflict,
-  ].filter(Boolean);
   const roleFieldError =
     leadershipConflict ||
     (lastAdminRoleBlocked ? "The last active Admin must keep Admin access." : "");
@@ -204,12 +198,6 @@ export function EditUserModal({
     editUser?.is_active !== false &&
     (isAdminRole(userProfile?.role) ||
       (!isAdminRole(editUser?.role) && !isManagedLeadershipRole(editUser?.role || "")));
-  const resetBlockers =
-    editUser && editUser.is_active === false
-      ? ["Activate this account before sending a password reset link."]
-      : !canSendPasswordReset
-        ? ["Only Admin can send a password reset link for an Admin or leadership account."]
-        : [];
 
   const handleSendPasswordReset = async () => {
     if (!editUser || sendingReset || !canSendPasswordReset) return;
@@ -255,9 +243,7 @@ export function EditUserModal({
     }
     if (savePending.current) return;
     savePending.current = true;
-    draft.pendingRef.current = true;
     setSaveError(null);
-    setSaving(true);
     try {
       if (
         (form.role !== initialRoleKey ||
@@ -270,6 +256,8 @@ export function EditUserModal({
         }))
       )
         return;
+      draft.pendingRef.current = true;
+      setSaving(true);
       await updateManagedUserWithLeadership({
         user: editUser,
         organizations,
@@ -300,30 +288,24 @@ export function EditUserModal({
   return (
     <Modal
       isOpen={isOpen}
-      preventClose={saving}
+      preventClose={saving || sendingReset}
       className="eflow-foundation-surface"
       onClose={close}
       title={`Edit User — ${editUser.full_name}`}
       width="max-w-xl"
       footer={
         <>
-          <ModalButton disabled={saving} onClick={close}>
+          <ModalButton disabled={saving || sendingReset} onClick={close}>
             Cancel
           </ModalButton>
-          <ActionBlockerGroup
-            actionLabel="Save Changes"
-            blockers={saveBlockers}
-            busy={saving}
+          <ModalButton
+            variant="primary"
+            onClick={handleSave}
+            pending={saving}
+            disabled={sendingReset || Boolean(rawFullNameIssue || lastAdminRoleBlocked || leadershipConflict)}
           >
-            <ModalButton
-              variant="primary"
-              onClick={handleSave}
-              pending={saving}
-              disabled={saveBlockers.length > 0}
-            >
-              {saving ? "Saving..." : "Save Changes"}
-            </ModalButton>
-          </ActionBlockerGroup>
+            {saving ? "Saving..." : "Save Changes"}
+          </ModalButton>
         </>
       }
     >
@@ -439,19 +421,13 @@ export function EditUserModal({
                     : "Activate this account before sending a password reset link."}
                 </p>
               </div>
-              <ActionBlockerGroup
-                actionLabel="Send reset link"
-                blockers={resetBlockers}
-                busy={saving || sendingReset}
+              <ModalButton
+                disabled={saving || sendingReset || !canSendPasswordReset}
+                onClick={() => void handleSendPasswordReset()}
               >
-                <ModalButton
-                  disabled={saving || sendingReset || !canSendPasswordReset}
-                  onClick={() => void handleSendPasswordReset()}
-                >
-                  <Mail size={13} aria-hidden="true" />
-                  {sendingReset ? "Sending…" : "Send reset link"}
-                </ModalButton>
-              </ActionBlockerGroup>
+                <Mail size={13} aria-hidden="true" />
+                {sendingReset ? "Sending…" : "Send reset link"}
+              </ModalButton>
             </div>
             {resetSentNotice ? (
               <FeedbackState tone="success" title="Reset link sent">

@@ -3,7 +3,7 @@ import { AttentionBox, Button } from "@vibe/core";
 import * as m from "motion/react-m";
 import { Check, RotateCcw } from "lucide-react";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
+import { useToast } from "../../../components/ui/Toast";
 import { BxSliderAlt, BxsBolt, BxsCheckShield } from "../../../components/ui/boxicons";
 import {
   Dialog,
@@ -31,6 +31,7 @@ export function ApprovalThresholdDialog({
   onClose: () => void;
   onSave: (amount: number) => void;
 }) {
+  const { toast } = useToast();
   const inputId = useId();
   const [value, setValue] = useState(currentThreshold);
   const [touched, setTouched] = useState(false);
@@ -49,6 +50,7 @@ export function ApprovalThresholdDialog({
     setTouched(true);
     if (validationError) return;
     onSave(value);
+    toast("Approval limit saved.", "success");
     onClose();
   };
 
@@ -188,21 +190,15 @@ export function ApprovalThresholdDialog({
             >
               Cancel
             </Button>
-            <ActionBlockerGroup
-              actionLabel="Save limit"
-              blockers={saveDisabled ? validationError : []}
-              size="sm"
+            <Button
+              kind="primary"
+              size="small"
+              disabled={saveDisabled}
+              onClick={handleSave}
             >
-              <Button
-                kind="primary"
-                size="small"
-                disabled={saveDisabled}
-                onClick={handleSave}
-              >
-                <Check size={12} className="mr-1" />
-                Save limit
-              </Button>
-            </ActionBlockerGroup>
+              <Check size={12} className="mr-1" />
+              Save limit
+            </Button>
           </div>
         </DialogFooter>
       </DialogContent>

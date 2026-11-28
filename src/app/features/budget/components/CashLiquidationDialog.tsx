@@ -5,7 +5,6 @@ import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/Bounde
 import { DateInput } from "../../../components/ui/DateInput";
 import { Input } from "../../../components/ui/input";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import {
   Dialog,
@@ -40,6 +39,7 @@ import {
   isLiquidationCurrentlyOverdue,
 } from "../selectors/cashWorkflowRules";
 import { readableUiError } from "../../../shared/userFacingError";
+import { useToast } from "../../../components/ui/Toast";
 
 const FIELD_CLASS =
   "mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border,#cbd5e1)] bg-background px-3 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-60";
@@ -71,6 +71,7 @@ export function CashLiquidationDialog({
   onSaved: () => Promise<void>;
 }) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const actor = user?.id ?? "";
   const actionKey = pendingActionKey(actor, "cash-liquidation", orgId, request.id);
   const recovery = usePendingAction<LiquidationAttempt>(actionKey);
@@ -246,7 +247,11 @@ export function CashLiquidationDialog({
         return;
       }
       if (!validation.isValid) {
-        setError(validation.blockingErrors[0] || "Fix the highlighted fields before submitting.");
+        if (validation.overLimitBlocked || validation.blockingErrors.length === 0) {
+          setError(validation.blockingErrors[0] || "Fix the highlighted fields before submitting.");
+        } else {
+          setError("");
+        }
         return;
       }
       const issue = liquidationInputError({
@@ -311,23 +316,24 @@ export function CashLiquidationDialog({
       });
       window.dispatchEvent(new Event("eflow:expenses-updated"));
       await onSaved();
+      toast("Liquidation submitted for review.", "success");
     } catch (caught) {
       if (!confirmed && began && isDeterministicClearanceRejection(caught)) {
         await recovery.clear().catch(() => {});
       }
-      setError(
-        financialWriteFeedback(caught, {
-          outcome: confirmed
-            ? "saved"
-            : (began || recovery.value) && financialFailureIsUncertain(caught)
-              ? "uncertain"
-              : undefined,
-          submitted: began,
-          action: "Your liquidation submission",
-          record: "the cash request",
-          draft: "Your receipts are still in the form.",
-        }),
-      );
+      const msg = financialWriteFeedback(caught, {
+        outcome: confirmed
+          ? "saved"
+          : (began || recovery.value) && financialFailureIsUncertain(caught)
+            ? "uncertain"
+            : undefined,
+        submitted: began,
+        action: "Your liquidation submission",
+        record: "the cash request",
+        draft: "Your receipts are still in the form.",
+      });
+      setError(msg);
+      toast(msg, "error");
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -344,57 +350,6 @@ export function CashLiquidationDialog({
     busy ||
     !recovery.ready ||
     (!recovery.value && (!editable || validation.overLimitBlocked || hasInvalidDateText));
-
-  const submitBusy = busy || clearanceLoading || !recovery.ready;
-  const submitBlockers: string[] = [];
-  if (submitDisabled && !submitBusy) {
-    if (saved) {
-      submitBlockers.push("Liquidation has already been submitted.");
-    } else if (!recovery.value) {
-      if (clearanceError) {
-        submitBlockers.push(clearanceError);
-      } else if (!clearance?.workAccepted) {
-        submitBlockers.push(
-          request.subtaskId
-            ? "Complete this subtask and have it approved by your Lead before submitting receipts."
-            : "Complete this task and have it approved by the Project Lead before submitting receipts.",
-        );
-      } else if (!editable) {
-        submitBlockers.push("Receipt submission is currently locked.");
-      }
-      if (hasInvalidDateText) {
-        submitBlockers.push("Enter valid dates in MM/DD/YYYY format before submitting.");
-      }
-      if (validation.overLimitBlocked) {
-        if (validation.releasedError) {
-          submitBlockers.push(validation.releasedError);
-        }
-        for (const source of validation.exceededSources) {
-          submitBlockers.push(
-            `${source.label} exceeds its approved funding by ${peso.format(source.overByAmount)}.`,
-          );
-        }
-        if (!validation.releasedError && validation.exceededSources.length === 0) {
-          submitBlockers.push("Spending exceeds the available cash limit.");
-        }
-      }
-    }
-  }
-
-  const addReceiptBlockers: string[] = [];
-  if (!editable && !submitBusy) {
-    if (saved) {
-      addReceiptBlockers.push("Liquidation has already been submitted.");
-    } else if (recovery.value) {
-      addReceiptBlockers.push("Check your saved liquidation before adding receipts.");
-    } else if (clearanceError) {
-      addReceiptBlockers.push(clearanceError);
-    } else if (!clearance?.workAccepted) {
-      addReceiptBlockers.push("Complete and get work accepted before adding receipts.");
-    } else {
-      addReceiptBlockers.push("Receipt editing is currently locked.");
-    }
-  }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -642,19 +597,6 @@ export function CashLiquidationDialog({
               const descErr = showFieldError(`${receipt.id}:desc`) ? rErr?.description || "" : "";
               const fileErr = showFieldError(`${receipt.id}:file`) ? rErr?.file || "" : "";
               const removeReceiptDisabled = !receiptEditable || receipts.length === 1;
-              const removeReceiptBlocker =
-                !removeReceiptDisabled || submitBusy
-                  ? ""
-                  : isReceiptLocked
-                    ? "Approved by Accounting — locked and cannot be removed."
-                    : !editable
-                      ? clearanceError ||
-                        (!clearance?.workAccepted
-                          ? "Complete and get work accepted before editing receipts."
-                          : "Receipt editing is currently locked.")
-                      : receipts.length === 1
-                        ? "At least one receipt is required."
-                        : "";
 
               return (
                 <article
@@ -692,36 +634,28 @@ export function CashLiquidationDialog({
                         Locked
                       </span>
                     ) : (
-                      <ActionBlockerGroup
-                        actionLabel={`Remove receipt ${index + 1}`}
-                        blockers={removeReceiptBlocker}
-                        busy={submitBusy}
-                        compact
-                        size="sm"
+                      <WorkspaceTooltip
+                        content={`Remove receipt ${index + 1} from this liquidation draft.`}
+                        disabled={removeReceiptDisabled}
                       >
-                        <WorkspaceTooltip
-                          content={`Remove receipt ${index + 1} from this liquidation draft.`}
+                        <button
+                          type="button"
+                          aria-label={`Remove receipt ${index + 1}`}
                           disabled={removeReceiptDisabled}
+                          onClick={() => {
+                            if (isReceiptLocked || !editable) return;
+                            setInvalidDates((prev) => {
+                              const next = { ...prev };
+                              delete next[`${receipt.id}:date`];
+                              return next;
+                            });
+                            setReceipts((current) => current.filter((item) => item.id !== receipt.id));
+                          }}
+                          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-30"
                         >
-                          <button
-                            type="button"
-                            aria-label={`Remove receipt ${index + 1}`}
-                            disabled={removeReceiptDisabled}
-                            onClick={() => {
-                              if (isReceiptLocked || !editable) return;
-                              setInvalidDates((prev) => {
-                                const next = { ...prev };
-                                delete next[`${receipt.id}:date`];
-                                return next;
-                              });
-                              setReceipts((current) => current.filter((item) => item.id !== receipt.id));
-                            }}
-                            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-30"
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                          </button>
-                        </WorkspaceTooltip>
-                      </ActionBlockerGroup>
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      </WorkspaceTooltip>
                     )}
                   </div>
 
@@ -869,9 +803,13 @@ export function CashLiquidationDialog({
                                     const url = await createReceiptSignedUrl(receipt.existingFile!.filePath);
                                     window.open(url, "_blank", "noopener,noreferrer");
                                   } catch (caught) {
-                                    setError(
-                                      readableUiError(caught, "Could not open this receipt file.", "read"),
+                                    const msg = readableUiError(
+                                      caught,
+                                      "Could not open this receipt file.",
+                                      "read",
                                     );
+                                    setError(msg);
+                                    toast(msg, "error");
                                   }
                                 }}
                                 className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-background px-2.5 py-1 text-[11.5px] font-medium text-emerald-900 hover:bg-emerald-50"
@@ -928,7 +866,6 @@ export function CashLiquidationDialog({
                       showAllErrors={attemptedSubmit}
                       exceedsReleased={validation.exceedsReleased}
                       disabled={!receiptEditable}
-                      busy={submitBusy}
                       locked={isReceiptLocked}
                       onChange={(items) => {
                         if (isReceiptLocked || !editable) return;
@@ -949,26 +886,19 @@ export function CashLiquidationDialog({
             })}
           </div>
 
-          <ActionBlockerGroup
-            actionLabel="Add receipt"
-            blockers={addReceiptBlockers}
-            busy={submitBusy}
-            size="sm"
+          <Button
+            kind="secondary"
+            size="small"
+            disabled={!editable}
+            onClick={() =>
+              setReceipts((current) => [
+                ...current,
+                { ...blankReceipt(0), ...(itemized ? { items: [] } : {}) },
+              ])
+            }
           >
-            <Button
-              kind="secondary"
-              size="small"
-              disabled={!editable}
-              onClick={() =>
-                setReceipts((current) => [
-                  ...current,
-                  { ...blankReceipt(0), ...(itemized ? { items: [] } : {}) },
-                ])
-              }
-            >
-              <Plus size={13} className="mr-1" aria-hidden="true" /> Add receipt
-            </Button>
-          </ActionBlockerGroup>
+            <Plus size={13} className="mr-1" aria-hidden="true" /> Add receipt
+          </Button>
 
           {/* Cash return section when unused cash remains */}
           {validation.requiresCashReturn && (
@@ -1069,7 +999,7 @@ export function CashLiquidationDialog({
 
           {recovery.value && <p role="status">Check your saved liquidation using its original receipt package.</p>}
           {recovery.error && <p role="alert">{recovery.error}</p>}
-          {error && !attemptedSubmit && (
+          {error && (
             <div
               role="alert"
               className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-[12px] text-destructive"
@@ -1111,29 +1041,16 @@ export function CashLiquidationDialog({
             <Button kind="secondary" size="small" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <ActionBlockerGroup
-              actionLabel={recovery.value ? "Check saved liquidation" : "Submit liquidation"}
-              blockers={submitBlockers}
-              busy={submitBusy}
-              size="sm"
-              onRefresh={
-                clearanceError || !clearance?.workAccepted
-                  ? () => void loadClearance()
-                  : undefined
-              }
-              refreshing={clearanceLoading}
+            <Button
+              kind="primary"
+              size="small"
+              disabled={submitDisabled}
+              loading={busy}
+              onClick={() => void submit()}
             >
-              <Button
-                kind="primary"
-                size="small"
-                disabled={submitDisabled}
-                loading={busy}
-                onClick={() => void submit()}
-              >
-                <FileText size={13} className="mr-1" aria-hidden="true" />{" "}
-                {recovery.value ? "Check saved liquidation" : "Submit liquidation"}
-              </Button>
-            </ActionBlockerGroup>
+              <FileText size={13} className="mr-1" aria-hidden="true" />{" "}
+              {recovery.value ? "Check saved liquidation" : "Submit liquidation"}
+            </Button>
           </div>
         </DialogFooter>
       </DialogContent>

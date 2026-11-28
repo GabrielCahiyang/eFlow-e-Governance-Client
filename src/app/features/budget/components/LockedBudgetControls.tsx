@@ -14,6 +14,7 @@ import { peso } from "./budgetUi";
 import { useExplicitDraft } from "../../../shared/useExplicitDraft";
 import { requestNavigation } from "../../../shared/navigationGuard";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
+import { useToast } from "../../../components/ui/Toast";
 import {
   financialOutcome,
   recordFinancialOutcome,
@@ -35,8 +36,9 @@ export function LockedBudgetControls({
   const [amount, setAmount] = useState(summary?.approvedAmount || 0);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const confirmation = useConfirmation();
+  const { toast } = useToast();
   const pending = useRef(false);
   const draft = useExplicitDraft(
     "Fiscal correction reason",
@@ -60,43 +62,58 @@ export function LockedBudgetControls({
       financialOutcome(key)
     )
       return;
+    const currentMode = mode;
     pending.current = true;
     draft.pendingRef.current = true;
     setBusy(true);
-    setMessage("");
+    setMessage(null);
     let submitted = false;
     try {
       if (
         !(await confirmation.confirm({
           title:
-            mode === "adjust"
+            currentMode === "adjust"
               ? "Record audited budget adjustment?"
               : "Close fiscal year?",
-          description: `FY ${summary.fiscalYear}. ${mode === "adjust" ? peso.format(summary.approvedAmount) + " → " + peso.format(amount) + ". Existing commitments remain protected." : "Financial history becomes closed; unsettled cash blocks this action."} Reason: ${reason}. This decision is recorded permanently.`,
+          description: `FY ${summary.fiscalYear}. ${currentMode === "adjust" ? peso.format(summary.approvedAmount) + " → " + peso.format(amount) + ". Existing commitments remain protected." : "Financial history becomes closed; unsettled cash blocks this action."} Reason: ${reason}. This decision is recorded permanently.`,
           actionLabel:
-            mode === "adjust" ? "Record adjustment" : "Close fiscal year",
+            currentMode === "adjust" ? "Record adjustment" : "Close fiscal year",
         }))
       )
         return;
       submitted = true;
-      if (mode === "adjust")
+      if (currentMode === "adjust")
         await adjustDepartmentFiscalBudget({
           budgetId: summary.id,
           adjustedAmount: amount,
           reason,
         });
-      if (mode === "close")
+      if (currentMode === "close")
         await closeDepartmentFiscalBudget(summary.id, reason);
+      const successText =
+        currentMode === "adjust" ? "Fiscal adjustment recorded." : "Fiscal year closed.";
       recordFinancialOutcome(key, "saved");
       draft.markClean();
-      setMessage(`Fiscal action saved for ${summary.id}.`);
+      setMessage({ tone: "success", text: successText });
       setMode("");
       setReason("");
       await onChanged();
+      toast(successText, "success");
     } catch (caught) {
       if (submitted && !financialOutcome(key) && financialFailureIsUncertain(caught))
         recordFinancialOutcome(key, "uncertain");
-      setMessage(financialWriteFeedback(caught, { outcome: financialOutcome(key), submitted, action: mode === 'adjust' ? 'The appropriation adjustment' : 'The fiscal year closure', record: 'the annual budget', draft: 'Your entries are still in the form.' }));
+      const errorText = financialWriteFeedback(caught, {
+        outcome: financialOutcome(key),
+        submitted,
+        action:
+          currentMode === "adjust"
+            ? "The appropriation adjustment"
+            : "The fiscal year closure",
+        record: "the annual budget",
+        draft: "Your entries are still in the form.",
+      });
+      setMessage({ tone: "error", text: errorText });
+      toast(errorText, "error");
     } finally {
       pending.current = false;
       draft.pendingRef.current = false;
@@ -203,13 +220,14 @@ export function LockedBudgetControls({
           </label>
           <div className="mt-3 flex justify-end gap-2">
             <button
+              disabled={busy}
               onClick={() => {
                 void requestNavigation(() => {
                   setMode("");
                   setReason("");
                 });
               }}
-              className="h-8 rounded-lg border border-neutral-200 bg-white px-3 text-[9.5px]"
+              className="h-8 rounded-lg border border-neutral-200 bg-white px-3 text-[9.5px] disabled:opacity-40"
             >
               Cancel
             </button>
@@ -223,14 +241,21 @@ export function LockedBudgetControls({
               onClick={() => void submit()}
               className="h-8 rounded-lg bg-primary px-3 text-[9.5px] text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
             >
-              {mode === "adjust" ? "Record adjustment" : "Close fiscal year"}
+              {busy ? "Saving…" : mode === "adjust" ? "Record adjustment" : "Close fiscal year"}
             </button>
           </div>
         </div>
       )}
       {message && (
-        <div className="mt-3 rounded-lg bg-rose-50 p-3 text-[10px] text-rose-700">
-          {message}
+        <div
+          role={message.tone === "error" ? "alert" : "status"}
+          className={`mt-3 rounded-lg p-3 text-[10px] ${
+            message.tone === "error"
+              ? "bg-rose-50 text-rose-700"
+              : "border border-emerald-200 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          {message.text}
         </div>
       )}
       {data.adjustments.length > 0 && (

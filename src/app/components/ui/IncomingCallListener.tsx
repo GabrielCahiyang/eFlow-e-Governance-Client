@@ -2,8 +2,11 @@ import { useState, useEffect } from "react";
 import { Phone, PhoneOff } from "lucide-react";
 import { ActiveCall, subscribeToIncomingCalls, declineCall } from "../../services/callService";
 import { CallModal } from "./CallModal";
+import { useToast } from "./Toast";
+import { readableUiError } from "../../shared/userFacingError";
 
 export function IncomingCallListener({ userId }: { userId?: string }) {
+  const { toast } = useToast();
   const [incoming, setIncoming] = useState<ActiveCall | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
 
@@ -19,14 +22,19 @@ export function IncomingCallListener({ userId }: { userId?: string }) {
   };
 
   const handleDecline = () => {
-    if (incoming) declineCall(incoming.id);
+    const target = incoming;
     setIncoming(null);
+    if (target) {
+      void declineCall(target.id).catch((reason) => {
+        toast(readableUiError(reason, "Could not decline the incoming call.", "write"), "error");
+      });
+    }
   };
 
   return (
     <>
       {incoming && (
-        <div className="fixed top-4 right-4 z-[200] bg-white rounded-xl border border-neutral-200 shadow-xl p-4 w-[280px]">
+        <div className="fixed bottom-4 right-4 z-[9600] bg-white rounded-xl border border-neutral-200 shadow-xl p-4 w-[280px]">
           <div className="text-[12px] text-neutral-400 mb-1">
             Incoming {incoming.callType} call
           </div>

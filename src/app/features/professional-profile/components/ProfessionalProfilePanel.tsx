@@ -3,8 +3,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../../contexts/AuthContext';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
+import { useToast } from '../../../components/ui/Toast';
 import { Button } from '../../../components/ui/button';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
 import { requestNavigation } from '../../../shared/navigationGuard';
@@ -60,6 +60,17 @@ function sanitizeDraft(draft: ProfessionalValues): ProfessionalValues {
   };
 }
 
+type ProfileBusyAction =
+  | 'save'
+  | 'save_confirm'
+  | 'confirm'
+  | 'upload'
+  | 'refresh'
+  | `draft:${string}`
+  | `retry:${string}`
+  | `download:${string}`
+  | null;
+
 export function ProfessionalProfilePanel({
   userId,
   projectRequestId,
@@ -69,6 +80,7 @@ export function ProfessionalProfilePanel({
   projectRequestId?: string;
   availableSkills?: readonly string[];
 }) {
+  const { toast } = useToast();
   const confirmation = useConfirmation();
   const [notice, setNotice] = useState('');
   const [pollError, setPollError] = useState('');
@@ -88,7 +100,8 @@ export function ProfessionalProfilePanel({
   const [fromExtraction, setFromExtraction] = useState(false);
   const [documents, setDocuments] = useState<PdsDocument[]>([]);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<ProfileBusyAction>(null);
+  const busy = busyAction !== null;
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [baseline, setBaseline] = useState<ProfessionalValues>(emptyValues);
@@ -168,10 +181,14 @@ export function ProfessionalProfilePanel({
     return () => window.clearInterval(timer);
   }, [documents, refresh]);
 
-  async function perform(action: () => Promise<unknown>, receipt = '') {
+  async function perform(
+    action: () => Promise<unknown>,
+    receipt = '',
+    actionKind: Exclude<ProfileBusyAction, null> = 'refresh',
+  ) {
     if (guard.pendingRef.current) return;
     guard.pendingRef.current = true;
-    setBusy(true);
+    setBusyAction(actionKind);
     setError('');
     setNotice('');
     let succeeded = false;
@@ -180,15 +197,17 @@ export function ProfessionalProfilePanel({
       succeeded = true;
       if (receipt) setNotice(receipt);
       await refresh();
+      if (receipt) toast(receipt, 'success');
     } catch (reason) {
-      setError(
+      const message =
         succeeded && receipt
           ? `${receipt} Refresh failed; verify the current status without repeating the action. ${(reason as Error).message}`
-          : (reason as Error).message,
-      );
+          : (reason as Error).message || 'Could not complete action.';
+      setError(message);
+      toast(message, succeeded ? 'warning' : 'error');
     } finally {
       guard.pendingRef.current = false;
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -210,10 +229,14 @@ export function ProfessionalProfilePanel({
     ) {
       return;
     }
-    await perform(async () => {
-      const result = await confirmProfessionalProfile();
-      setProfile(result.profile);
-    }, 'Professional summary confirmed.');
+    await perform(
+      async () => {
+        const result = await confirmProfessionalProfile();
+        setProfile(result.profile);
+      },
+      'Professional summary confirmed.',
+      'confirm',
+    );
   };
 
   const saveDraft = (andConfirm = false) => {
@@ -238,6 +261,7 @@ export function ProfessionalProfilePanel({
       andConfirm
         ? 'Profile changes saved and confirmed.'
         : 'Profile changes saved. Review and confirm the updated summary.',
+      andConfirm ? 'save_confirm' : 'save',
     );
   };
 
@@ -246,21 +270,29 @@ export function ProfessionalProfilePanel({
     setUploadTipActive(false);
     const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
     if (!isPdf || file.size > 10485760 || file.size === 0) {
+      const message = 'Choose a nonempty PDF up to 10 MB.';
       setError('');
-      setUploadFieldError('Choose a nonempty PDF up to 10 MB.');
+      setUploadFieldError(message);
       setUploadTipActive(true);
+      toast(message, 'error');
       return;
     }
     void perform(
       () => uploadPds(file, undefined, projectRequestId),
       'Private PDS uploaded. Extraction is queued; review the extracted draft before saving your summary.',
+      'upload',
     );
   };
 
   if (loading) return <p role="status" className="text-sm text-[var(--eflow-text-muted)]">Loading authorized professional summary…</p>;
   if (error && !profile && !editing) {
     return (
-      <FeedbackState tone="error" title="Professional summary not loaded" onRetry={() => void perform(refresh)}>
+      <FeedbackState
+        tone="error"
+        title="Professional summary not loaded"
+        pending={busyAction === 'refresh'}
+        onRetry={() => void perform(refresh, '', 'refresh')}
+      >
         {error}
       </FeedbackState>
     );
@@ -276,14 +308,7 @@ export function ProfessionalProfilePanel({
       : 'No confirmed summary';
 
   const saveDisabled = busy || !dirty;
-  const saveBlocker = !dirty ? 'Edit at least one field before saving changes.' : '';
-  const saveAndConfirmBlocker = !dirty ? 'Edit at least one field before saving and confirming.' : '';
   const confirmDisabled = busy || !profile || profile.confirmed_by_user;
-  const confirmBlocker = !profile
-    ? 'Save your professional profile before confirming it.'
-    : profile.confirmed_by_user
-      ? 'Your current professional summary is already confirmed.'
-      : '';
 
   return (
     <section className="eflow-professional-panel" aria-label="Professional profile">
@@ -363,23 +388,20 @@ export function ProfessionalProfilePanel({
               />
             </label>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <ActionBlockerGroup actionLabel="Save changes" blockers={saveBlocker} busy={busy} size="sm">
-                <Button type="submit" size="sm" disabled={saveDisabled}>
-                  Save changes
-                </Button>
-              </ActionBlockerGroup>
+              <Button type="submit" size="sm" pending={busyAction === 'save'} disabled={saveDisabled}>
+                {busyAction === 'save' ? 'Saving…' : 'Save changes'}
+              </Button>
               {own && !fromExtraction && (
-                <ActionBlockerGroup actionLabel="Save & confirm" blockers={saveAndConfirmBlocker} busy={busy} size="sm">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={saveDisabled}
-                    onClick={() => saveDraft(true)}
-                  >
-                    Save &amp; confirm
-                  </Button>
-                </ActionBlockerGroup>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  pending={busyAction === 'save_confirm'}
+                  disabled={saveDisabled}
+                  onClick={() => saveDraft(true)}
+                >
+                  {busyAction === 'save_confirm' ? 'Saving…' : 'Save & confirm'}
+                </Button>
               )}
               <Button
                 type="button"
@@ -437,16 +459,15 @@ export function ProfessionalProfilePanel({
               >
                 Edit profile
               </Button>
-              <ActionBlockerGroup actionLabel="Confirm profile" blockers={confirmBlocker} busy={busy} size="sm">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={confirmDisabled}
-                  onClick={() => void confirmProfile()}
-                >
-                  Confirm profile
-                </Button>
-              </ActionBlockerGroup>
+              <Button
+                type="button"
+                size="sm"
+                pending={busyAction === 'confirm'}
+                disabled={confirmDisabled}
+                onClick={() => void confirmProfile()}
+              >
+                {busyAction === 'confirm' ? 'Working…' : 'Confirm profile'}
+              </Button>
             </div>
           )}
         </>
@@ -474,7 +495,7 @@ export function ProfessionalProfilePanel({
             }}
             onBlur={() => setUploadTipActive(false)}
           >
-            <span>Upload or replace PDS</span>
+            <span>{busyAction === 'upload' ? 'Working…' : 'Upload or replace PDS'}</span>
             <input
               aria-label="Upload your PDS PDF"
               disabled={busy}
@@ -520,17 +541,22 @@ export function ProfessionalProfilePanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    pending={busyAction === `draft:${pdsDocument.id}`}
                     disabled={busy}
                     onClick={() =>
-                      void perform(async () => {
-                        setDraft((await getPdsDraft(pdsDocument.id)).draft);
-                        setBaseline(values());
-                        setFromExtraction(true);
-                        setEditing(true);
-                      })
+                      void perform(
+                        async () => {
+                          setDraft((await getPdsDraft(pdsDocument.id)).draft);
+                          setBaseline(values());
+                          setFromExtraction(true);
+                          setEditing(true);
+                        },
+                        '',
+                        `draft:${pdsDocument.id}`,
+                      )
                     }
                   >
-                    Review extracted draft
+                    {busyAction === `draft:${pdsDocument.id}` ? 'Working…' : 'Review extracted draft'}
                   </Button>
                 )}
                 {pdsDocument.processing_status === 'failed' && (
@@ -538,34 +564,41 @@ export function ProfessionalProfilePanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    pending={busyAction === `retry:${pdsDocument.id}`}
                     disabled={busy}
                     onClick={() =>
                       void perform(
                         () => retryPds(pdsDocument.id),
                         'Processing retry queued. Review the extracted draft when it completes.',
+                        `retry:${pdsDocument.id}`,
                       )
                     }
                   >
-                    Retry processing
+                    {busyAction === `retry:${pdsDocument.id}` ? 'Working…' : 'Retry processing'}
                   </Button>
                 )}
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
+                  pending={busyAction === `download:${pdsDocument.id}`}
                   disabled={busy}
                   onClick={() =>
-                    void perform(async () => {
-                      const { url } = await getPdsDownload(pdsDocument.id);
-                      const link = document.createElement('a');
-                      link.href = url;
-                      link.target = '_blank';
-                      link.rel = 'noopener noreferrer';
-                      link.click();
-                    })
+                    void perform(
+                      async () => {
+                        const { url } = await getPdsDownload(pdsDocument.id);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.target = '_blank';
+                        link.rel = 'noopener noreferrer';
+                        link.click();
+                      },
+                      '',
+                      `download:${pdsDocument.id}`,
+                    )
                   }
                 >
-                  View private PDF
+                  {busyAction === `download:${pdsDocument.id}` ? 'Working…' : 'View private PDF'}
                 </Button>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { readableUiError } from '../../shared/userFacingError';
 import { useState } from 'react';
 import { supabase } from '../../../lib/supabase';
+import { useToast } from '../../components/ui/Toast';
 import { customStatusChoices, resolveStatus } from './statusDefinitions';
 import { useWorkStatuses } from './WorkStatusProvider';
 
@@ -12,6 +13,7 @@ export interface WorkStatusTarget {
 }
 
 export function CustomWorkStatusSelect({ taskId, subtaskId, customId, onChanged }: WorkStatusTarget) {
+  const { toast } = useToast();
   const { definitions } = useWorkStatuses();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -29,8 +31,11 @@ export function CustomWorkStatusSelect({ taskId, subtaskId, customId, onChanged 
       if (result.error) throw new Error(result.error.message);
       window.dispatchEvent(new CustomEvent('eflow:work-updated', { detail: { taskId } }));
       await onChanged?.();
+      toast('Work status updated.', 'success');
     } catch (reason) {
-      setError(readableUiError(reason, "Could not update this status.", 'write'));
+      const message = readableUiError(reason, "Could not update this status.", 'write');
+      setError(message);
+      toast(message, 'error');
     } finally {
       setBusy(false);
     }

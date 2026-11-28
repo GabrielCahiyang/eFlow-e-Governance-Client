@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
+import { useToast } from "../../../components/ui/Toast";
 import {
   resendInvitation,
   revokeInvitation,
@@ -7,11 +8,12 @@ import {
 import { invitationCanManage } from "../presentation";
 import type { Invitation } from "../types";
 import { useNavigationBlocker } from "../../../shared/navigationGuard";
-import { userFacingError } from "../../../shared/userFacingError";
+import { readableUiError, userFacingError } from "../../../shared/userFacingError";
 export function useInvitationManagement(
   scope: string,
   refresh: () => Promise<void>,
 ) {
+  const { toast } = useToast();
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
     [receipt, setReceipt] = useState(""),
@@ -95,11 +97,15 @@ export function useInvitationManagement(
       } else {
         console.info("[eFlow Invitations] Action completed for", item.email, { action, status: result.status, delivery: result.email_delivery_status });
       }
+      let copied = false;
+      let clipboardFailed = false;
       if (action === "copy" && result.invitation_url) {
         setFreshLink(result.invitation_url);
         try {
           await navigator.clipboard.writeText(result.invitation_url);
+          copied = true;
         } catch {
+          clipboardFailed = true;
           if (currentScope.current === origin)
             setError(
               "Invitation renewed. Clipboard copy failed; select and copy the fresh link below.",
@@ -107,6 +113,17 @@ export function useInvitationManagement(
         }
       }
       if (currentScope.current !== origin) return;
+      if (action === "revoke") {
+        toast(`Invitation revoked for ${item.email}.`, "success");
+      } else if (clipboardFailed) {
+        toast("Invitation renewed. Copy the fresh link below.", "warning");
+      } else if (result.delivery_error) {
+        toast(`Invitation renewed, but email delivery failed for ${item.email}.`, "warning");
+      } else if (copied) {
+        toast(`Fresh invitation link copied for ${item.email}.`, "success");
+      } else {
+        toast(`Invitation resent to ${item.email}.`, "success");
+      }
       // Delivery and clipboard failures must still refresh authoritative validity.
       try {
         await refresh();
@@ -119,12 +136,17 @@ export function useInvitationManagement(
       }
     } catch (reason) {
       if (started) outcomes.current.add(key);
-      if (currentScope.current === origin)
-        setError(
-          started
-            ? "Invitation result needs verification. Refresh and check the current status and dispatch count before retrying."
-            : userFacingError(reason, "Invitation action failed."),
-        );
+      if (currentScope.current === origin) {
+        const message = started
+          ? readableUiError(
+              reason,
+              "Invitation result needs verification. Refresh and check the current status and dispatch count before retrying.",
+              "write",
+            )
+          : userFacingError(reason, "Invitation action failed.");
+        setError(message);
+        toast(message, "error");
+      }
     } finally {
       pending.current = false;
       if (currentScope.current === origin) setBusy("");

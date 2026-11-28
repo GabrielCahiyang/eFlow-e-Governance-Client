@@ -5,9 +5,11 @@ import { peso } from "./budgetUi";
 import { Button } from '@vibe/core';
 import { Download, Printer } from 'lucide-react';
 import { BudgetTableRegion } from './BudgetTableRegion';
+import { useToast } from "../../../components/ui/Toast";
 const headings=['Account','Total budget','On hold','Available','Reserved','% of budget','% reserved','Remaining'];
 const moneyIndices = new Set([1, 2, 3, 4, 7]);
 export function BudgetPartitionOverview({data}:{data:DepartmentBudgetBundle}) {
+  const { toast } = useToast();
   if(!data.sectionsAvailable||!data.summary)return null;
   const sections=data.sections||[],annual=sectionTotal(sections);
   const percentage=(numerator:number,denominator:number)=>denominator>0?`${(numerator/denominator*100).toFixed(2)}%`:'—';
@@ -33,7 +35,7 @@ export function BudgetPartitionOverview({data}:{data:DepartmentBudgetBundle}) {
       <div><h2>Budget accounts</h2><p>Total budget, held funds, available funds, and reserved work amounts by account.</p></div>
       <div className="flex flex-wrap gap-2">
         <Button kind="secondary" size="small" onClick={()=>downloadBudgetCsv(`budget-utilization-${data.summary!.fiscalYear}.csv`,headings,exportRows)}><Download size={14} /> Export CSV</Button>
-        <Button kind="tertiary" size="small" onClick={()=>printBudgetTable(report,headings,exportRows)}><Printer size={14} /> Print / PDF</Button>
+        <Button kind="tertiary" size="small" onClick={()=>{ if (!printBudgetTable(report,headings,exportRows)) toast("Pop-up blocked. Allow pop-ups to print or save as PDF.", "warning"); }}><Printer size={14} /> Print / PDF</Button>
       </div>
     </header>
     <BudgetTableRegion label="Budget accounts table">

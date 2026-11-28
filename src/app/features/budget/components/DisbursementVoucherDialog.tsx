@@ -5,7 +5,6 @@ import * as m from "motion/react-m";
 import { AlertTriangle, CheckCircle2, Copy } from "lucide-react";
 import { BxsBox } from "../../../components/ui/boxicons";
 import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/BoundedInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import {
@@ -25,6 +24,7 @@ import { motionTransition } from "../../../shared/motion/motionTokens";
 import { peso } from "./budgetUi";
 import { formatFundingRequestCode, getPhilippineCalendarDate } from '../selectors/cashWorkflowRules';
 import { useAuth } from "../../../contexts/AuthContext";
+import { useToast } from "../../../components/ui/Toast";
 
 /** Derives a human-readable, deterministic voucher code from existing IDs — no DB column needed. */
 export function buildDvCode(
@@ -63,6 +63,7 @@ export function DisbursementVoucherDialog({
   onReleased: () => Promise<void>;
 }) {
   const { userProfile, can } = useAuth();
+  const { toast } = useToast();
   const dvCode = buildDvCode(release, request, fiscalYear);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -180,7 +181,9 @@ export function DisbursementVoucherDialog({
     } catch (caught) {
       if (financialFailureIsUncertain(caught))
         recordFinancialOutcome(key, "uncertain");
-      setError(financialWriteFeedback(caught, { outcome: financialOutcome(key), submitted: true, action: 'The cash release', record: 'the release record', draft: 'Your entries are still in the form.' }));
+      const msg = financialWriteFeedback(caught, { outcome: financialOutcome(key), submitted: true, action: 'The cash release', record: 'the release record', draft: 'Your entries are still in the form.' });
+      setError(msg);
+      toast(msg, "error");
       inFlight.current = false;
       draft.pendingRef.current = false;
       setBusy(false);
@@ -191,9 +194,12 @@ export function DisbursementVoucherDialog({
     setReceipt("Release recorded. Refreshing financial records.");
     try {
       await onReleased();
+      toast("Cash release recorded.", "success");
       onClose();
     } catch (caught) {
-      setError(financialWriteFeedback(caught, { outcome: 'saved', submitted: true, action: 'The cash release', record: 'the release record' }));
+      const msg = financialWriteFeedback(caught, { outcome: 'saved', submitted: true, action: 'The cash release', record: 'the release record' });
+      setError(msg);
+      toast(msg, "error");
       inFlight.current = false;
       setBusy(false);
     }
@@ -454,42 +460,24 @@ export function DisbursementVoucherDialog({
               !checked ||
               Boolean(chequeError) ||
               Boolean(overrideReasonError);
-            const confirmBlockers = [
-              financialOutcome(key)
-                ? "A previous release attempt already completed or requires verification."
-                : "",
-              !canOverrideSchedule
-                ? "Only Accounting Staff with cash-release permission can record this release."
-                : "",
-              !checked ? "Confirm physical handover before recording release." : "",
-              chequeError,
-              overrideReasonError,
-            ];
             const enabledConfirmTooltip = overrideSchedule
               ? "Audited override: posts the disbursement journal entry before the scheduled release date."
               : "Posts this disbursement to the accounting journal as a physical handover.";
             return (
-              <ActionBlockerGroup
-                actionLabel="Confirm & Record Release"
-                blockers={confirmDisabled ? confirmBlockers : []}
-                busy={busy}
-                size="sm"
-              >
-                <WorkspaceTooltip content={enabledConfirmTooltip} disabled={confirmDisabled}>
-                  <Button
-                    kind="primary"
-                    color="positive"
-                    size="small"
-                    disabled={confirmDisabled}
-                    loading={busy}
-                    onClick={() => {
-                      void confirm();
-                    }}
-                  >
-                    Confirm &amp; Record Release
-                  </Button>
-                </WorkspaceTooltip>
-              </ActionBlockerGroup>
+              <WorkspaceTooltip content={enabledConfirmTooltip} disabled={confirmDisabled}>
+                <Button
+                  kind="primary"
+                  color="positive"
+                  size="small"
+                  disabled={confirmDisabled}
+                  loading={busy}
+                  onClick={() => {
+                    void confirm();
+                  }}
+                >
+                  Confirm &amp; Record Release
+                </Button>
+              </WorkspaceTooltip>
             );
           })()}
         </DialogFooter>

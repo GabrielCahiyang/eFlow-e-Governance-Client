@@ -4,6 +4,7 @@ import { supabase } from '../../../../lib/supabase';
 import { Button } from '../../../components/ui/button';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
+import { useToast } from '../../../components/ui/Toast';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { WorkspaceHeader } from '../../../components/ui/workspace';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
@@ -196,8 +197,8 @@ function validateDraft(d: DraftStrings): Record<string, string> {
     return n;
   };
 
-  const heavy = checkDec('heavyPoints', 'Heavy threshold', 1, 100);
-  const overload = checkDec('overloadPoints', 'Overloaded threshold', 1, 200);
+  const heavy = checkDec('heavyPoints', 'Heavy threshold', 1, 500);
+  const overload = checkDec('overloadPoints', 'Overloaded threshold', 1, 1000);
   if (Number.isFinite(heavy) && Number.isFinite(overload) && overload <= heavy) {
     errors.overloadPoints = `Must be greater than Heavy threshold (${formatLoadPoints(heavy)} pts).`;
   }
@@ -207,20 +208,21 @@ function validateDraft(d: DraftStrings): Record<string, string> {
   checkInt('maxOverdueItems', 'Max overdue items', 1, 50);
   checkInt('dueSoonBusinessDays', 'Due-soon crunch window', 1, 14);
 
-  checkDec('weightActiveProjectLead', 'Active project lead weight', 0.5, 20);
-  checkDec('weightPlanningProjectLead', 'Planning project lead weight', 0, 20);
-  checkDec('weightTaskLead', 'Task lead weight', 0.5, 20);
-  checkDec('weightTaskContributor', 'Task contributor weight', 0, 20);
-  checkDec('weightSubtaskLead', 'Subtask lead weight', 0, 20);
-  checkDec('weightSubtaskContributor', 'Subtask contributor weight', 0, 20);
-  checkDec('weightPendingReview', 'Pending review weight', 0, 10);
-  checkDec('weightOverduePenalty', 'Overdue penalty weight', 0, 10);
-  checkDec('weightDueSoonPenalty', 'Due-soon penalty weight', 0, 10);
+  checkDec('weightActiveProjectLead', 'Active project lead weight', 0.5, 100);
+  checkDec('weightPlanningProjectLead', 'Planning project lead weight', 0, 100);
+  checkDec('weightTaskLead', 'Task lead weight', 0.5, 100);
+  checkDec('weightTaskContributor', 'Task contributor weight', 0, 100);
+  checkDec('weightSubtaskLead', 'Subtask lead weight', 0, 100);
+  checkDec('weightSubtaskContributor', 'Subtask contributor weight', 0, 100);
+  checkDec('weightPendingReview', 'Pending review weight', 0, 50);
+  checkDec('weightOverduePenalty', 'Overdue penalty weight', 0, 50);
+  checkDec('weightDueSoonPenalty', 'Due-soon penalty weight', 0, 50);
 
   return errors;
 }
 
 export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }) {
+  const { toast } = useToast();
   const confirmation = useConfirmation();
   const [bundle, setBundle] = useState<WorkloadThresholdSettingsBundle | null>(null);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
@@ -228,10 +230,11 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
   const [draft, setDraft] = useState<DraftStrings>(() => toDraftStrings(DEFAULT_WORKLOAD_THRESHOLDS));
   const [baseline, setBaseline] = useState<DraftStrings>(() => toDraftStrings(DEFAULT_WORKLOAD_THRESHOLDS));
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [action, setAction] = useState<'save' | 'reset' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const saving = action !== null;
 
   const load = useCallback(async (targetOrgId: string) => {
     setLoading(true);
@@ -290,6 +293,24 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
     },
   });
 
+  const handleScopeChange = async (nextOrgId: string) => {
+    if (nextOrgId === scopeOrgId || saving) return;
+    if (dirty) {
+      const discard = await confirmation.confirm({
+        title: 'Discard unsaved workload edits?',
+        description:
+          'You have unsaved changes for the current configuration scope. Switching scopes will discard those edits.',
+        actionLabel: 'Discard edits',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      });
+      if (!discard) return;
+    }
+    setScopeOrgId(nextOrgId);
+    setNotice('');
+    setError('');
+  };
+
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -300,7 +321,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
       setError('Fix the highlighted threshold values before saving.');
       return;
     }
-    setSaving(true);
+    setAction('save');
     try {
       const saved = await saveWorkloadThresholdSettings({
         orgId: scopeOrgId || null,
@@ -332,11 +353,15 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
       const scopeName = scopeOrgId
         ? orgs.find((item) => item.id === scopeOrgId)?.name || 'Selected office'
         : 'Global defaults';
-      setNotice(`Saved workload thresholds for ${scopeName}.`);
+      const successMessage = `Saved workload thresholds for ${scopeName}.`;
+      setNotice(successMessage);
+      toast(successMessage, 'success');
     } catch (caught) {
-      setError(readableUiError(caught, 'Could not save workload thresholds.', 'write'));
+      const errorMessage = readableUiError(caught, 'Could not save workload thresholds.', 'write');
+      setError(errorMessage);
+      toast(errorMessage, 'error');
     } finally {
-      setSaving(false);
+      setAction(null);
     }
   };
 
@@ -354,7 +379,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
     });
     if (!confirmed) return;
 
-    setSaving(true);
+    setAction('reset');
     setError('');
     setNotice('');
     try {
@@ -367,15 +392,17 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
       setDraft(next);
       setBaseline(next);
       setAttempted(false);
-      setNotice(
-        scopeOrgId
-          ? `${scopeName} now inherits the global workload thresholds.`
-          : 'Global workload thresholds restored to factory defaults.',
-      );
+      const successMessage = scopeOrgId
+        ? `${scopeName} now inherits the global workload thresholds.`
+        : 'Global workload thresholds restored to factory defaults.';
+      setNotice(successMessage);
+      toast(successMessage, 'success');
     } catch (caught) {
-      setError(readableUiError(caught, 'Could not reset workload thresholds.', 'write'));
+      const errorMessage = readableUiError(caught, 'Could not reset workload thresholds.', 'write');
+      setError(errorMessage);
+      toast(errorMessage, 'error');
     } finally {
-      setSaving(false);
+      setAction(null);
     }
   };
 
@@ -410,9 +437,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
               disabled={loading || saving}
               value={scopeOrgId}
               onChange={(event) => {
-                setScopeOrgId(event.target.value);
-                setNotice('');
-                setError('');
+                void handleScopeChange(event.target.value);
               }}
               className="w-full rounded-[7px] border border-border bg-background px-3 py-2 text-sm text-foreground"
             >
@@ -438,9 +463,9 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                 : 'Currently inheriting global defaults. Saving below creates an office-specific override.'}
             </span>
             {activeOfficeOverride && (
-              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void handleReset()}>
+              <Button type="button" variant="outline" size="sm" pending={action === 'reset'} disabled={saving} onClick={() => void handleReset()}>
                 <RotateCcw size={13} aria-hidden="true" />
-                <span className="ml-1.5">Revert to global</span>
+                <span className="ml-1.5">{action === 'reset' ? 'Resetting…' : 'Revert to global'}</span>
               </Button>
             )}
           </div>
@@ -473,7 +498,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Heavy (Near Capacity) threshold"
                   value={draft.heavyPoints}
                   min={1}
-                  max={100}
+                  max={500}
                   suffix="pts"
                   hint="Amber warning starts at"
                   error={fieldErrors.heavyPoints}
@@ -484,7 +509,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Overloaded threshold"
                   value={draft.overloadPoints}
                   min={1.5}
-                  max={200}
+                  max={1000}
                   suffix="pts"
                   hint="Must exceed Heavy threshold"
                   error={fieldErrors.overloadPoints || (liveErrors.overloadPoints && draft.overloadPoints ? liveErrors.overloadPoints : undefined)}
@@ -533,8 +558,8 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   min={1}
                   max={14}
                   integer
-                  suffix="biz days"
-                  hint="Mon–Fri PHT lookahead"
+                  suffix="working days"
+                  hint="Mon–Fri Philippine Time lookahead"
                   error={fieldErrors.dueSoonBusinessDays}
                   disabled={saving}
                   onChange={(value) => setDraft((prev) => ({ ...prev, dueSoonBusinessDays: value }))}
@@ -568,7 +593,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Active Project Lead"
                   value={draft.weightActiveProjectLead}
                   min={0.5}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   error={fieldErrors.weightActiveProjectLead}
                   disabled={saving}
@@ -578,7 +603,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Planning / Pending Project Lead"
                   value={draft.weightPlanningProjectLead}
                   min={0}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   error={fieldErrors.weightPlanningProjectLead}
                   disabled={saving}
@@ -588,7 +613,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Task Lead"
                   value={draft.weightTaskLead}
                   min={0.5}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   error={fieldErrors.weightTaskLead}
                   disabled={saving}
@@ -598,7 +623,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Task Contributor"
                   value={draft.weightTaskContributor}
                   min={0}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   error={fieldErrors.weightTaskContributor}
                   disabled={saving}
@@ -608,7 +633,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Subtask Lead"
                   value={draft.weightSubtaskLead}
                   min={0}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   hint="Half weight if already parent Task Lead"
                   error={fieldErrors.weightSubtaskLead}
@@ -619,7 +644,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Subtask Contributor"
                   value={draft.weightSubtaskContributor}
                   min={0}
-                  max={20}
+                  max={100}
                   suffix="pts"
                   error={fieldErrors.weightSubtaskContributor}
                   disabled={saving}
@@ -629,7 +654,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Pending Review"
                   value={draft.weightPendingReview}
                   min={0}
-                  max={10}
+                  max={50}
                   suffix="pts"
                   error={fieldErrors.weightPendingReview}
                   disabled={saving}
@@ -639,7 +664,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Overdue Penalty (per item)"
                   value={draft.weightOverduePenalty}
                   min={0}
-                  max={10}
+                  max={50}
                   suffix="pts"
                   error={fieldErrors.weightOverduePenalty}
                   disabled={saving}
@@ -649,7 +674,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   label="Due-Soon Penalty (per item)"
                   value={draft.weightDueSoonPenalty}
                   min={0}
-                  max={10}
+                  max={50}
                   suffix="pts"
                   error={fieldErrors.weightDueSoonPenalty}
                   disabled={saving}
@@ -662,10 +687,11 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="submit"
+                  pending={action === 'save'}
                   disabled={saving || (!dirty && (!scopeOrgId || Boolean(activeOfficeOverride)))}
                 >
                   <Save size={15} aria-hidden="true" />
-                  <span className="ml-1.5">{saving ? 'Saving…' : 'Save thresholds'}</span>
+                  <span className="ml-1.5">{action === 'save' ? 'Saving…' : 'Save thresholds'}</span>
                 </Button>
                 <Button
                   type="button"
@@ -681,9 +707,9 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                 </Button>
               </div>
               {!scopeOrgId && (
-                <Button type="button" variant="outline" disabled={saving} onClick={() => void handleReset()}>
+                <Button type="button" variant="outline" pending={action === 'reset'} disabled={saving} onClick={() => void handleReset()}>
                   <RotateCcw size={14} aria-hidden="true" />
-                  <span className="ml-1.5">Reset to factory defaults</span>
+                  <span className="ml-1.5">{action === 'reset' ? 'Resetting…' : 'Reset to factory defaults'}</span>
                 </Button>
               )}
             </div>
@@ -725,7 +751,8 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setScopeOrgId(item.orgId || '')}
+                        disabled={saving}
+                        onClick={() => void handleScopeChange(item.orgId || '')}
                       >
                         Edit
                       </Button>

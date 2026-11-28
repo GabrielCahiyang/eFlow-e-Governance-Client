@@ -2,16 +2,20 @@ import { useId, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../../../components/ui/dialog';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
+import { Button } from '../../../components/ui/button';
+import { useToast } from '../../../components/ui/Toast';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
+import { readableUiError } from '../../../shared/userFacingError';
 import type { ProjectGroup } from '../types';
 import { createWorkspaceTask } from '../services/workspaceService';
 
 export function ImportTasksDialog({ open, onClose, projectId, groups, initialText = '' }: { open: boolean; onClose: () => void; projectId: string; groups: ProjectGroup[]; initialText?: string }) {
+  const { toast } = useToast();
   const groupSelectId = useId();
   const groupTooltipId = useId();
   const titlesId = useId();
   const groupRef = useRef<HTMLSelectElement | null>(null);
+  const pending = useRef(false);
   const [text, setText] = useState(initialText);
   const [groupId, setGroupId] = useState('');
   const [groupTouched, setGroupTouched] = useState(false);
@@ -21,6 +25,7 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageIsError, setMessageIsError] = useState(false);
 
   const effectiveGroupId = groupId || groups[0]?.id || '';
   const titles = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -43,8 +48,7 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
     ? titlesError
     : '';
 
-  const submitBlockers = [groupError, titlesError].filter(Boolean);
-  const submitDisabled = busy || submitBlockers.length > 0;
+  const submitDisabled = busy || Boolean(groupError || titlesError);
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v && !busy) onClose(); }}>
@@ -57,9 +61,11 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
           onSubmit={async e => {
             e.preventDefault();
             setSubmitted(true);
-            if (busy || groupError || titlesError) return;
+            if (pending.current || busy || groupError || titlesError) return;
+            pending.current = true;
             setBusy(true);
             setMessage('');
+            setMessageIsError(false);
             let created = 0;
             try {
               for (const title of titles) {
@@ -67,10 +73,18 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
                 created++;
                 setText(titles.slice(created).join('\n'));
               }
-              setMessage(`${created} tasks added.`);
+              const summary = created === 1 ? '1 task added.' : `${created} tasks added.`;
+              setMessage(summary);
+              setMessageIsError(false);
+              toast(summary, 'success');
             } catch (err) {
-              setMessage(`${created} tasks added. Remaining titles retained for retry. ${err instanceof Error ? err.message : 'Import failed.'}`);
+              const detail = readableUiError(err, 'Import failed.', 'write');
+              const addedLabel = created === 1 ? '1 task' : `${created} tasks`;
+              setMessage(`${addedLabel} added. Remaining titles retained for retry. ${detail}`);
+              setMessageIsError(true);
+              toast(created > 0 ? `${created} of ${titles.length} tasks added. ${detail}` : detail, 'error');
             } finally {
+              pending.current = false;
               setBusy(false);
             }
           }}
@@ -91,7 +105,7 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
               onBlur={() => { setGroupFocused(false); setGroupTouched(true); }}
               onMouseEnter={() => setGroupHovered(true)}
               onMouseLeave={() => setGroupHovered(false)}
-              onChange={e => { setGroupId(e.target.value); setMessage(''); }}
+              onChange={e => { setGroupId(e.target.value); setMessage(''); setMessageIsError(false); }}
               disabled={busy || !groups.length}
             >
               {!groups.length && <option value="">No groups available</option>}
@@ -120,18 +134,25 @@ export function ImportTasksDialog({ open, onClose, projectId, groups, initialTex
               value={text}
               error={visibleTitlesError || undefined}
               onBlur={() => setTitlesTouched(true)}
-              onChange={e => { setText(e.target.value); setMessage(''); }}
+              onChange={e => { setText(e.target.value); setMessage(''); setMessageIsError(false); }}
               disabled={busy}
             />
           </div>
 
-          <p>{titles.length} tasks ready to add</p>
-          {message && <p role="status">{message}</p>}
-          <ActionBlockerGroup actionLabel="Add to project" blockers={submitBlockers} busy={busy}>
-            <button type="submit" className="pt-primary" disabled={submitDisabled}>
+          <p>{titles.length} {titles.length === 1 ? 'task' : 'tasks'} ready to add</p>
+          {message && (
+            <p role={messageIsError ? 'alert' : 'status'} className={messageIsError ? 'eflow-field-error' : undefined}>
+              {message}
+            </p>
+          )}
+          <div className="pt-planning-actions">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => { if (!busy) onClose(); }}>
+              {message && !messageIsError && !titles.length ? 'Close' : 'Cancel'}
+            </Button>
+            <Button type="submit" disabled={submitDisabled}>
               {busy ? 'Adding tasks…' : 'Add to project'}
-            </button>
-          </ActionBlockerGroup>
+            </Button>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

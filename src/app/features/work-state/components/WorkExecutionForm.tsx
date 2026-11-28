@@ -1,5 +1,5 @@
 import { readableUiError } from '../../../shared/userFacingError';
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
+import { useToast } from '../../../components/ui/Toast';
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { BoundedTextInput, BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
@@ -13,11 +13,13 @@ import { CustomWorkStatusSelect, resolveStatus, useWorkStatuses, type WorkStatus
 import { workStateLabel } from '../selectors';
 import './workState.css';
 
-export function WorkExecutionForm({ status, readOnly = false, disabled = false, loading = false, disabledReason = null, canSubmit = true, submitBlockedReason = null, blockedBy, onSave, onSubmit, onCommitted, initialAction, initialBlocker = '', completionMode = 'review', freezeFields = false, statusTarget }: {
+export function WorkExecutionForm({ status, readOnly = false, disabled = false, loading = false, canSubmit = true, submitBlockedReason = null, blockedBy, onSave, onSubmit, onCommitted, initialAction, initialBlocker = '', completionMode = 'review', freezeFields = false, statusTarget, successToastMessage }: {
   statusTarget?: WorkStatusTarget;
+  successToastMessage?: { save?: string; blocker?: string; submit?: string; start?: string };
   completionMode?: 'review' | 'direct'; freezeFields?: boolean; initialAction?: 'stuck' | 'submit'; status: string; readOnly?: boolean; disabled?: boolean; loading?: boolean; disabledReason?: string | null; canSubmit?: boolean; submitBlockedReason?: string | null; blockedBy?: string; initialBlocker?: string;
   onSave: (update: WorkUpdate) => Promise<void>; onSubmit?: (update: WorkUpdate) => Promise<void>; onCommitted?: (submitted: boolean) => void;
 }) {
+  const { toast } = useToast();
   const blockerId = useId();
   const noteId = useId();
   const nextStepId = useId();
@@ -64,23 +66,13 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
 
   const nextStepError = !submit ? textLengthError(nextStep, 'Next step', { max: INPUT_LIMITS.TASK_TITLE }) : '';
 
-  const submitBusy = busy || loading;
-  const submitBlockers = [
-    disabled && !loading ? (disabledReason || 'Updating this work is currently unavailable.') : '',
-    fileError,
-    submit && !canSubmit
-      ? (submitBlockedReason || (direct ? 'This step cannot be marked complete right now.' : 'This work cannot be submitted for review right now.'))
-      : '',
-    submit && !direct && !note.trim() ? 'Add a completion note for the reviewer.' : '',
-  ].filter(Boolean);
-  const submitDisabled = submitBusy || disabled || submitBlockers.length > 0;
-  const submitActionLabel = submit
-    ? (direct ? (freezeFields ? 'Retry completion' : 'Mark complete') : 'Submit for review')
-    : status === 'todo'
-      ? 'Start work'
-      : mode === 'stuck'
-        ? 'Report blocker'
-        : 'Save update';
+  const submitDisabled =
+    busy ||
+    loading ||
+    disabled ||
+    Boolean(fileError) ||
+    (submit && !canSubmit) ||
+    (submit && !direct && !note.trim());
 
   async function save() {
     setSubmitted(true);
@@ -98,8 +90,19 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
     try {
       const input: WorkUpdate = { state: mode === 'stuck' ? 'stuck' : 'in_progress', blocker: mode === 'stuck' ? blocker.trim() : '', note: note.trim(), nextStep: nextStep.trim(), files };
       if (submit) { if (!canSubmit || !onSubmit) return; await onSubmit(input); } else await onSave(input);
-      reset(); setMode(mode === 'stuck' ? 'stuck' : 'in_progress'); if (mode !== 'stuck') setBlocker(''); guard.markClean(); window.dispatchEvent(new CustomEvent('eflow:work-updated')); onCommitted?.(submit);
-    } catch (reason) { setError(readableUiError(reason, "Could not save. Your update is still here.", 'write')); }
+      const successMessage = submit
+        ? (successToastMessage?.submit ?? (direct ? 'Subtask marked complete.' : 'Submitted for review.'))
+        : mode === 'stuck'
+          ? (successToastMessage?.blocker ?? 'Blocker reported.')
+          : status === 'todo'
+            ? (successToastMessage?.start ?? 'Work started.')
+            : (successToastMessage?.save ?? 'Work update saved.');
+      reset(); setMode(mode === 'stuck' ? 'stuck' : 'in_progress'); if (mode !== 'stuck') setBlocker(''); guard.markClean(); window.dispatchEvent(new CustomEvent('eflow:work-updated')); toast(successMessage, 'success'); onCommitted?.(submit);
+    } catch (reason) {
+      const message = readableUiError(reason, "Could not save. Your update is still here.", 'write');
+      setError(message);
+      toast(message, 'error');
+    }
     finally { guard.pendingRef.current = false; setBusy(false); }
   }
 
@@ -204,11 +207,9 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
     {error && <div role="alert" className="work-state-error"><AlertCircle size={18} aria-hidden="true" /><div><strong>{submit ? direct ? "Could not complete this subtask" : "Could not submit this task" : "Could not save this update"}</strong><p>{error}</p></div></div>}
     <div className="work-execution-footer">
       <p>{submit ? direct ? 'Marking complete finishes this subtask step; parent task approval stays with the task.' : 'Your completion note and any attached files go to the reviewer.' : 'Updates are shared with your task team.'}</p>
-      <ActionBlockerGroup actionLabel={submitActionLabel} blockers={submitBlockers} busy={submitBusy} size="md">
-        <Button size="medium" disabled={submitDisabled} onClick={() => void save()}>
-          {busy ? 'Saving…' : submit ? <><Send size={16} />{direct ? freezeFields ? 'Retry completion' : 'Mark complete' : 'Submit for review'}</> : status === 'todo' ? 'Start work' : mode === 'stuck' ? 'Report blocker' : 'Save update'}
-        </Button>
-      </ActionBlockerGroup>
+      <Button size="medium" disabled={submitDisabled} onClick={() => void save()}>
+        {busy ? 'Saving…' : submit ? <><Send size={16} />{direct ? freezeFields ? 'Retry completion' : 'Mark complete' : 'Submit for review'}</> : status === 'todo' ? 'Start work' : mode === 'stuck' ? 'Report blocker' : 'Save update'}
+      </Button>
     </div>
   </section>;
 }

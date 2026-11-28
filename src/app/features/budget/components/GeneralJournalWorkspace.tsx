@@ -28,6 +28,7 @@ import { JournalEntryPage } from './JournalEntryPage';
 import { useJournalEntryNavigation } from '../hooks/useJournalEntryNavigation';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
 import { Badge } from "../../../components/ui/badge";
+import { useToast } from "../../../components/ui/Toast";
 import { BudgetTableRegion } from './BudgetTableRegion';
 import "../accountingWorkspace.css";
 interface JournalWorkspaceProps {
@@ -63,6 +64,7 @@ function GeneralJournalView({
   journal,
 }: JournalWorkspaceProps & { journal: ReturnType<typeof useGeneralJournal> }) {
   const { userProfile, can } = useAuth();
+  const { toast } = useToast();
   const [query, setQuery] = useState("");
   const [classification, setClassification] = useState("all");
   const [startDate, setStartDate] = useState(`${fiscalYear}-01-01`);
@@ -368,7 +370,9 @@ function GeneralJournalView({
               "Correcting entry posted. Refreshing the current journal.",
             );
             setAdjusting(false);
+            toast("Correcting journal entry posted.", "success");
             await journal.refresh();
+            setReceipt("Correcting entry posted.");
           }}
         />
       )}

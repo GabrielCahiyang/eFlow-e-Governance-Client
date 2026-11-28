@@ -8,6 +8,8 @@ import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTo
 import { MoneyInput } from '../../../components/ui/MoneyInput';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
 import { DecisionModal } from '../../../components/ui/DecisionModal';
+import { useToast } from '../../../components/ui/Toast';
+import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { getPhilippineYear } from '../../../shared/calendarDates';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
 import { formatPeso, sumCentavos, toCentavos } from '../../../shared/currency';
@@ -132,6 +134,8 @@ export function ProjectFundingPanel({
   onUncertainChange?: (uncertain: boolean) => void;
   recoveryKey?: string;
 }) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [recovered] = useState(() => readFundingDraft(recoveryKey));
   const [lines, setLines] = useState<FundingDraft[]>(recovered?.lines ?? [{ partitionId: '', amount: 0 }]);
   const [reason, setReason] = useState(recovered?.reason ?? '');
@@ -139,6 +143,7 @@ export function ProjectFundingPanel({
   const [touchedAmounts, setTouchedAmounts] = useState<Record<number, boolean>>({});
   const [reasonTouched, setReasonTouched] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const attempt = useRef<FundingDraftRecovery['request']>(recovered?.request);
@@ -221,24 +226,29 @@ export function ProjectFundingPanel({
   useEffect(() => onErrorChange?.(hasBlockingError), [hasBlockingError, onErrorChange]);
   useEffect(() => onUncertainChange?.(uncertain), [uncertain, onUncertainChange]);
 
-  async function run(action: () => Promise<unknown>, success: string) {
+  async function run(action: () => Promise<unknown>, success: string, actionKey?: string) {
     if (inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
+    setBusyAction(actionKey ?? 'action');
     setError('');
     setNotice('');
     try {
       await action();
       setNotice(success);
+      toast(success, 'success');
       await reload();
       window.dispatchEvent(new Event('eflow:project-setup'));
       return true;
     } catch (e) {
-      setError(fundingErrorMessage(e));
+      const message = fundingErrorMessage(e);
+      setError(message);
+      toast(message, 'error');
       return false;
     } finally {
       inFlight.current = false;
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -523,54 +533,44 @@ export function ProjectFundingPanel({
                         </WorkspaceTooltip>
                       ) : (() => {
                         const returnDisabled = busy || toCentavos(source.available) <= 0;
-                        const returnBlocker = !busy && toCentavos(source.available) <= 0
-                          ? 'No unallocated funds remain on this source to return to Office Budget.'
-                          : '';
                         const returnTip = !returnDisabled
                           ? `Return up to ${formatPeso(source.available)} of unallocated funds to Office Budget.`
                           : '';
                         return (
-                          <ActionBlockerGroup
-                            actionLabel="Return to Office Budget"
-                            blockers={returnBlocker}
-                            busy={busy}
-                            size="sm"
-                          >
-                            <WorkspaceTooltip content={returnTip} disabled={!returnTip}>
-                              <span className="inline-flex">
-                                <button
-                                  className="pf-closeout-button"
-                                  disabled={returnDisabled}
-                                  onClick={() => {
-                                    const requestId = crypto.randomUUID();
-                                    confirmDecision({
-                                      title: 'Return unused funding to Office Budget',
-                                      description:
-                                        'Only the unallocated amount is returned to Office Budget. Task allocations, spending, and audit records stay preserved. ' +
-                                        source.name +
-                                        ' · ' +
-                                        formatPeso(source.available),
-                                      label: 'Return to Office Budget',
-                                      decision: 'changes',
-                                      requireReason: true,
-                                      action: (r) =>
-                                        projectFlowCall('release_project_funding', {
-                                          p_project: data.project.id,
-                                          p_source: source.id,
-                                          p_amount: source.available,
-                                          p_reason: r,
-                                          p_key: requestId,
-                                        }),
-                                      success: 'Unused funding returned to Office Budget with an audit record.',
-                                    });
-                                  }}
-                                >
-                                  <Undo2 size={14} />
-                                  Return to Office Budget
-                                </button>
-                              </span>
-                            </WorkspaceTooltip>
-                          </ActionBlockerGroup>
+                          <WorkspaceTooltip content={returnTip} disabled={!returnTip}>
+                            <span className="inline-flex">
+                              <button
+                                className="pf-closeout-button"
+                                disabled={returnDisabled}
+                                onClick={() => {
+                                  const requestId = crypto.randomUUID();
+                                  confirmDecision({
+                                    title: 'Return unused funding to Office Budget',
+                                    description:
+                                      'Only the unallocated amount is returned to Office Budget. Task allocations, spending, and audit records stay preserved. ' +
+                                      source.name +
+                                      ' · ' +
+                                      formatPeso(source.available),
+                                    label: 'Return to Office Budget',
+                                    decision: 'changes',
+                                    requireReason: true,
+                                    action: (r) =>
+                                      projectFlowCall('release_project_funding', {
+                                        p_project: data.project.id,
+                                        p_source: source.id,
+                                        p_amount: source.available,
+                                        p_reason: r,
+                                        p_key: requestId,
+                                      }),
+                                    success: 'Unused funding returned to Office Budget with an audit record.',
+                                  });
+                                }}
+                              >
+                                <Undo2 size={14} />
+                                Return to Office Budget
+                              </button>
+                            </span>
+                          </WorkspaceTooltip>
                         );
                       })()}
                     </td>
@@ -680,39 +680,32 @@ export function ProjectFundingPanel({
                       }}
                     />
                   </div>
-                  <ActionBlockerGroup
-                    actionLabel={`Remove funding row ${index + 1}`}
-                    blockers={removeDisabled ? 'At least one funding source row is required.' : []}
-                    compact
-                    size="sm"
-                  >
-                    <WorkspaceTooltip content={!removeDisabled ? `Remove funding row ${index + 1}` : ''} disabled={removeDisabled}>
-                      <span className="inline-flex">
-                        <button
-                          type="button"
-                          className="pf-remove-funding"
-                          aria-label={`Remove funding row ${index + 1}`}
-                          disabled={removeDisabled}
-                          onClick={() => {
-                            setLines((rows) => rows.filter((_, i) => i !== index));
-                            const shiftMap = (prev: Record<number, boolean>) => {
-                              const next: Record<number, boolean> = {};
-                              Object.entries(prev).forEach(([k, v]) => {
-                                const idx = Number(k);
-                                if (idx < index) next[idx] = v;
-                                else if (idx > index) next[idx - 1] = v;
-                              });
-                              return next;
-                            };
-                            setTouchedSources(shiftMap);
-                            setTouchedAmounts(shiftMap);
-                          }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </span>
-                    </WorkspaceTooltip>
-                  </ActionBlockerGroup>
+                  <WorkspaceTooltip content={!removeDisabled ? `Remove funding row ${index + 1}` : ''} disabled={removeDisabled}>
+                    <span className="inline-flex">
+                      <button
+                        type="button"
+                        className="pf-remove-funding"
+                        aria-label={`Remove funding row ${index + 1}`}
+                        disabled={removeDisabled}
+                        onClick={() => {
+                          setLines((rows) => rows.filter((_, i) => i !== index));
+                          const shiftMap = (prev: Record<number, boolean>) => {
+                            const next: Record<number, boolean> = {};
+                            Object.entries(prev).forEach(([k, v]) => {
+                              const idx = Number(k);
+                              if (idx < index) next[idx] = v;
+                              else if (idx > index) next[idx - 1] = v;
+                            });
+                            return next;
+                          };
+                          setTouchedSources(shiftMap);
+                          setTouchedAmounts(shiftMap);
+                        }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </span>
+                  </WorkspaceTooltip>
                 </div>
               );
             })}
@@ -725,32 +718,16 @@ export function ProjectFundingPanel({
                 </div>
               </div>
             )}
-            {(() => {
-              const addDisabled = lines.length >= sources.length;
-              const addTip = addDisabled
-                ? sources.length === 0
-                  ? 'No available Office Budget sources to add.'
-                  : 'All available Office Budget sources are already listed.'
-                : '';
-              return (
-                <ActionBlockerGroup
-                  actionLabel="Add funding source"
-                  blockers={addTip}
-                  size="sm"
-                >
-                  <button
-                    type="button"
-                    disabled={addDisabled}
-                    onClick={() =>
-                      setLines((rows) => (rows.length >= sources.length ? rows : [...rows, { partitionId: '', amount: 0 }]))
-                    }
-                  >
-                    <Plus size={16} />
-                    Add funding source
-                  </button>
-                </ActionBlockerGroup>
-              );
-            })()}
+            <button
+              type="button"
+              disabled={lines.length >= sources.length}
+              onClick={() =>
+                setLines((rows) => (rows.length >= sources.length ? rows : [...rows, { partitionId: '', amount: 0 }]))
+              }
+            >
+              <Plus size={16} />
+              Add funding source
+            </button>
             <div className="pf-field">
               <label htmlFor={`${entryHintId}-reason`}>
                 Reason / approved authority reference <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">*</span>
@@ -778,30 +755,20 @@ export function ProjectFundingPanel({
               <strong className="pf-funding-total" data-over={hardError ? 'true' : undefined}>
                 Additional funding total: {formatPeso(total)}
               </strong>
-              <ActionBlockerGroup
-                actionLabel={
-                  data.canAuthorize
-                    ? 'Submit for Accounting certification'
-                    : 'Request funding'
-                }
-                blockers={!busy && entryIssue ? entryIssue : []}
-                busy={busy}
+              <button
+                type="button"
+                className="pf-primary disabled:cursor-not-allowed"
+                aria-describedby={showEntryHint ? entryHintId : undefined}
+                disabled={!!entryIssue || busy}
+                onClick={promptSubmitFunding}
               >
-                <button
-                  type="button"
-                  className="pf-primary disabled:cursor-not-allowed"
-                  aria-describedby={showEntryHint ? entryHintId : undefined}
-                  disabled={!!entryIssue || busy}
-                  onClick={promptSubmitFunding}
-                >
-                  <Check size={16} />
-                  {busy
-                    ? 'Saving…'
-                    : data.canAuthorize
-                      ? 'Submit for Accounting certification'
-                      : 'Request funding'}
-                </button>
-              </ActionBlockerGroup>
+                <Check size={16} />
+                {busy
+                  ? 'Saving…'
+                  : data.canAuthorize
+                    ? 'Submit for Accounting certification'
+                    : 'Request funding'}
+              </button>
             </div>
           </fieldset>
         )}
@@ -1012,9 +979,6 @@ export function ProjectFundingPanel({
           <h3>Task allocations</h3>
           {data.taskFunding.map((line) => {
             const returnTaskDisabled = busy || toCentavos(line.available) <= 0;
-            const returnTaskBlocker = !busy && toCentavos(line.available) <= 0
-              ? 'No unused funds remain on this task allocation to return.'
-              : '';
             const returnTaskTip = !returnTaskDisabled
               ? `Return ${formatPeso(line.available)} of unused task funds back to the project budget.`
               : '';
@@ -1023,40 +987,33 @@ export function ProjectFundingPanel({
                 <span>
                   {line.task} · {line.source} · {formatPeso(line.amount)} allocated · {formatPeso(line.available)} unused
                 </span>
-                <ActionBlockerGroup
-                  actionLabel="Return unused to project"
-                  blockers={returnTaskBlocker}
-                  busy={busy}
-                  size="sm"
-                >
-                  <WorkspaceTooltip content={returnTaskTip} disabled={!returnTaskTip}>
-                    <span className="inline-flex">
-                      <button
-                        disabled={returnTaskDisabled}
-                        onClick={() => {
-                          const requestId = crypto.randomUUID();
-                          confirmDecision({
-                            title: 'Return unused task funding',
-                            description: line.task + ' · ' + formatPeso(line.available),
-                            label: 'Return unused funding',
-                            decision: 'changes',
-                            requireReason: true,
-                            action: (r) =>
-                              projectFlowCall('release_project_task_funding', {
-                                p_line: line.id,
-                                p_amount: line.available,
-                                p_reason: r,
-                                p_key: requestId,
-                              }),
-                            success: 'Unused task funding returned to the project.',
-                          });
-                        }}
-                      >
-                        Return unused to project
-                      </button>
-                    </span>
-                  </WorkspaceTooltip>
-                </ActionBlockerGroup>
+                <WorkspaceTooltip content={returnTaskTip} disabled={!returnTaskTip}>
+                  <span className="inline-flex">
+                    <button
+                      disabled={returnTaskDisabled}
+                      onClick={() => {
+                        const requestId = crypto.randomUUID();
+                        confirmDecision({
+                          title: 'Return unused task funding',
+                          description: line.task + ' · ' + formatPeso(line.available),
+                          label: 'Return unused funding',
+                          decision: 'changes',
+                          requireReason: true,
+                          action: (r) =>
+                            projectFlowCall('release_project_task_funding', {
+                              p_line: line.id,
+                              p_amount: line.available,
+                              p_reason: r,
+                              p_key: requestId,
+                            }),
+                          success: 'Unused task funding returned to the project.',
+                        });
+                      }}
+                    >
+                      Return unused to project
+                    </button>
+                  </span>
+                </WorkspaceTooltip>
               </div>
             );
           })}
@@ -1075,18 +1032,29 @@ export function ProjectFundingPanel({
                   disabled={busy}
                   className="pf-primary"
                   onClick={() =>
-                    void run(
-                      () =>
-                        projectFlowCall('decide_petty_cash_liquidation_leader_review', {
-                          p_liquidation_id: item.id,
-                          p_approve: true,
-                          p_reason: 'Project reviewer endorsed receipt package',
-                        }),
-                      'Receipt package endorsed for Accounting settlement.',
-                    )
+                    void confirmation
+                      .confirm({
+                        title: 'Endorse receipt package?',
+                        description: `Endorse ${item.purpose} (${formatPeso(item.spent)}) for Accounting settlement.`,
+                        actionLabel: 'Endorse receipts',
+                        tone: 'approve',
+                      })
+                      .then((accepted) => {
+                        if (!accepted) return;
+                        void run(
+                          () =>
+                            projectFlowCall('decide_petty_cash_liquidation_leader_review', {
+                              p_liquidation_id: item.id,
+                              p_approve: true,
+                              p_reason: 'Project reviewer endorsed receipt package',
+                            }),
+                          'Receipt package endorsed for Accounting settlement.',
+                          `endorse:${item.id}`,
+                        );
+                      })
                   }
                 >
-                  Endorse receipts
+                  {busy && busyAction === `endorse:${item.id}` ? 'Working…' : 'Endorse receipts'}
                 </button>
                 <button
                   disabled={busy}
@@ -1130,18 +1098,29 @@ export function ProjectFundingPanel({
                     className="pf-primary"
                     disabled={busy}
                     onClick={() =>
-                      void run(
-                        () =>
-                          projectFlowCall('decide_petty_cash_request', {
-                            p_request_id: request.id,
-                            p_approve: true,
-                            p_reason: 'Reviewed by project reviewer',
-                          }),
-                        'Cash request approved for Accounting release.',
-                      )
+                      void confirmation
+                        .confirm({
+                          title: 'Approve cash request?',
+                          description: `Approve ${request.purpose} (${formatPeso(request.amount)}) for Accounting release.`,
+                          actionLabel: 'Approve cash request',
+                          tone: 'approve',
+                        })
+                        .then((accepted) => {
+                          if (!accepted) return;
+                          void run(
+                            () =>
+                              projectFlowCall('decide_petty_cash_request', {
+                                p_request_id: request.id,
+                                p_approve: true,
+                                p_reason: 'Reviewed by project reviewer',
+                              }),
+                            'Cash request approved for Accounting release.',
+                            `approve:${request.id}`,
+                          );
+                        })
                     }
                   >
-                    Approve cash request
+                    {busy && busyAction === `approve:${request.id}` ? 'Working…' : 'Approve cash request'}
                   </button>
                   <button
                     disabled={busy}
@@ -1207,6 +1186,7 @@ export function ProjectFundingPanel({
         );
       })()}
 
+      {confirmation.dialog}
       <FlowError error={decision ? '' : error} />
       {notice && (
         <p role="status" className="pf-success">

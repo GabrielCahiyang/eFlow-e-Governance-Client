@@ -1,7 +1,6 @@
 import { useExplicitDraft } from "../../../../shared/useExplicitDraft";
 import { BoundedTextarea, BoundedTextInput } from "../../../../components/ui/BoundedInput";
 import { DateInput } from "../../../../components/ui/DateInput";
-import { ActionBlockerGroup } from "../../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../../components/ui/workspace/WorkspaceTooltip";
 import { getPhilippineCalendarDate, historicalDateError } from "../../../../shared/calendarDates";
 import { INPUT_LIMITS } from "../../../../shared/inputLimits";
@@ -107,12 +106,6 @@ export function GovernanceCloseoutPanel({
   const meetingDateError = meetingDateInvalidText
     ? "Enter a valid meeting date in MM/DD/YYYY format."
     : historicalDateError(meetingDate, "Meeting date", false);
-  const correctionReasonMissing = !reason.trim()
-    ? "Enter an endorsement or required correction reason first."
-    : "";
-  const declineReasonMissing = !reason.trim()
-    ? "Enter a reason before declining closeout."
-    : "";
   const requestCorrectionDisabled = busy || !reason.trim() || Boolean(meetingDateError);
   const declineDisabled = busy || !reason.trim() || Boolean(meetingDateError);
   return (
@@ -266,76 +259,55 @@ export function GovernanceCloseoutPanel({
               />
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
-              <ActionBlockerGroup
-                actionLabel="Approve closeout"
-                blockers={meetingDateError || []}
-                busy={busy}
-                size="sm"
+              <button
+                type="button"
+                disabled={busy || Boolean(meetingDateError)}
+                onClick={() =>
+                  void onDecide("approved", reason.trim(), resolution.trim(), meetingDate)
+                }
+                className="rounded-lg bg-emerald-700 px-3 py-2 text-[10px] text-white disabled:opacity-40"
+              >
+                Approve closeout
+              </button>
+              <WorkspaceTooltip
+                content="Returns closeout to the proposal owner with required corrections."
+                disabled={requestCorrectionDisabled}
               >
                 <button
                   type="button"
-                  disabled={busy || Boolean(meetingDateError)}
-                  onClick={() =>
-                    void onDecide("approved", reason.trim(), resolution.trim(), meetingDate)
-                  }
-                  className="rounded-lg bg-emerald-700 px-3 py-2 text-[10px] text-white disabled:opacity-40"
-                >
-                  Approve closeout
-                </button>
-              </ActionBlockerGroup>
-              <ActionBlockerGroup
-                actionLabel="Request correction"
-                blockers={requestCorrectionDisabled ? [meetingDateError, correctionReasonMissing] : []}
-                busy={busy}
-                size="sm"
-              >
-                <WorkspaceTooltip
-                  content="Returns closeout to the proposal owner with required corrections."
                   disabled={requestCorrectionDisabled}
+                  onClick={() => {
+                    setReasonTouched(true);
+                    if (!reason.trim() || meetingDateError) return;
+                    void onDecide(
+                      "changes_requested",
+                      reason.trim(),
+                      resolution.trim(),
+                      meetingDate,
+                    );
+                  }}
+                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-[10px] text-amber-800 disabled:opacity-40"
                 >
-                  <button
-                    type="button"
-                    disabled={requestCorrectionDisabled}
-                    onClick={() => {
-                      setReasonTouched(true);
-                      if (!reason.trim() || meetingDateError) return;
-                      void onDecide(
-                        "changes_requested",
-                        reason.trim(),
-                        resolution.trim(),
-                        meetingDate,
-                      );
-                    }}
-                    className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-[10px] text-amber-800 disabled:opacity-40"
-                  >
-                    Request correction
-                  </button>
-                </WorkspaceTooltip>
-              </ActionBlockerGroup>
-              <ActionBlockerGroup
-                actionLabel="Decline"
-                blockers={declineDisabled ? [meetingDateError, declineReasonMissing] : []}
-                busy={busy}
-                size="sm"
+                  Request correction
+                </button>
+              </WorkspaceTooltip>
+              <WorkspaceTooltip
+                content="Formally declines governance closeout and notifies the proposal owner."
+                disabled={declineDisabled}
               >
-                <WorkspaceTooltip
-                  content="Formally declines governance closeout and notifies the proposal owner."
+                <button
+                  type="button"
                   disabled={declineDisabled}
+                  onClick={() => {
+                    setReasonTouched(true);
+                    if (!reason.trim() || meetingDateError) return;
+                    void onDecide("declined", reason.trim(), resolution.trim(), meetingDate);
+                  }}
+                  className="rounded-lg border border-red-200 bg-white px-3 py-2 text-[10px] text-red-700 disabled:opacity-40"
                 >
-                  <button
-                    type="button"
-                    disabled={declineDisabled}
-                    onClick={() => {
-                      setReasonTouched(true);
-                      if (!reason.trim() || meetingDateError) return;
-                      void onDecide("declined", reason.trim(), resolution.trim(), meetingDate);
-                    }}
-                    className="rounded-lg border border-red-200 bg-white px-3 py-2 text-[10px] text-red-700 disabled:opacity-40"
-                  >
-                    Decline
-                  </button>
-                </WorkspaceTooltip>
-              </ActionBlockerGroup>
+                  Decline
+                </button>
+              </WorkspaceTooltip>
             </div>
           </div>
         )}
@@ -443,31 +415,24 @@ function ActionBox({
         />
       </div>
       <div className="mt-2">
-        <ActionBlockerGroup
-          actionLabel={button}
-          blockers={rawError || []}
-          busy={busy}
-          size="sm"
+        <WorkspaceTooltip
+          content="Archives this proposal and removes all linked tasks from active Task Boards while preserving audit records."
+          disabled={actionDisabled || !required}
         >
-          <WorkspaceTooltip
-            content="Archives this proposal and removes all linked tasks from active Task Boards while preserving audit records."
-            disabled={actionDisabled || !required}
+          <button
+            type="button"
+            disabled={actionDisabled}
+            onClick={() => {
+              setTouched(true);
+              if (rawError) return;
+              void onSubmit();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[10px] text-white disabled:opacity-40"
           >
-            <button
-              type="button"
-              disabled={actionDisabled}
-              onClick={() => {
-                setTouched(true);
-                if (rawError) return;
-                void onSubmit();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[10px] text-white disabled:opacity-40"
-            >
-              {busy && <Loader2 size={12} className="animate-spin" />}
-              {button}
-            </button>
-          </WorkspaceTooltip>
-        </ActionBlockerGroup>
+            {busy && <Loader2 size={12} className="animate-spin" />}
+            {button}
+          </button>
+        </WorkspaceTooltip>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import { ArrowRight, CalendarClock, CalendarX2, Check, RefreshCw, Rocket } from 
 import { ActionBlockerGroup, type ActionBlockerItem } from '../../../components/ui/action-blockers';
 import { Button } from '../../../components/ui/button';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
+import { useToast, type ToastType } from '../../../components/ui/Toast';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
@@ -51,6 +52,7 @@ export function ProjectReadinessPanel({
   onClose?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const { toast } = useToast();
   const confirmation = useConfirmation();
   const [state, setState] = useState<{
     key: string;
@@ -59,8 +61,10 @@ export function ProjectReadinessPanel({
     loading?: boolean;
   }>({ key: '' });
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [earlyStartOpen, setEarlyStartOpen] = useState(false);
+  const [earlyStartError, setEarlyStartError] = useState('');
   const version = useRef(0);
   const pending = useRef(false);
 
@@ -134,66 +138,117 @@ export function ProjectReadinessPanel({
     </span>
   );
 
-  const run = async (action: () => Promise<void | false>, message: string) => {
+  const run = async (
+    action: () => Promise<void | false>,
+    message: string,
+    options?: {
+      toastMessage?: string;
+      toastType?: ToastType;
+      actionKey?: string;
+      modalError?: boolean;
+    },
+  ) => {
     if (pending.current || checking || !canManage || closed || !data || current.error) return;
     pending.current = true;
     setBusy(true);
+    setBusyAction(options?.actionKey ?? 'action');
     setNotice('');
+    if (options?.modalError) setEarlyStartError('');
     try {
       if ((await action()) === false) return;
       setNotice(message);
+      toast(options?.toastMessage || message, options?.toastType || 'success');
       await refresh();
       onUpdated?.();
     } catch (error) {
-      await refresh();
-      setState((previous) => ({
-        ...previous,
-        error: readableUiError(
-          error,
-          'Review failed. Check the current status before trying again.',
-          'write',
-        ),
-      }));
+      const errorMessage = readableUiError(
+        error,
+        'Review failed. Check the current status before trying again.',
+        'write',
+      );
+      toast(errorMessage, 'error');
+      if (options?.modalError) {
+        setEarlyStartError(errorMessage);
+      } else {
+        await refresh();
+        setState((previous) => ({
+          ...previous,
+          error: errorMessage,
+        }));
+      }
     } finally {
       pending.current = false;
       setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const activate = () =>
-    void run(async () => {
-      if (
-        !(await confirmation.confirm({
-          title: 'Activate this project?',
-          description: `Activate “${project.title}” for delivery. Current approvals, Office participation, schedule and owners are rechecked by the server.`,
-          actionLabel: 'Activate project',
-        }))
-      ) {
-        return false;
-      }
-      const fresh = await fetchReadiness(project.id);
-      if (!fresh.canActivate || fresh.governed) {
-        throw new Error('Readiness changed. Review the current checks before activation.');
-      }
-      await activateReadyProject(project.id);
-    }, 'Project activated.');
+    void run(
+      async () => {
+        if (
+          !(await confirmation.confirm({
+            title: 'Activate this project?',
+            description: `Activate “${project.title}” for delivery. Current approvals, Office participation, schedule and owners are rechecked by the server.`,
+            actionLabel: 'Activate project',
+          }))
+        ) {
+          return false;
+        }
+        const fresh = await fetchReadiness(project.id);
+        if (!fresh.canActivate || fresh.governed) {
+          throw new Error('Readiness changed. Review the current checks before activation.');
+        }
+        await activateReadyProject(project.id);
+      },
+      'Project activated.',
+      { toastMessage: 'Project activated.', toastType: 'success', actionKey: 'activate' },
+    );
 
-  const scheduleActivation = () =>
-    void run(async () => {
-      await scheduleProjectActivation(project.id);
-      setEarlyStartOpen(false);
-    }, `Scheduled to activate automatically on ${scheduledStartLabel || 'the start date'} at 12:00 AM (PHT).`);
+  const scheduleActivation = (fromModal = false) =>
+    void run(
+      async () => {
+        await scheduleProjectActivation(project.id);
+        setEarlyStartOpen(false);
+        setEarlyStartError('');
+      },
+      `Scheduled to activate automatically on ${scheduledStartLabel || 'the start date'} at 12:00 AM (PHT).`,
+      {
+        toastMessage: 'Project activation scheduled.',
+        toastType: 'success',
+        actionKey: 'schedule',
+        modalError: fromModal,
+      },
+    );
 
   const cancelSchedule = () =>
-    void run(async () => {
-      await cancelScheduledProjectActivation(project.id);
-    }, 'Automatic start-date activation cancelled. Project stays in Waiting for activation.');
+    void run(
+      async () => {
+        await cancelScheduledProjectActivation(project.id);
+      },
+      'Automatic start-date activation cancelled. Project stays in Waiting for activation.',
+      {
+        toastMessage: 'Scheduled activation cancelled.',
+        toastType: 'info',
+        actionKey: 'cancel',
+      },
+    );
 
   const confirmEarlyStart = (reason: string) =>
-    void run(async () => {
-      await activateProjectEarly(project.id, reason);
-      setEarlyStartOpen(false);
-    }, 'Project started ahead of schedule and is now Active.');
+    void run(
+      async () => {
+        await activateProjectEarly(project.id, reason);
+        setEarlyStartOpen(false);
+        setEarlyStartError('');
+      },
+      'Project started ahead of schedule and is now Active.',
+      {
+        toastMessage: 'Early start activated.',
+        toastType: 'success',
+        actionKey: 'early',
+        modalError: true,
+      },
+    );
 
   const mayActivate = canManage && !closed && project.status !== 'active' && !data?.governed;
   const scheduledStartLabel = formatManilaDate(data?.startDate || project.startDate, '');
@@ -201,13 +256,6 @@ export function ProjectReadinessPanel({
   const canSchedule = Boolean(data?.canScheduleActivation && scheduledStartLabel);
   const canStartEarly = Boolean(data?.canEarlyActivate && daysUntilStart > 0 && scheduledStartLabel);
   const unmetChecks = data ? data.checks.filter((check) => !check.ok) : [];
-  const baseBlockedReason = busy
-    ? ''
-    : checking
-      ? ''
-      : current.error
-        ? 'Readiness checks are unavailable. Reload checks first.'
-        : '';
   const cancelScheduleDisabled = busy || checking || Boolean(current.error);
   const cancelScheduleTip = !cancelScheduleDisabled
     ? `Cancels automatic start-date activation on ${scheduledStartLabel}. The project will remain in Waiting for activation.`
@@ -276,64 +324,45 @@ export function ProjectReadinessPanel({
   const actionButtons = mayActivate ? (
     <>
       {data?.autoActivationScheduled && scheduledStartLabel && (
-        <ActionBlockerGroup
-          actionLabel="Cancel schedule"
-          blockers={baseBlockedReason}
-          busy={busy || checking}
-          onRefresh={() => void refresh()}
-          refreshing={checking}
-        >
-          <WorkspaceTooltip content={cancelScheduleTip} disabled={!cancelScheduleTip}>
-            <span className="inline-flex">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={cancelScheduleDisabled}
-                onClick={cancelSchedule}
-              >
-                <CalendarX2 size={15} aria-hidden="true" />
-                <span className="ml-1.5">Cancel schedule</span>
-              </Button>
-            </span>
-          </WorkspaceTooltip>
-        </ActionBlockerGroup>
+        <WorkspaceTooltip content={cancelScheduleTip} disabled={!cancelScheduleTip}>
+          <span className="inline-flex">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={cancelScheduleDisabled}
+              onClick={cancelSchedule}
+            >
+              <CalendarX2 size={15} aria-hidden="true" />
+              <span className="ml-1.5">{busy && busyAction === 'cancel' ? 'Cancelling…' : 'Cancel schedule'}</span>
+            </Button>
+          </span>
+        </WorkspaceTooltip>
       )}
       {canSchedule && (
-        <ActionBlockerGroup
-          actionLabel={`Schedule for ${scheduledStartLabel}`}
-          blockers={baseBlockedReason}
-          busy={busy || checking}
-          onRefresh={() => void refresh()}
-          refreshing={checking}
+        <Button
+          type="button"
+          disabled={scheduleDisabled}
+          onClick={() => scheduleActivation(false)}
         >
-          <Button
-            type="button"
-            disabled={scheduleDisabled}
-            onClick={scheduleActivation}
-          >
-            <CalendarClock size={15} aria-hidden="true" />
-            <span className="ml-1.5">Schedule for {scheduledStartLabel}</span>
-          </Button>
-        </ActionBlockerGroup>
+          <CalendarClock size={15} aria-hidden="true" />
+          <span className="ml-1.5">
+            {busy && busyAction === 'schedule' ? 'Working…' : `Schedule for ${scheduledStartLabel}`}
+          </span>
+        </Button>
       )}
       {canStartEarly && (
-        <ActionBlockerGroup
-          actionLabel="Start early"
-          blockers={baseBlockedReason}
-          busy={busy || checking}
-          onRefresh={() => void refresh()}
-          refreshing={checking}
+        <Button
+          type="button"
+          variant={canSchedule ? 'outline' : 'default'}
+          disabled={startEarlyDisabled}
+          onClick={() => {
+            setEarlyStartError('');
+            setEarlyStartOpen(true);
+          }}
         >
-          <Button
-            type="button"
-            variant={canSchedule ? 'outline' : 'default'}
-            disabled={startEarlyDisabled}
-            onClick={() => setEarlyStartOpen(true)}
-          >
-            <Rocket size={15} aria-hidden="true" />
-            <span className="ml-1.5">Start early</span>
-          </Button>
-        </ActionBlockerGroup>
+          <Rocket size={15} aria-hidden="true" />
+          <span className="ml-1.5">{busy && busyAction === 'early' ? 'Working…' : 'Start early'}</span>
+        </Button>
       )}
       {!canStartEarly && (
         <ActionBlockerGroup
@@ -349,7 +378,7 @@ export function ProjectReadinessPanel({
             onClick={activate}
           >
             <Rocket size={15} aria-hidden="true" />
-            <span className="ml-1.5">{busy ? 'Updating…' : 'Activate project'}</span>
+            <span className="ml-1.5">{busy ? 'Working…' : 'Activate project'}</span>
           </Button>
         </ActionBlockerGroup>
       )}
@@ -363,10 +392,14 @@ export function ProjectReadinessPanel({
       startDateLabel={scheduledStartLabel}
       daysEarly={daysUntilStart}
       busy={busy}
+      error={earlyStartError || undefined}
       canScheduleInstead={canSchedule}
-      onCancel={() => setEarlyStartOpen(false)}
+      onCancel={() => {
+        setEarlyStartOpen(false);
+        setEarlyStartError('');
+      }}
       onConfirmEarlyStart={confirmEarlyStart}
-      onScheduleInstead={scheduleActivation}
+      onScheduleInstead={() => scheduleActivation(true)}
     />
   ) : null;
 
@@ -501,11 +534,16 @@ export function ProjectReadinessPanel({
                         void run(
                           () => reviewProject(project.id, check.key as ReviewKind),
                           check.label + ' confirmed.',
+                          {
+                            toastMessage: 'Plan review confirmed.',
+                            toastType: 'success',
+                            actionKey: `review:${check.key}`,
+                          },
                         )
                       }
                     >
                       <Check size={14} aria-hidden="true" />
-                      Confirm review
+                      {busy && busyAction === `review:${check.key}` ? 'Confirming…' : 'Confirm review'}
                     </Button>
                   )}
                 </>
@@ -568,10 +606,15 @@ export function ProjectReadinessPanel({
                           void run(
                             () => reviewProject(project.id, check.key as ReviewKind),
                             check.label + ' confirmed.',
+                            {
+                              toastMessage: 'Plan review confirmed.',
+                              toastType: 'success',
+                              actionKey: `review:${check.key}`,
+                            },
                           )
                         }
                       >
-                        Confirm review
+                        {busy && busyAction === `review:${check.key}` ? 'Confirming…' : 'Confirm review'}
                       </Button>
                     )}
                   {!check.ok && resolution && onResolve && (

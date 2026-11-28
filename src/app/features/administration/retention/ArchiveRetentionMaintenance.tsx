@@ -4,6 +4,7 @@ import { Button } from "../../../components/ui/button";
 import { DecisionModal } from "../../../components/ui/DecisionModal";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
 import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { WorkspaceHeader } from "../../../components/ui/workspace";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { DispositionHistoryPanel } from "./DispositionHistoryPanel";
@@ -23,6 +24,7 @@ import "./retentionMaintenance.css";
 
 export function ArchiveRetentionMaintenance({ embedded = false }: { embedded?: boolean }) {
   const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [overview, setOverview] = useState<RetentionOverview | null>(null);
   const [draft, setDraft] = useState<RetentionPolicy>(DEFAULT_RETENTION_POLICY);
   const [loading, setLoading] = useState(true);
@@ -75,13 +77,26 @@ export function ArchiveRetentionMaintenance({ embedded = false }: { embedded?: b
       setNotice("Retention policy updated and logged in the audit trail.");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save retention policy.");
+      const message =
+        caught instanceof Error ? caught.message : "Could not save retention policy.";
+      setError(message);
+      toast(message, "error");
     } finally {
       setSavingPolicy(false);
     }
   };
 
   const handleRunMaintenance = async () => {
+    if (runningMaintenance) return;
+    const confirmed = await confirmation.confirm({
+      title: "Run retention & storage cleanup now?",
+      description:
+        "This evaluates all expired archived projects against the active policy, executes any eligible automatic purges, and permanently deletes queued storage files. Audit and accounting trails remain preserved.",
+      actionLabel: "Run cleanup now",
+      danger: true,
+    });
+    if (!confirmed) return;
+
     setRunningMaintenance(true);
     setError("");
     setNotice("");
@@ -92,7 +107,10 @@ export function ArchiveRetentionMaintenance({ embedded = false }: { embedded?: b
       setNotice(summary);
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not run retention maintenance.");
+      const message =
+        caught instanceof Error ? caught.message : "Could not run retention maintenance.";
+      setError(message);
+      toast(message, "error");
     } finally {
       setRunningMaintenance(false);
     }
@@ -121,6 +139,7 @@ export function ArchiveRetentionMaintenance({ embedded = false }: { embedded?: b
 
   return (
     <div className="eflow-retention">
+      {confirmation.dialog}
       {!embedded && (
         <WorkspaceHeader
           title="Archive & Retention Maintenance"

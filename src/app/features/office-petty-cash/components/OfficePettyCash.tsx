@@ -169,7 +169,9 @@ function PettyCashRequestsTable({
                         type="button"
                         onClick={() =>
                           void openOfficeReceipt(receipt.path).catch((reason) =>
-                            onOpenReceiptError((reason as Error).message),
+                            onOpenReceiptError(
+                              readableUiError(reason, 'Could not open receipt file.', 'read'),
+                            ),
                           )
                         }
                       >
@@ -558,7 +560,7 @@ function ScopedOfficeCash({
                 accountant={accountant}
                 disabled={!!error || busy || !!pending}
                 onStartAction={start}
-                onOpenReceiptError={setError}
+                onOpenReceiptError={(msg) => toast(msg, 'error')}
               />
             )}
           </section>
@@ -762,7 +764,10 @@ export function OfficePettyCashInlineRequests({
               setActionError('');
               setEdit({ action, request, returnOnly: options?.returnOnly });
             }}
-            onOpenReceiptError={setReceiptError}
+            onOpenReceiptError={(msg) => {
+              setReceiptError(msg);
+              toast(msg, 'error');
+            }}
           />
         </section>
       )}

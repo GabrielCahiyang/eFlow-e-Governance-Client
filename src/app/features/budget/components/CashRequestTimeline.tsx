@@ -1,6 +1,7 @@
 import { useReviewedMutation } from "../../../shared/useReviewedMutation";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
 import { useToast } from "../../../components/ui/Toast";
+import { readableUiError } from "../../../shared/userFacingError";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
 import type { ConfirmationOptions } from "../../../components/ui/useConfirmation";
 import { useMemo, useRef, useState } from "react";
@@ -155,7 +156,14 @@ export function CashRequestTimeline({
             <p>{safety.message}</p>
             <button
               type="button"
-              onClick={() => void onChanged().catch(() => {})}
+              onClick={() =>
+                void onChanged().catch((caught) =>
+                  toast(
+                    readableUiError(caught, "Could not refresh funding status.", "read"),
+                    "error",
+                  ),
+                )
+              }
             >
               Refresh funding
             </button>
@@ -324,13 +332,20 @@ export function CashRequestTimeline({
                   <button
                     key={attachment.id}
                     type="button"
-                    onClick={async () =>
-                      window.open(
-                        await createReceiptSignedUrl(attachment.filePath),
-                        "_blank",
-                        "noopener,noreferrer",
-                      )
-                    }
+                    onClick={async () => {
+                      try {
+                        window.open(
+                          await createReceiptSignedUrl(attachment.filePath),
+                          "_blank",
+                          "noopener,noreferrer",
+                        );
+                      } catch (caught) {
+                        toast(
+                          readableUiError(caught, "Could not open attachment.", "read"),
+                          "error",
+                        );
+                      }
+                    }}
                     className="inline-flex items-center gap-1 rounded-md border border-neutral-200 px-2 py-1 text-[12px] text-neutral-600"
                   >
                     <FileText size={9} /> {attachment.fileName}
@@ -378,13 +393,20 @@ export function CashRequestTimeline({
                       <button
                         key={receipt.id}
                         type="button"
-                        onClick={async () =>
-                          window.open(
-                            await createReceiptSignedUrl(receipt.filePath),
-                            "_blank",
-                            "noopener,noreferrer",
-                          )
-                        }
+                        onClick={async () => {
+                          try {
+                            window.open(
+                              await createReceiptSignedUrl(receipt.filePath),
+                              "_blank",
+                              "noopener,noreferrer",
+                            );
+                          } catch (caught) {
+                            toast(
+                              readableUiError(caught, "Could not open receipt file.", "read"),
+                              "error",
+                            );
+                          }
+                        }}
                         className="rounded-md border border-neutral-200 bg-white px-2 py-1 text-[12px] text-neutral-600"
                       >
                         <ReceiptText size={9} className="mr-1 inline" />

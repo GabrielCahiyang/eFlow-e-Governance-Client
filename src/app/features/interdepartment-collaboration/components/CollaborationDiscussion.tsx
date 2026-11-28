@@ -23,12 +23,14 @@ export function CollaborationDiscussion({
   const endRef = React.useRef<HTMLDivElement>(null);
 
   const send = async () => {
-    if (!message.trim()) return;
+    if (!message.trim() || sending) return;
     setSending(true);
     try {
       await onSend(message.trim());
       setMessage("");
       endRef.current?.scrollIntoView({ behavior: "smooth" });
+    } catch {
+      // Preserve draft comment when send fails; parent surfaces error toast.
     } finally {
       setSending(false);
     }

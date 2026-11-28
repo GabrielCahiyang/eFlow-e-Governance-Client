@@ -26,6 +26,42 @@ export function formatLoadPoints(value: number): string {
   return Number.isInteger(clean) ? `${clean}.0` : clean.toFixed(1);
 }
 
+/** Express load as a clean whole-number capacity percentage (0–200%). */
+export function toCapacityPercent(points: number, overloadPoints: number = DEFAULT_WORKLOAD_THRESHOLDS.overloadPoints): number {
+  const limit = Math.max(1, overloadPoints);
+  if (!Number.isFinite(points) || points <= 0) return 0;
+  return Math.min(200, Math.round((points / limit) * 100));
+}
+
+export function formatCapacityPercent(percent: number): string {
+  if (!Number.isFinite(percent) || percent <= 0) return '0%';
+  return `${Math.round(percent)}%`;
+}
+
+export function workloadTierLabel(tier: WorkloadTier, percent?: number): string {
+  if (tier === 'overloaded') return 'Overloaded';
+  if (tier === 'heavy') return 'High load';
+  if (typeof percent === 'number' && Math.round(percent) === 0) return 'Available';
+  return 'Balanced';
+}
+
+/** Normalize legacy server point-based overload messages into clean capacity percentage copy. */
+export function formatWorkloadReason(reason: string, utilizationPercent?: number): string {
+  const match = reason.match(/^Load score\s+([\d.]+)\s*pts?\s+reached the\s+([\d.]+)\s*pts?\s+overload threshold$/i);
+  if (match) {
+    const score = Number(match[1]);
+    const limit = Number(match[2]);
+    const pct =
+      typeof utilizationPercent === 'number' && Number.isFinite(utilizationPercent) && utilizationPercent > 0
+        ? Math.round(utilizationPercent)
+        : toCapacityPercent(score, limit);
+    return pct > 100
+      ? `Workload (${pct}%) exceeds 100% capacity`
+      : `Workload reached ${formatCapacityPercent(pct)} capacity`;
+  }
+  return reason;
+}
+
 export function proposedRoleLabel(role: ProposedAssignmentRole): string {
   switch (role) {
     case 'project_lead_active':
@@ -90,8 +126,11 @@ export function projectMemberWorkload(
 
   const reasons: string[] = [];
   if (projectedTenths >= overloadTenths) {
+    const pct = Math.min(200, Math.round((projectedTenths / overloadTenths) * 100));
     reasons.push(
-      `Projected load ${formatLoadPoints(fromTenths(projectedTenths))} pts reaches the ${formatLoadPoints(thresholds.overloadPoints)} pt overload threshold`,
+      pct > 100
+        ? `Projected workload (${pct}%) exceeds 100% capacity`
+        : 'Projected workload reached 100% capacity',
     );
   }
   if (nextActiveProjects >= thresholds.maxActiveProjectLeads) {
@@ -175,17 +214,12 @@ export function compactMemberWorkloadAnnotation(
   summary: MemberWorkloadSummary | undefined,
 ): string {
   if (!summary) return '';
-  const totalProjects = summary.activeProjectsLed + summary.planningProjectsLed;
-  const totalTasks = summary.taskLeads + summary.taskContributions;
+  const pct = formatCapacityPercent(summary.utilizationPercent);
   if (summary.tier === 'overloaded') {
-    const parts: string[] = [`OVERLOADED · ${formatLoadPoints(summary.loadPoints)} pts`];
-    if (totalProjects > 0) parts.push(`${totalProjects} proj`);
-    if (totalTasks > 0) parts.push(`${totalTasks} task${totalTasks === 1 ? '' : 's'}`);
-    if (summary.overdueCount > 0) parts.push(`${summary.overdueCount} overdue`);
-    return ` [${parts.join(', ')}]`;
+    return ` · Overloaded (${pct})`;
   }
   if (summary.tier === 'heavy') {
-    return ` [Heavy · ${formatLoadPoints(summary.loadPoints)} pts]`;
+    return ` · High load (${pct})`;
   }
   return '';
 }

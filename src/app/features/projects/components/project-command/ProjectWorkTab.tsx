@@ -5,7 +5,7 @@ import {WorkStatusControl} from '../../../work-state';
 import {latestProgressByWorkItem} from '../../../team-management';
 import type {TaskInspectorOrigin} from '../../../task-inspector';
 import { AlertCircle, ArrowLeft, Calendar, CheckSquare, ChevronDown, Clock, Layers, MoreVertical, Paperclip, Table2 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { UserProfile } from "../../../../types";
 import { useToast } from "../../../../components/ui/Toast";
 import { WorkspaceTooltip } from "../../../../components/ui/workspace";
@@ -78,6 +78,7 @@ export function ProjectWorkTab({
   const { toast } = useToast();
   const {user,userProfile}=useAuth();
   const actions = useProjectViewActions(data.project, canManage);
+  const [updatingActivityTaskId, setUpdatingActivityTaskId] = useState<string | null>(null);
   const tasksByColumn = useMemo(
     () => groupProjectTasksForFigmaBoard(data.tasks),
     [data.tasks],
@@ -111,6 +112,7 @@ export function ProjectWorkTab({
                 <div key={task.id} className="pv-board-card" aria-label={'Board card '+task.title}>
                 <TaskBoardCard
                   canManage={actions.canEditDates(task)}
+                  activityUpdating={updatingActivityTaskId === task.id}
                   data={data}
                   key={task.id}
                   onManageTeam={() => onOpenTask(task.id,'work')}
@@ -118,13 +120,23 @@ export function ProjectWorkTab({
                   profiles={profiles}
                   task={task}
                   onActivityChange={async (milestoneId) => {
+                    if (updatingActivityTaskId === task.id) return;
+                    if (!milestoneId) {
+                      if (task.milestoneId) {
+                        toast("Tasks must remain assigned to a delivery activity.", "info");
+                      }
+                      return;
+                    }
                     const milestone = data.milestones.find((item) => item.id === milestoneId);
                     if (!milestone) return;
+                    setUpdatingActivityTaskId(task.id);
                     try {
                       await updateTask(task.id, { linkedProjectId: data.project.id, milestoneId });
                       toast(`Task moved to ${milestone.title}.`, "success");
                     } catch (error: any) {
                       toast(error?.message || "Could not move the task to that activity.", "error");
+                    } finally {
+                      setUpdatingActivityTaskId((current) => (current === task.id ? null : current));
                     }
                   }}
                 />
@@ -146,6 +158,7 @@ export function ProjectWorkTab({
 
 function TaskBoardCard({
   canManage,
+  activityUpdating = false,
   data,
   onManageTeam,
   onActivityChange,
@@ -154,6 +167,7 @@ function TaskBoardCard({
   task,
 }: {
   canManage: boolean;
+  activityUpdating?: boolean;
   data: ProjectCommandData;
   onManageTeam: () => void;
   onOpen: () => void;
@@ -259,13 +273,14 @@ function TaskBoardCard({
           <span className="eflow-figma-task-card__activity-label">Activity</span>
           <div className="eflow-figma-task-card__activity-select-wrapper">
             <select
+              disabled={activityUpdating}
               value={task.milestoneId || ""}
               onChange={(event) => {
                 event.stopPropagation();
                 void onActivityChange(event.target.value);
               }}
             >
-              <option value="">Unassigned</option>
+              <option value="" disabled>Unassigned</option>
               {data.milestones.map((milestone) => (
                 <option key={milestone.id} value={milestone.id}>
                   {milestone.title}

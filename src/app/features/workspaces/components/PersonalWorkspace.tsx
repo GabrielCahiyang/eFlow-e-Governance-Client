@@ -1,4 +1,5 @@
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { useToast } from '../../../components/ui/Toast';
 import { useEffect, useState } from 'react';
 import { WorkspaceHeader, WorkspaceShell } from '../../../components/ui/workspace';
 import { NAVIGATION_LOCATION_EVENT } from '../../../shared/navigationHistory';
@@ -19,6 +20,7 @@ export function PersonalWorkspace({workspace,projects,userId,ownerName,officeId,
  workspace:Workspace;projects:WorkspaceProject[];userId:string;ownerName:string;officeId?:string;section:string;
  onOpen:(id:string)=>void;onRefresh:()=>Promise<void>;
 }){
+ const { toast } = useToast();
  const [creating,setCreating]=useState(false);
  const [activityOpen,setActivityOpen]=useState(false);
  const read=()=>new URLSearchParams(window.location.search).get('project')||'';
@@ -51,6 +53,7 @@ export function PersonalWorkspace({workspace,projects,userId,ownerName,officeId,
   </section>}
   {creating&&<WorkspaceCreateDialog kind="project" context={workspace.name} owner={workspace.owner_name||ownerName} onClose={()=>setCreating(false)} onCreate={async(request,title)=>{
    const project=await createPersonalProject(workspace.id,request,title);
+   toast('Personal project created.','success');
    writeNavigationLocation('projects','Projects','push',{project:project.id,view:'tasks'});void onRefresh();
   }}/>}
  </WorkspaceShell>;

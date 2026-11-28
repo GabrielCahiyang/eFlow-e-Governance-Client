@@ -10,11 +10,22 @@ export type ProposedAssignmentRole =
 
 export type WorkloadItemKind =
   | 'project_lead'
+  | 'project_member'
   | 'task_lead'
   | 'task_contributor'
   | 'subtask_lead'
   | 'subtask_contributor'
   | 'pending_review';
+
+export interface WorkloadScoreBreakdown {
+  projectsLed: number;
+  projectMemberships: number;
+  tasks: number;
+  subtasks: number;
+  reviews: number;
+  deadlineRisk: number;
+  contextSwitching: number;
+}
 
 export interface WorkloadThresholds {
   id?: string;
@@ -28,6 +39,7 @@ export interface WorkloadThresholds {
   dueSoonBusinessDays: number;
   weightActiveProjectLead: number;
   weightPlanningProjectLead: number;
+  weightProjectMember?: number;
   weightTaskLead: number;
   weightTaskContributor: number;
   weightSubtaskLead: number;
@@ -54,6 +66,7 @@ export interface MemberWorkloadSummary {
   isOfficeHead: boolean;
   activeProjectsLed: number;
   planningProjectsLed: number;
+  projectMemberships?: number;
   taskLeads: number;
   taskContributions: number;
   subtaskLeads: number;
@@ -61,6 +74,9 @@ export interface MemberWorkloadSummary {
   pendingReviews: number;
   overdueCount: number;
   dueSoonCount: number;
+  concurrentProjects?: number;
+  contextSwitchPoints?: number;
+  scoreBreakdown?: WorkloadScoreBreakdown;
   loadPoints: number;
   utilizationPercent: number;
   tier: WorkloadTier;
@@ -88,6 +104,7 @@ export interface WorkloadCommitmentItem {
   isOverdue: boolean;
   isDueSoon: boolean;
   points: number;
+  scoringNote?: string;
 }
 
 export interface MemberWorkloadHiddenCounts {
@@ -141,20 +158,21 @@ export const EMPTY_OVERLOAD_OVERRIDE: OverloadOverrideState = {
 
 export const DEFAULT_WORKLOAD_THRESHOLDS: WorkloadThresholds = {
   orgId: null,
-  heavyPoints: 8.0,
-  overloadPoints: 12.0,
+  heavyPoints: 70.0,
+  overloadPoints: 100.0,
   maxActiveProjectLeads: 3,
-  maxActiveTaskLeads: 5,
+  maxActiveTaskLeads: 10,
   maxOverdueItems: 3,
   dueSoonBusinessDays: 3,
-  weightActiveProjectLead: 3.0,
-  weightPlanningProjectLead: 1.5,
-  weightTaskLead: 2.0,
-  weightTaskContributor: 1.0,
-  weightSubtaskLead: 1.0,
-  weightSubtaskContributor: 0.5,
-  weightPendingReview: 0.5,
-  weightOverduePenalty: 1.5,
-  weightDueSoonPenalty: 0.5,
+  weightActiveProjectLead: 40.0,
+  weightPlanningProjectLead: 20.0,
+  weightProjectMember: 3.0,
+  weightTaskLead: 5.0,
+  weightTaskContributor: 2.0,
+  weightSubtaskLead: 3.0,
+  weightSubtaskContributor: 1.0,
+  weightPendingReview: 3.0,
+  weightOverduePenalty: 6.0,
+  weightDueSoonPenalty: 3.0,
   requireOverrideReason: true,
 };

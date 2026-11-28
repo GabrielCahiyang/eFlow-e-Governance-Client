@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, CalendarClock, Flame, Rocket } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { Button } from '../../../components/ui/button';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
@@ -107,6 +106,7 @@ export function EarlyStartConfirmModal({
   startDateLabel,
   daysEarly,
   busy = false,
+  error,
   canScheduleInstead = false,
   onCancel,
   onConfirmEarlyStart,
@@ -117,6 +117,7 @@ export function EarlyStartConfirmModal({
   startDateLabel: string;
   daysEarly: number;
   busy?: boolean;
+  error?: string;
   canScheduleInstead?: boolean;
   onCancel: () => void;
   onConfirmEarlyStart: (reason: string) => Promise<void> | void;
@@ -150,12 +151,8 @@ export function EarlyStartConfirmModal({
   const visibleAckError = attempted ? validation.acknowledgeError : '';
   const showCheckTip = Boolean(visibleAckError) && (checkFocused || checkHovered);
   const visibleReasonError = attempted || reasonTouched || reason.length > 0 ? validation.reasonError : '';
-  const confirmBlockers = [
-    validation.acknowledgeError,
-    validation.reasonError,
-  ].filter(Boolean);
   const confirmEnabledTip =
-    !busy && confirmBlockers.length === 0
+    !busy && !validation.acknowledgeError && !validation.reasonError
       ? `Immediately activates “${projectTitle}” ${config.daysEarly} ${config.daysEarly === 1 ? 'day' : 'days'} ahead of schedule and notifies assigned team members.`
       : '';
   const bannerClasses =
@@ -200,25 +197,19 @@ export function EarlyStartConfirmModal({
                 <span className="ml-1.5">Schedule for {startDateLabel} instead</span>
               </Button>
             )}
-            <ActionBlockerGroup
-              actionLabel={config.confirmLabel}
-              blockers={confirmBlockers}
-              busy={busy}
-            >
-              <WorkspaceTooltip content={confirmEnabledTip} disabled={!confirmEnabledTip}>
-                <span className="inline-flex">
-                  <Button
-                    type="button"
-                    variant={config.tier === 'far' ? 'destructive' : 'default'}
-                    disabled={busy}
-                    onClick={handleConfirm}
-                  >
-                    <Rocket size={14} aria-hidden="true" />
-                    <span className="ml-1.5">{busy ? 'Starting…' : config.confirmLabel}</span>
-                  </Button>
-                </span>
-              </WorkspaceTooltip>
-            </ActionBlockerGroup>
+            <WorkspaceTooltip content={confirmEnabledTip} disabled={!confirmEnabledTip}>
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  variant={config.tier === 'far' ? 'destructive' : 'default'}
+                  disabled={busy}
+                  onClick={handleConfirm}
+                >
+                  <Rocket size={14} aria-hidden="true" />
+                  <span className="ml-1.5">{busy ? 'Starting…' : config.confirmLabel}</span>
+                </Button>
+              </span>
+            </WorkspaceTooltip>
           </div>
         </div>
       }
@@ -335,6 +326,16 @@ export function EarlyStartConfirmModal({
             onBlur={() => setReasonTouched(true)}
           />
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200"
+          >
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
       </div>
     </Modal>
   );

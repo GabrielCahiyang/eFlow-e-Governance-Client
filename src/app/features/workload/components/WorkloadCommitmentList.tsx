@@ -2,28 +2,57 @@ import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
-import type {
-  MemberWorkloadHiddenCounts,
-  WorkloadCommitmentItem,
-  WorkloadItemKind,
+import {
+  DEFAULT_WORKLOAD_THRESHOLDS,
+  type MemberWorkloadHiddenCounts,
+  type WorkloadCommitmentItem,
+  type WorkloadItemKind,
 } from '../types';
-import { formatLoadPoints } from '../selectors/workloadProjection';
+import { formatCapacityPercent, toCapacityPercent } from '../selectors/workloadProjection';
 import '../workload.css';
 
 type FilterTab = 'all' | 'projects' | 'task_leads' | 'contributors' | 'subtasks' | 'reviews';
 
 const ROLE_LABELS: Record<WorkloadItemKind, string> = {
   project_lead: 'Project Lead',
+  project_member: 'Project Member',
   task_lead: 'Task Lead',
-  task_contributor: 'Contributor',
+  task_contributor: 'Task Member',
   subtask_lead: 'Subtask Lead',
-  subtask_contributor: 'Subtask Support',
-  pending_review: 'Pending Review',
+  subtask_contributor: 'Subtask Member',
+  pending_review: 'Review',
 };
+
+const STATUS_LABELS: Record<string, string> = {
+  active: 'Active',
+  planning: 'Planning',
+  on_hold: 'On hold',
+  pending_assignment: 'Unassigned',
+  todo: 'To do',
+  in_progress: 'In progress',
+  changes_requested: 'Changes requested',
+  for_review: 'In review',
+  completion_review: 'Completion review',
+};
+
+function formatStatus(status: string): string {
+  return STATUS_LABELS[status] || status.replace(/_/g, ' ');
+}
+
+function cleanModifierTags(item: WorkloadCommitmentItem): string[] {
+  const tags: string[] = [];
+  const prio = (item.priority || '').toLowerCase();
+  if (prio === 'urgent' || prio === 'critical') tags.push('Urgent');
+  else if (prio === 'high') tags.push('High priority');
+  if (item.kind === 'project_member' && item.scoringNote?.toLowerCase().includes('editing access')) {
+    tags.push('Can edit');
+  }
+  return tags;
+}
 
 function matchesTab(item: WorkloadCommitmentItem, tab: FilterTab): boolean {
   if (tab === 'all') return true;
-  if (tab === 'projects') return item.kind === 'project_lead';
+  if (tab === 'projects') return item.kind === 'project_lead' || item.kind === 'project_member';
   if (tab === 'task_leads') return item.kind === 'task_lead';
   if (tab === 'contributors') return item.kind === 'task_contributor';
   if (tab === 'subtasks') return item.kind === 'subtask_lead' || item.kind === 'subtask_contributor';
@@ -34,11 +63,13 @@ function matchesTab(item: WorkloadCommitmentItem, tab: FilterTab): boolean {
 export function WorkloadCommitmentList({
   items,
   hiddenCounts,
+  overloadPoints = DEFAULT_WORKLOAD_THRESHOLDS.overloadPoints,
   loading = false,
   error = '',
 }: {
   items: WorkloadCommitmentItem[];
   hiddenCounts?: MemberWorkloadHiddenCounts;
+  overloadPoints?: number;
   loading?: boolean;
   error?: string;
 }) {
@@ -48,7 +79,7 @@ export function WorkloadCommitmentList({
   const counts = useMemo(
     () => ({
       all: items.length,
-      projects: items.filter((item) => item.kind === 'project_lead').length,
+      projects: items.filter((item) => item.kind === 'project_lead' || item.kind === 'project_member').length,
       task_leads: items.filter((item) => item.kind === 'task_lead').length,
       contributors: items.filter((item) => item.kind === 'task_contributor').length,
       subtasks: items.filter(
@@ -78,9 +109,9 @@ export function WorkloadCommitmentList({
 
   const tabs: { id: FilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: counts.all },
-    { id: 'projects', label: 'Projects Led', count: counts.projects },
+    { id: 'projects', label: 'Projects', count: counts.projects },
     { id: 'task_leads', label: 'Task Leads', count: counts.task_leads },
-    { id: 'contributors', label: 'Contributor', count: counts.contributors },
+    { id: 'contributors', label: 'Task Members', count: counts.contributors },
     { id: 'subtasks', label: 'Subtasks', count: counts.subtasks },
     { id: 'reviews', label: 'Reviews', count: counts.reviews },
   ];
@@ -111,7 +142,7 @@ export function WorkloadCommitmentList({
               type="search"
               maxLength={INPUT_LIMITS.SEARCH}
               aria-label="Filter commitments"
-              placeholder="Filter tasks or projects…"
+              placeholder="Search work…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -121,7 +152,7 @@ export function WorkloadCommitmentList({
 
       {loading && items.length === 0 ? (
         <p role="status" className="wl-item__meta">
-          Loading active projects, tasks, subtasks, and pending reviews…
+          Loading active work…
         </p>
       ) : error ? (
         <p role="alert" className="wl-override__error">
@@ -130,56 +161,62 @@ export function WorkloadCommitmentList({
       ) : filtered.length === 0 ? (
         <p className="wl-item__meta">
           {items.length === 0
-            ? 'No visible open projects, tasks, subtasks, or reviews.'
-            : 'No commitments match this filter.'}
+            ? 'No active projects, tasks, or subtasks.'
+            : 'No work items match this filter.'}
         </p>
       ) : (
         <ul className="wl-item-list">
-          {filtered.map((item) => (
-            <li
-              key={`${item.kind}-${item.id}`}
-              className={`wl-item${item.isOverdue ? ' wl-item--overdue' : ''}`}
-            >
-              <div className="wl-item__main">
-                <div className="wl-item__title-row">
-                  <span className="wl-role-chip">{ROLE_LABELS[item.kind]}</span>
-                  <span className="wl-item__title">{item.title}</span>
-                  {item.isOverdue && (
-                    <span className="wl-tag wl-tag--overloaded">Overdue</span>
-                  )}
-                  {!item.isOverdue && item.isDueSoon && (
-                    <span className="wl-tag wl-tag--heavy">Due soon</span>
-                  )}
+          {filtered.map((item) => {
+            const pct = toCapacityPercent(item.points, overloadPoints);
+            const modifiers = cleanModifierTags(item);
+            const metaParts = [
+              item.kind === 'project_lead' || item.kind === 'project_member'
+                ? formatStatus(item.status)
+                : `${item.projectTitle} · ${formatStatus(item.status)}`,
+              ...modifiers,
+            ];
+            return (
+              <li
+                key={`${item.kind}-${item.id}`}
+                className={`wl-item${item.isOverdue ? ' wl-item--overdue' : ''}`}
+              >
+                <div className="wl-item__main">
+                  <div className="wl-item__title-row">
+                    <span className="wl-role-chip">{ROLE_LABELS[item.kind]}</span>
+                    <span className="wl-item__title">{item.title}</span>
+                    {item.isOverdue && (
+                      <span className="wl-tag wl-tag--overloaded">Overdue</span>
+                    )}
+                    {!item.isOverdue && item.isDueSoon && (
+                      <span className="wl-tag wl-tag--heavy">Due soon</span>
+                    )}
+                  </div>
+                  <span className="wl-item__meta">{metaParts.join(' · ')}</span>
                 </div>
-                <span className="wl-item__meta">
-                  {item.kind === 'project_lead'
-                    ? `Project status: ${item.status.replace(/_/g, ' ')}`
-                    : `${item.projectTitle} · ${item.status.replace(/_/g, ' ')}`}
-                </span>
-              </div>
-              <div className="wl-item__right">
-                <strong>+{formatLoadPoints(item.points)} pts</strong>
-                <span className="wl-item__meta">
-                  {item.dueDate ? `Due ${formatManilaDate(item.dueDate)}` : 'No due date'}
-                </span>
-              </div>
-            </li>
-          ))}
+                <div className="wl-item__right">
+                  <strong>+{formatCapacityPercent(pct)}</strong>
+                  <span className="wl-item__meta">
+                    {item.dueDate ? `Due ${formatManilaDate(item.dueDate)}` : 'No due date'}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
       {hiddenTotal > 0 && (
         <p className="wl-hidden-note" role="note">
-          Also carrying{' '}
+          Includes{' '}
           {[
-            hiddenCounts?.projects ? `${hiddenCounts.projects} private/other-office project(s)` : '',
-            hiddenCounts?.tasks ? `${hiddenCounts.tasks} private/other-office task(s)` : '',
+            hiddenCounts?.projects ? `${hiddenCounts.projects} other-office project(s)` : '',
+            hiddenCounts?.tasks ? `${hiddenCounts.tasks} other-office task(s)` : '',
             hiddenCounts?.subtasks ? `${hiddenCounts.subtasks} subtask(s)` : '',
             hiddenCounts?.reviews ? `${hiddenCounts.reviews} review(s)` : '',
           ]
             .filter(Boolean)
             .join(', ')}{' '}
-          included in the total load score.
+          in total capacity.
         </p>
       )}
     </div>

@@ -25,6 +25,8 @@ import {
 import { Calendar, Clock, Sparkles } from "lucide-react";
 import type { UserProfile } from "../../../../types";
 import { useToast } from "../../../../components/ui/Toast";
+import { useConfirmation } from "../../../../components/ui/useConfirmation";
+import { readableUiError } from "../../../../shared/userFacingError";
 import { ProjectLifecycleLabel } from "../../presentation/projectPresentation";
 import {
   createMilestone,
@@ -61,11 +63,14 @@ export function ProjectPlanInspector({
   onSelectActivity,
 }: ProjectPlanInspectorProps) {
   const { toast } = useToast();
+  const confirmation = useConfirmation();
   const project = data.project;
   const locked = project.status === "archived" || !canManage;
   const ownerProfile = profiles.find((p) => p.id === project.ownerId);
 
   const [activeTab, setActiveTab] = useState<"activities" | "settings">("activities");
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [form, setForm] = useState({
     title: project.title,
     description: project.description,
@@ -105,43 +110,97 @@ export function ProjectPlanInspector({
 
   if (!isOpen) return null;
 
-  const saveProject = async () => {
-    const issue = scheduleRangeError(form.startDate, form.targetDate, project.startDate || '', project.targetDate || '');
-    if (issue) { toast(issue, 'error'); return; }
+  const runLocked = async (work: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
     try {
-      await updateProject(project.id, form, project.metadataVersion);
-      toast("Project plan settings updated.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not update the project settings.", "error");
+      await work();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
     }
   };
 
-  const addMilestone = async () => {
-    if (!newMilestone.trim()) return;
-    const issue = scheduledDateError(newDue, { latest: project.targetDate || '', label: 'Activity due date' });
-    if (issue) { toast(issue, 'error'); return; }
-    try {
-      await createMilestone(project.id, newMilestone.trim(), newDue || null);
-      setNewMilestone("");
-      setNewDue("");
-      toast("Activity added to plan.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not add the activity.", "error");
-    }
-  };
+  const saveProject = () =>
+    runLocked(async () => {
+      const issue = scheduleRangeError(form.startDate, form.targetDate, project.startDate || '', project.targetDate || '');
+      if (issue) { toast(issue, 'error'); return; }
+      try {
+        await updateProject(project.id, form, project.metadataVersion);
+        toast("Project plan settings updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not update the project settings.", "write"), "error");
+      }
+    });
 
-  const moveMilestone = async (index: number, direction: -1 | 1) => {
-    const destination = index + direction;
-    if (destination < 0 || destination >= data.milestones.length) return;
-    const ids = data.milestones.map((milestone) => milestone.id);
-    const [moved] = ids.splice(index, 1);
-    ids.splice(destination, 0, moved);
-    try {
-      await reorderMilestones(project.id, ids);
-      toast("Activity order updated.", "success");
-    } catch (error: any) {
-      toast(error?.message || "Could not reorder activities.", "error");
-    }
+  const addMilestone = () =>
+    runLocked(async () => {
+      if (!newMilestone.trim()) return;
+      const issue = scheduledDateError(newDue, { latest: project.targetDate || '', label: 'Activity due date' });
+      if (issue) { toast(issue, 'error'); return; }
+      try {
+        await createMilestone(project.id, newMilestone.trim(), newDue || null);
+        setNewMilestone("");
+        setNewDue("");
+        toast("Activity added to plan.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not add the activity.", "write"), "error");
+      }
+    });
+
+  const moveMilestone = (index: number, direction: -1 | 1) =>
+    runLocked(async () => {
+      const destination = index + direction;
+      if (destination < 0 || destination >= data.milestones.length) return;
+      const ids = data.milestones.map((milestone) => milestone.id);
+      const [moved] = ids.splice(index, 1);
+      ids.splice(destination, 0, moved);
+      try {
+        await reorderMilestones(project.id, ids);
+        toast("Activity order updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not reorder activities.", "write"), "error");
+      }
+    });
+
+  const handleUpdateMilestone = (milestoneId: string, patch: { title: string; dueDate: string | null }) =>
+    runLocked(async () => {
+      try {
+        await updateMilestone(milestoneId, patch);
+        toast("Delivery activity saved.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not save delivery activity.", "write"), "error");
+      }
+    });
+
+  const handleStatusChange = (milestoneId: string, status: MilestoneStatus) =>
+    runLocked(async () => {
+      try {
+        await setMilestoneManualStatus(milestoneId, status, "");
+        toast("Health status updated.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not update health status.", "write"), "error");
+      }
+    });
+
+  const handleDeleteMilestone = async (milestone: ProjectCommandData["milestones"][number]) => {
+    if (inFlight.current) return;
+    const accepted = await confirmation.confirm({
+      title: "Delete delivery activity?",
+      description: `Remove “${milestone.title}” from this project plan? This action cannot be undone.`,
+      actionLabel: "Delete activity",
+      danger: true,
+    });
+    if (!accepted) return;
+    await runLocked(async () => {
+      try {
+        await deleteMilestone(milestone.id);
+        toast("Delivery activity deleted.", "success");
+      } catch (error) {
+        toast(readableUiError(error, "Could not delete delivery activity.", "write"), "error");
+      }
+    });
   };
 
   return (
@@ -219,7 +278,7 @@ export function ProjectPlanInspector({
                     <Button
                       leftIcon={Add}
                       size="small"
-                      disabled={!newMilestone.trim()}
+                      disabled={busy || !newMilestone.trim()}
                       onClick={() => void addMilestone()}
                     >
                       Add activity
@@ -248,7 +307,7 @@ export function ProjectPlanInspector({
                           icon={MoveArrowUp}
                           kind="tertiary"
                           size="small"
-                          disabled={locked || index === 0}
+                          disabled={locked || busy || index === 0}
                           onClick={() => void moveMilestone(index, -1)}
                         />
                         <IconButton
@@ -256,7 +315,7 @@ export function ProjectPlanInspector({
                           icon={MoveArrowDown}
                           kind="tertiary"
                           size="small"
-                          disabled={locked || index === data.milestones.length - 1}
+                          disabled={locked || busy || index === data.milestones.length - 1}
                           onClick={() => void moveMilestone(index, 1)}
                         />
                       </div>
@@ -266,14 +325,12 @@ export function ProjectPlanInspector({
                         milestone={milestone}
                         projectTarget={project.targetDate || ''}
                         disabled={locked}
+                        busy={busy}
                         isSelected={isSelected}
                         onSelect={() => onSelectActivity?.(milestone.id)}
-                        onDelete={() =>
-                          deleteMilestone(milestone.id).catch((error) =>
-                            toast(error.message, "error"),
-                          )
-                        }
-                        onSaved={() => toast("Activity updated.", "success")}
+                        onDelete={() => void handleDeleteMilestone(milestone)}
+                        onUpdate={(patch) => handleUpdateMilestone(milestone.id, patch)}
+                        onStatusChange={(status) => handleStatusChange(milestone.id, status)}
                       />
                     </div>
                   </div>
@@ -469,10 +526,10 @@ export function ProjectPlanInspector({
                 <div className="pt-2">
                   <Button
                     leftIcon={Update}
-                    disabled={!form.title.trim()}
+                    disabled={busy || !form.title.trim()}
                     onClick={() => void saveProject()}
                   >
-                    Save project settings
+                    {busy ? "Saving…" : "Save project settings"}
                   </Button>
                 </div>
               </div>
@@ -480,6 +537,7 @@ export function ProjectPlanInspector({
           </div>
         )}
       </div>
+      {confirmation.dialog}
     </aside>
   );
 }
@@ -505,18 +563,22 @@ function ActivityInspectorCard({
   milestone,
   projectTarget,
   disabled,
+  busy,
   isSelected,
   onSelect,
   onDelete,
-  onSaved,
+  onUpdate,
+  onStatusChange,
 }: {
   milestone: ProjectCommandData["milestones"][number];
   projectTarget: string;
   disabled: boolean;
+  busy: boolean;
   isSelected?: boolean;
   onSelect?: () => void;
   onDelete: () => void;
-  onSaved: () => void;
+  onUpdate: (patch: { title: string; dueDate: string | null }) => Promise<void>;
+  onStatusChange: (status: MilestoneStatus) => Promise<void>;
 }) {
   const [title, setTitle] = useState(milestone.title);
   const [dueDate, setDueDate] = useState(milestone.dueDate || "");
@@ -535,10 +597,10 @@ function ActivityInspectorCard({
 
   const { toast } = useToast();
   const save = async () => {
+    if (busy || !title.trim()) return;
     const issue = scheduledDateError(dueDate, { original: milestone.dueDate || '', latest: projectTarget, label: 'Activity due date' });
     if (issue) { toast(issue, 'error'); return; }
-    await updateMilestone(milestone.id, { title, dueDate: dueDate || null });
-    onSaved();
+    await onUpdate({ title: title.trim(), dueDate: dueDate || null });
   };
 
   const getStatusBadge = (status?: string) => {
@@ -608,7 +670,7 @@ function ActivityInspectorCard({
         <div className="mt-3 space-y-2.5 border-t border-neutral-100 pt-2.5">
           <Field label="Activity Title">
             <input
-              disabled={disabled}
+              disabled={disabled || busy}
               maxLength={INPUT_LIMITS.TITLE}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
@@ -620,7 +682,7 @@ function ActivityInspectorCard({
           <div className="grid grid-cols-2 gap-2">
             <Field label="Target Date">
               <DateInput
-                disabled={disabled}
+                disabled={disabled || busy}
                 min={calendarMinDate(milestone.dueDate || '')} max={projectTarget || undefined}
                 value={dueDate}
                 onChange={(event) => setDueDate(event.target.value)}
@@ -630,14 +692,10 @@ function ActivityInspectorCard({
 
             <Field label="Health Status">
               <select
-                disabled={disabled}
+                disabled={disabled || busy}
                 value={milestone.manualStatus || "auto"}
                 onChange={(event) =>
-                  void setMilestoneManualStatus(
-                    milestone.id,
-                    event.target.value as MilestoneStatus,
-                    "",
-                  )
+                  void onStatusChange(event.target.value as MilestoneStatus)
                 }
                 className="eflow-control text-xs"
               >
@@ -657,14 +715,16 @@ function ActivityInspectorCard({
                 icon={Delete}
                 kind="tertiary"
                 size="small"
+                disabled={busy}
                 onClick={onDelete}
               />
               <Button
                 leftIcon={Update}
                 size="small"
+                disabled={busy || !title.trim()}
                 onClick={() => void save()}
               >
-                Save changes
+                {busy ? "Saving…" : "Save changes"}
               </Button>
             </div>
           )}

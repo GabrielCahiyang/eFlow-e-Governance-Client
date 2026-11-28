@@ -1,8 +1,9 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, Upload, X } from "lucide-react";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { Modal, ModalButton } from "../../../components/ui/Modal";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
+import { useToast } from "../../../components/ui/Toast";
 import { useAuth } from "../../../contexts/AuthContext";
 import { getPhilippineCalendarDate, historicalDateError } from "../../../shared/calendarDates";
 import { attachmentError } from "../../../shared/fileValidation";
@@ -31,6 +32,7 @@ export function AssignmentReceiptDialog({
   onClose,
 }: AssignmentReceiptDialogProps) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const actor = user?.id ?? "";
   const isOfficeCash = assignment.sourceKind === "office_petty_cash";
   const today = getPhilippineCalendarDate();
@@ -57,6 +59,20 @@ export function AssignmentReceiptDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [receiptRecorded, setReceiptRecorded] = useState(false);
+  const inFlight = useRef(false);
+  const recordedReceiptId = useRef<string | null>(null);
+
+  useEffect(() => {
+    recordedReceiptId.current = null;
+    setReceiptRecorded(false);
+  }, [assignment.id]);
+
+  const handleClose = () => {
+    recordedReceiptId.current = null;
+    setReceiptRecorded(false);
+    onClose();
+  };
 
   const hasFundingLines = !isOfficeCash && assignment.fundingLines.length > 0;
 
@@ -106,12 +122,14 @@ export function AssignmentReceiptDialog({
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || !actor) return;
-    if (validationError) {
-      setError(validationError);
-      return;
+    if (inFlight.current || busy || !actor) return;
+    if (!recordedReceiptId.current) {
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+      if (!file) return;
     }
-    if (!file) return;
 
     const numericAmount = Math.round(Number(amount) * 100) / 100;
     const parsedQty = Number(quantity);
@@ -131,21 +149,27 @@ export function AssignmentReceiptDialog({
         ]
       : undefined;
 
+    const submitToAccounting = canSubmitDirectlyToAccounting && submitToAccountingNow;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      await recordAssignmentReceipt({
-        assignment,
-        actor,
-        vendor: vendor.trim(),
-        receiptNumber: receiptNumber.trim() || undefined,
-        receiptDate,
-        description: description.trim(),
-        amount: numericAmount,
-        items,
-        file,
-      });
-      if (canSubmitDirectlyToAccounting && submitToAccountingNow) {
+      if (!recordedReceiptId.current) {
+        const receiptId = await recordAssignmentReceipt({
+          assignment,
+          actor,
+          vendor: vendor.trim(),
+          receiptNumber: receiptNumber.trim() || undefined,
+          receiptDate,
+          description: description.trim(),
+          amount: numericAmount,
+          items,
+          file: file!,
+        });
+        recordedReceiptId.current = receiptId || "recorded";
+        setReceiptRecorded(true);
+      }
+      if (submitToAccounting) {
         await submitSubtaskCashClearance({
           taskId: assignment.taskId,
           subtaskId: assignment.subtaskId ?? null,
@@ -153,10 +177,24 @@ export function AssignmentReceiptDialog({
         });
       }
       await onSaved();
-      onClose();
+      toast(
+        submitToAccounting ? "Receipts submitted to Accounting." : "Receipt saved.",
+        "success",
+      );
+      handleClose();
     } catch (caught) {
-      setError(readableUiError(caught, "Could not save this receipt.", "write"));
+      const msg =
+        recordedReceiptId.current && submitToAccounting
+          ? readableUiError(
+              caught,
+              "Receipt saved, but submitting to Accounting failed. Retry to finish submitting.",
+              "write",
+            )
+          : readableUiError(caught, "Could not save this receipt.", "write");
+      setError(msg);
+      toast(msg, "error");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -166,6 +204,7 @@ export function AssignmentReceiptDialog({
     0,
     Math.round((assignment.unspentAmount - (Number.isFinite(enteredNum) ? enteredNum : 0)) * 100) / 100,
   );
+  const fieldsLocked = busy || receiptRecorded;
 
   return (
     <Modal
@@ -174,22 +213,24 @@ export function AssignmentReceiptDialog({
       description={`${workTitle} · ${assignment.sourceLabel}`}
       width="max-w-xl"
       preventClose={busy}
-      onClose={onClose}
+      onClose={handleClose}
       footer={
         <div className="flex items-center justify-end gap-2">
-          <ModalButton disabled={busy} onClick={onClose}>
+          <ModalButton disabled={busy} onClick={handleClose}>
             Cancel
           </ModalButton>
           <ModalButton
             variant="primary"
             onClick={() => void handleSubmit()}
-            disabled={busy || Boolean(validationError)}
+            disabled={busy || (!receiptRecorded && Boolean(validationError))}
           >
             {busy
               ? "Submitting…"
-              : canSubmitDirectlyToAccounting && submitToAccountingNow
-                ? "Submit to Accounting"
-                : "Save receipt"}
+              : receiptRecorded && canSubmitDirectlyToAccounting && submitToAccountingNow
+                ? "Retry submit to Accounting"
+                : canSubmitDirectlyToAccounting && submitToAccountingNow
+                  ? "Submit to Accounting"
+                  : "Save receipt"}
           </ModalButton>
         </div>
       }
@@ -233,7 +274,7 @@ export function AssignmentReceiptDialog({
               type="text"
               required
               maxLength={200}
-              disabled={busy}
+              disabled={fieldsLocked}
               value={vendor}
               onChange={(e) => setVendor(e.target.value)}
               placeholder="e.g. National Book Store"
@@ -247,7 +288,7 @@ export function AssignmentReceiptDialog({
               type="text"
               required={isOfficeCash}
               maxLength={100}
-              disabled={busy}
+              disabled={fieldsLocked}
               value={receiptNumber}
               onChange={(e) => setReceiptNumber(e.target.value)}
               placeholder="e.g. OR-00142"
@@ -261,7 +302,7 @@ export function AssignmentReceiptDialog({
               type="date"
               required
               max={today}
-              disabled={busy}
+              disabled={fieldsLocked}
               value={receiptDate}
               onChange={(e) => setReceiptDate(e.target.value)}
               className="h-9 rounded-lg border border-border bg-background px-3 text-[12.5px]"
@@ -275,7 +316,7 @@ export function AssignmentReceiptDialog({
               value={amount}
               min={0.01}
               max={maxAllowed}
-              disabled={busy}
+              disabled={fieldsLocked}
               onValueChange={(raw) => {
                 setAmount(raw);
                 setError("");
@@ -291,7 +332,7 @@ export function AssignmentReceiptDialog({
             type="text"
             required
             maxLength={300}
-            disabled={busy}
+            disabled={fieldsLocked}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="e.g. Bond paper, ink cartridge, transport fare"
@@ -312,7 +353,7 @@ export function AssignmentReceiptDialog({
               ) : (
                 <select
                   value={allocationLineId}
-                  disabled={busy}
+                  disabled={fieldsLocked}
                   onChange={(e) => setAllocationLineId(e.target.value)}
                   className="h-9 rounded-lg border border-border bg-background px-2.5 text-[12px]"
                 >
@@ -330,7 +371,7 @@ export function AssignmentReceiptDialog({
                 type="number"
                 min="0.001"
                 step="any"
-                disabled={busy}
+                disabled={fieldsLocked}
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
                 className="h-9 rounded-lg border border-border bg-background px-3 text-[12.5px]"
@@ -341,7 +382,7 @@ export function AssignmentReceiptDialog({
               <input
                 type="text"
                 maxLength={40}
-                disabled={busy}
+                disabled={fieldsLocked}
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 placeholder="pcs, lot, box"
@@ -366,7 +407,7 @@ export function AssignmentReceiptDialog({
               <input
                 aria-label="Receipt photo or PDF"
                 type="file"
-                disabled={busy}
+                disabled={fieldsLocked}
                 accept="image/jpeg,image/png,image/webp,application/pdf"
                 onChange={(e) => {
                   setFile(e.target.files?.[0]);
@@ -374,7 +415,7 @@ export function AssignmentReceiptDialog({
                 }}
                 className="w-[180px] text-[11.5px]"
               />
-              {file && !busy && (
+              {file && !fieldsLocked && (
                 <button
                   type="button"
                   aria-label="Remove selected file"

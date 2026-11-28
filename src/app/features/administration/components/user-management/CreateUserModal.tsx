@@ -9,7 +9,6 @@ import {
 import { FeedbackState } from "../../../../components/ui/FeedbackState";
 import { Modal, ModalButton } from "../../../../components/ui/Modal";
 import { useToast } from "../../../../components/ui/Toast";
-import { ActionBlockerGroup } from "../../../../components/ui/action-blockers";
 import { INPUT_LIMITS } from "../../../../shared/inputLimits";
 import type { Organization, UserProfile } from "../../../../types";
 import {
@@ -166,14 +165,14 @@ export function CreateUserModal({
     ? "You cannot assign this role."
     : "";
   const liveSkillsIssue = mode === 'ledipo_create' ? accountSkillsError(skills) : '';
-  const submitBlockers = [
-    orgUnavailableIssue,
-    liveFullNameIssue,
-    liveEmailIssue,
-    liveRoleIssue,
-    leadershipConflict,
-    liveSkillsIssue,
-  ].filter(Boolean);
+  const hasSubmitIssues = Boolean(
+    orgUnavailableIssue ||
+      liveFullNameIssue ||
+      liveEmailIssue ||
+      liveRoleIssue ||
+      leadershipConflict ||
+      liveSkillsIssue,
+  );
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -244,20 +243,14 @@ export function CreateUserModal({
           <ModalButton disabled={saving} onClick={close}>
             Cancel
           </ModalButton>
-          <ActionBlockerGroup
-            actionLabel="Send activation email"
-            blockers={submitBlockers}
-            busy={saving}
+          <ModalButton
+            variant="primary"
+            onClick={handleSubmit}
+            pending={saving}
+            disabled={hasSubmitIssues}
           >
-            <ModalButton
-              variant="primary"
-              onClick={handleSubmit}
-              pending={saving}
-              disabled={submitBlockers.length > 0}
-            >
-              {saving ? "Saving invitation…" : "Send activation email"}
-            </ModalButton>
-          </ActionBlockerGroup>
+            {saving ? "Saving invitation…" : "Send activation email"}
+          </ModalButton>
         </>
       }
     >

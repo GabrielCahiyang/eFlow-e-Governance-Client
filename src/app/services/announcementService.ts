@@ -224,23 +224,26 @@ export async function deleteAnnouncement(id: string): Promise<void> {
 // ─── Recipient-side (Announcement Center) ────────────────────────
 export async function fetchMyAnnouncements(userId: string): Promise<AnnouncementForUser[]> {
   // 1. Fetch user's recipient records + joined announcements
-  const { data: recipientData } = await supabase
+  const { data: recipientData, error: recipientError } = await supabase
     .from('announcement_recipients')
     .select('read_at, announcement_id, announcement:announcements(*)')
     .eq('user_id', userId);
+  if (recipientError) throw new Error(recipientError.message);
 
   // 2. Fetch all published announcements directly so no published broadcast is missed
-  const { data: publishedAnnouncements } = await supabase
+  const { data: publishedAnnouncements, error: publishedError } = await supabase
     .from('announcements')
     .select('*')
     .eq('status', 'published');
+  if (publishedError) throw new Error(publishedError.message);
 
   // 3. Fetch recipient profile for org matching
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select('org_id')
     .eq('id', userId)
     .maybeSingle();
+  if (profileError) throw new Error(profileError.message);
   const userOrgId = profile?.org_id;
 
   const recipientMap = new Map<string, number | undefined>();
@@ -322,7 +325,11 @@ export async function fetchMyAnnouncements(userId: string): Promise<Announcement
   return list.sort((x, y) => (y.publishedAt || 0) - (x.publishedAt || 0));
 }
 
-export function subscribeToMyAnnouncements(userId: string, callback: (a: AnnouncementForUser[]) => void): () => void {
+export function subscribeToMyAnnouncements(
+  userId: string,
+  callback: (a: AnnouncementForUser[]) => void,
+  onError?: (error: unknown) => void,
+): () => void {
   const scope = buildQueryScopeKey({ userId });
   const cached = readCachedQuery<AnnouncementForUser[]>('announcements', scope);
   if (cached.hit && cached.data) callback(cached.data);
@@ -337,7 +344,9 @@ export function subscribeToMyAnnouncements(userId: string, callback: (a: Announc
       ttlMs: 30_000,
       forceRefresh,
       fetcher: () => fetchMyAnnouncements(userId),
-    }).then(callback);
+    }).then(callback, (error) => {
+      onError?.(error);
+    });
   };
   load(false);
   const channelId = `my-announcements-${userId}-${Math.random().toString(36).slice(2)}`;
@@ -350,11 +359,12 @@ export function subscribeToMyAnnouncements(userId: string, callback: (a: Announc
 }
 
 export async function markAnnouncementRead(userId: string, announcementId: string): Promise<void> {
-  await supabase
+  const { error } = await supabase
     .from('announcement_recipients')
     .update({ read_at: new Date().toISOString() })
     .eq('user_id', userId)
     .eq('announcement_id', announcementId);
+  if (error) throw new Error(error.message);
   invalidateQueryDomain('announcements');
   invalidateQueryDomain('personal-feed');
 }

@@ -3,7 +3,6 @@ import { CheckCircle2, RotateCcw, Upload } from "lucide-react";
 import { Button } from "../../../../components/ui/button";
 import { BoundedTextarea } from "../../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../../components/ui/FieldValidationTooltip";
-import { ActionBlockerGroup } from "../../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../../components/ui/workspace/WorkspaceTooltip";
 import { attachmentError, EVIDENCE_ACCEPT } from "../../../../shared/fileValidation";
 import { INPUT_LIMITS, textLengthError } from "../../../../shared/inputLimits";
@@ -68,14 +67,7 @@ export function SubmitForReviewModal({
   const noteError = noteEmpty ? "Enter a completion note summarizing what was finished." : "";
   const visibleNoteError = noteTouched ? noteError : "";
 
-  const submitBlockers = [
-    !subtasksReady
-      ? `Complete the remaining ${remainingSubtasks} subtask${remainingSubtasks === 1 ? "" : "s"} before submitting.`
-      : "",
-    noteEmpty ? "Enter a completion note before submitting for review." : "",
-    fileError,
-  ].filter(Boolean);
-  const submitDisabled = submitting || submitBlockers.length > 0;
+  const submitDisabled = submitting || !subtasksReady || noteEmpty || Boolean(fileError);
 
   return (
     <TaskBoardDialog
@@ -87,24 +79,17 @@ export function SubmitForReviewModal({
       footer={(
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose} variant="outline">Cancel</Button>
-          <ActionBlockerGroup
-            actionLabel="Submit for Review"
-            blockers={submitBlockers}
-            busy={submitting}
-            size="md"
+          <Button
+            type="button"
+            disabled={submitDisabled}
+            onClick={() => {
+              setNoteTouched(true);
+              if (submitDisabled) return;
+              onSubmit();
+            }}
           >
-            <Button
-              type="button"
-              disabled={submitDisabled}
-              onClick={() => {
-                setNoteTouched(true);
-                if (submitDisabled) return;
-                onSubmit();
-              }}
-            >
-              {submitting ? "Submitting..." : "Submit for Review"}
-            </Button>
-          </ActionBlockerGroup>
+            {submitting ? "Submitting..." : "Submit for Review"}
+          </Button>
         </div>
       )}
     >
@@ -298,31 +283,24 @@ export function UndoCompletedModal({
       footer={(
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose} variant="outline">Cancel</Button>
-          <ActionBlockerGroup
-            actionLabel="Undo completion"
-            blockers={isDisabled ? reasonError : []}
-            busy={saving}
-            size="md"
+          <WorkspaceTooltip
+            content="Reopens this completed task back to In Progress and notifies the assigned team."
+            disabled={isDisabled}
           >
-            <WorkspaceTooltip
-              content="Reopens this completed task back to In Progress and notifies the assigned team."
+            <Button
+              type="button"
+              className="bg-[#b65b08] hover:bg-[#8f4706]"
               disabled={isDisabled}
+              onClick={() => {
+                setReasonTouched(true);
+                if (isDisabled) return;
+                onSubmit();
+              }}
             >
-              <Button
-                type="button"
-                className="bg-[#b65b08] hover:bg-[#8f4706]"
-                disabled={isDisabled}
-                onClick={() => {
-                  setReasonTouched(true);
-                  if (isDisabled) return;
-                  onSubmit();
-                }}
-              >
-                <RotateCcw />
-                {saving ? "Reopening..." : "Undo completion"}
-              </Button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+              <RotateCcw />
+              {saving ? "Reopening..." : "Undo completion"}
+            </Button>
+          </WorkspaceTooltip>
         </div>
       )}
     >

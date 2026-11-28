@@ -1,7 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Button} from '@vibe/core';
-import {Clock3} from 'lucide-react';
-import {ActionBlockerGroup} from '../../../components/ui/action-blockers';
+import {Clock3,Play,RotateCcw} from 'lucide-react';
 import {useAuth} from '../../../contexts/AuthContext';
 import {submitProgressUpdate,subscribeToProgressUpdates} from '../../../services/taskDiscussionService';
 import {getTaskSubmissionReadiness,isTaskLead,submitTaskForReview,type Task} from '../../tasks';
@@ -41,18 +40,35 @@ export function InspectorExecution({task,subtasks,canStart,canResume,canSubmit,c
   {startBlockedReason&&!pendingDependencies&&<p role="status" className="work-state-message">{startBlockedReason}</p>}
   {!hideClearancePanel&&typeof WorkFinancialClearancePanel==='function'&&<WorkFinancialClearancePanel root={task.id} readOnly={isProjectOnHold||!editable} onSaved={()=>{onChanged?.();}}/>}
   {projectWork&&!waitingToStart&&user?.id&&typeof SubitemLeadReview==='function'&&<SubitemLeadReview key={`${user.id}:${task.id}`} root={task.id} node={null} actor={user.id} status={task.status} initialBlocker={blocker} currentProgress={task.percentComplete} readOnly={isProjectOnHold||!editable} pending={busy||progressPending||!!progressError} blocked={pendingDependencies?'Wait for prerequisite task approval before submitting work.':undefined} reviewerName={task.assigneeName} onChanged={async()=>{onChanged?.();}}/>}
-  {progressError?<div role="alert"><p>Could not refresh work updates. {progress.confirmed?'The last confirmed blocker is still shown.':'Blocker status could not be verified.'} {progressError}</p><button type="button" onClick={()=>setRetry(value=>value+1)}>Retry work updates</button></div>:progressPending&&!(waitingToStart&&!(canStart||canResume))&&<p role="status">Checking work updates…</p>}
-  {task.rejectionNote&&task.status==='changes_requested'&&<div className="work-state-message"><strong>Requested changes</strong><p>{task.rejectionNote}</p></div>}
-  {steps.length>0&&<div className="work-state-message"><strong>{completedSteps} of {steps.length} steps complete</strong><span>{task.status==='completed'?'Task approved':task.status==='for_review'?'Final review in progress':readiness.ready?'Ready for final review':'Finish the remaining steps before final submission.'}</span></div>}
+  {progressError?<div role="alert"><p>Could not refresh work updates. {progress.confirmed?'The last confirmed blocker is still shown.':'Blocker status could not be verified.'} {progressError}</p><button type="button" onClick={()=>setRetry(value=>value+1)}>Retry work updates</button></div>:progressPending&&!waitingToStart&&<p role="status">Checking work updates…</p>}
+  {task.rejectionNote&&task.status==='changes_requested'&&!(!isProjectOnHold&&canResume)&&<div className="work-state-message"><strong>Requested changes</strong><p>{task.rejectionNote}</p></div>}
+  {steps.length>0&&task.status!=='todo'&&<div className="work-state-message"><strong>{completedSteps} of {steps.length} steps complete</strong><span>{task.status==='completed'?'Task approved':task.status==='for_review'?'Final review in progress':readiness.ready?'Ready for final review':'Finish the remaining steps before final submission.'}</span></div>}
   {!isProjectOnHold&&waitingToStart&&(canStart||canResume)&&(
-   <ActionBlockerGroup
-    actionLabel={canResume?'Resume work':'Start work'}
-    blockers={progressError?`Work updates could not be refreshed: ${progressError}`:[]}
-    busy={busy||progressPending}
-    onRefresh={()=>setRetry(value=>value+1)}
-   >
-    <Button disabled={busy||progressPending||!!progressError} onClick={onStart}>{busy?'Starting.':canResume?'Resume work':'Start work'}</Button>
-   </ActionBlockerGroup>
+   <div className={`task-start-banner${canResume?' task-start-banner--rework':''}`}>
+    <div className="task-start-banner__lead">
+     <span className="task-start-banner__icon" aria-hidden="true">
+      {canResume?<RotateCcw size={16}/>:<Play size={16}/>}
+     </span>
+     <div className="task-start-banner__copy">
+      <strong>{canResume?'Changes requested':'Ready to start work'}</strong>
+      <p>
+       {canResume
+        ?task.rejectionNote||'Review the requested changes and resume work when ready.'
+        :steps.length>0
+         ?`${steps.length} subtask${steps.length===1?'':'s'} already prepared. Start this task to unlock execution and share subtasks with the project team.`
+         :'Start this task to add subtasks, log progress updates, and submit work for review.'}
+      </p>
+     </div>
+    </div>
+    <div className="task-start-banner__action">
+     <Button size="small" disabled={busy||(task.status!=='todo'&&(progressPending||!!progressError))} onClick={onStart}>
+      <span className="task-start-btn-label">
+       {canResume?<RotateCcw size={14} aria-hidden="true"/>:<Play size={14} aria-hidden="true"/>}
+       <span>{busy?'Starting…':canResume?'Resume work':'Start work'}</span>
+      </span>
+     </Button>
+    </div>
+   </div>
   )}
   {!isProjectOnHold&&waitingToStart&&!(canStart||canResume)&&!pendingDependencies&&!startBlockedReason&&(
    <div role="status" className="work-state-message">

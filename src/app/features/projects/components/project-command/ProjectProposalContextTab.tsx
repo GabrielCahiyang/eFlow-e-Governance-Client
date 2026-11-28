@@ -197,6 +197,10 @@ export function ProjectProposalContextTab({
   const reviewOrganization =
     eligibleReviewOrganizations.find((p) => p.orgId === actingOrgId) ||
     eligibleReviewOrganizations[0];
+  const reviewOrganizationName =
+    (reviewOrganization &&
+      organizations.find((o) => o.id === reviewOrganization.orgId)?.name) ||
+    "your office";
 
   const currentOrganizationApproval = state.approvals.find(
     (approval) =>
@@ -458,7 +462,7 @@ export function ProjectProposalContextTab({
               </div>
               <p className="text-xs text-neutral-600">
                 You are authorized to record a formal approval or request revisions on behalf of{" "}
-                <strong className="text-neutral-800">{reviewOrganization?.orgId}</strong>.
+                <strong className="text-neutral-800">{reviewOrganizationName}</strong>.
               </p>
 
               {changeFormOpen ? (
@@ -466,9 +470,10 @@ export function ProjectProposalContextTab({
                   <textarea
                     maxLength={INPUT_LIMITS.REASON}
                     value={changeReason}
+                    disabled={busy}
                     onChange={(e) => setChangeReason(e.target.value)}
                     placeholder="Describe specific changes or clarifications required before signing off…"
-                    className="h-24 w-full rounded-xl border border-neutral-300 p-3 text-xs focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20"
+                    className="h-24 w-full rounded-xl border border-neutral-300 p-3 text-xs focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
                   />
                   <div className="flex justify-end">
                     <FieldLengthHint length={changeReason.length} max={INPUT_LIMITS.REASON} />
@@ -484,8 +489,9 @@ export function ProjectProposalContextTab({
                     </button>
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={() => setChangeFormOpen(false)}
-                      className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 text-xs font-semibold cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -504,8 +510,9 @@ export function ProjectProposalContextTab({
                   </button>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => setChangeFormOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                   >
                     <AlertTriangle size={14} className="text-amber-500" />
                     <span>Request Changes</span>

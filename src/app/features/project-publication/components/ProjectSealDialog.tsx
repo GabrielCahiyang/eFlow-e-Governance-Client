@@ -10,8 +10,9 @@ import {
 } from "lucide-react";
 import { BoundedTextarea } from "../../../components/ui/BoundedInput";
 import { Modal } from "../../../components/ui/Modal";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { Button } from "../../../components/ui/button";
+import { useToast, type ToastType } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import {
   approveSeal,
@@ -34,10 +35,13 @@ export function ProjectSealDialog({
   title: string;
   onClose: () => void;
 }) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [seal, setSeal] = useState<ProjectSeal | null>(null),
     [config, setConfig] = useState<SealConfiguration | null>(null);
   const [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
+    [busyAction, setBusyAction] = useState<string | null>(null),
     [error, setError] = useState(""),
     [reviewed, setReviewed] = useState(false),
     [correction, setCorrection] = useState(""),
@@ -52,19 +56,22 @@ export function ProjectSealDialog({
   // closing the dialog.
   const reloadConfig = useCallback(async () => {
     setBusy(true);
+    setBusyAction("config");
     try {
       setConfig(await loadSealConfiguration());
       setError("");
     } catch (e) {
-      setError(
+      const message =
         e instanceof Error && e.message
           ? e.message
-          : "The publication server is unavailable. Try again shortly.",
-      );
+          : "The publication server is unavailable. Try again shortly.";
+      setError(message);
+      toast(message, "error");
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
-  }, []);
+  }, [toast]);
   useEffect(() => {
     let active = true;
     Promise.allSettled([loadSealStatus(projectId), loadSealConfiguration()])
@@ -114,18 +121,43 @@ export function ProjectSealDialog({
       clearInterval(timer);
     };
   }, [projectId, seal?.state]);
-  const act = async (action: () => Promise<unknown>) => {
+  const act = async (
+    action: () => Promise<unknown>,
+    successMessage: string,
+    options?: { actionKey?: string; toastType?: ToastType },
+  ) => {
+    if (busy) return;
     setBusy(true);
+    setBusyAction(options?.actionKey ?? "action");
     setError("");
     try {
       await action();
       await refresh();
       setReviewed(false);
+      toast(successMessage, options?.toastType ?? "success");
     } catch (e) {
-      setError(readableUiError(e, "Could not save publication.", 'write'));
+      const message = readableUiError(e, "Could not save publication.", "write");
+      setError(message);
+      toast(message, "error");
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
+  };
+  const handleDiscard = async (sealId: string) => {
+    if (busy) return;
+    const accepted = await confirmation.confirm({
+      title: "Discard publication preview?",
+      description:
+        "Discard this prepared preview and any uploaded publication copies? The archived project stays private.",
+      actionLabel: "Discard preview",
+      danger: true,
+    });
+    if (!accepted) return;
+    await act(() => discardSeal(sealId), "Publication preview discarded.", {
+      actionKey: "discard",
+      toastType: "info",
+    });
   };
   const ready = seal?.state === "review_ready",
     sealed = seal?.state === "confirmed",
@@ -142,42 +174,13 @@ export function ProjectSealDialog({
     !reviewed ||
     !config?.worker_enabled ||
     (config.mode === "live" && !config.configured);
-  const publishTip = busy
-    ? ""
-    : !config?.worker_enabled
-      ? "Publishing service is unavailable right now. Ask your administrator to restore publishing."
-      : config.mode === "live" && !config.configured
-        ? "Live blockchain publishing is not configured yet."
-        : !reviewed
-          ? "Check the review confirmation box above before publishing."
-          : config.mode === "simulation"
-            ? "Runs a simulation of the prepared publication record without writing to the live chain."
-            : "Publishes this reviewed record publicly and permanently locks this project version on Polygon Amoy. This cannot be undone.";
   const prepareDisabled = busy || !config?.worker_enabled;
-  const prepareTip = busy
-    ? ""
-    : !config?.worker_enabled
-      ? "Publishing service is unavailable right now. Check status again or contact your administrator."
-      : "";
   const retryDisabled =
     busy || (needsConsent && !reviewed) || !config?.worker_enabled;
-  const retryTip = busy
-    ? ""
-    : !config?.worker_enabled
-      ? "Publishing service is unavailable right now."
-      : needsConsent && !reviewed
-        ? "Check the review confirmation box above before retrying publication."
-        : "";
   const correctionDisabled =
     busy || !config?.worker_enabled || Boolean(correctionError);
-  const correctionTip = busy
-    ? ""
-    : !config?.worker_enabled
-      ? "Publishing service is unavailable right now."
-      : correctionError
-        ? correctionError
-        : "";
   return (
+    <>
     <Modal
       isOpen
       title="Seal project on blockchain"
@@ -197,25 +200,25 @@ export function ProjectSealDialog({
               Close
             </Button>
             {ready && (
-              <ActionBlockerGroup
-                actionLabel={
-                  config?.mode === "simulation"
-                    ? "Run simulation"
-                    : "Publish and seal"
+              <Button
+                disabled={publishDisabled}
+                onClick={() =>
+                  void act(
+                    () => approveSeal(seal),
+                    config?.mode === "simulation"
+                      ? "Publication simulation started."
+                      : "Publication submitted for sealing.",
+                    { actionKey: "publish" },
+                  )
                 }
-                blockers={publishDisabled ? publishTip : []}
-                busy={busy}
               >
-                <Button
-                  disabled={publishDisabled}
-                  onClick={() => void act(() => approveSeal(seal))}
-                >
-                  <ShieldCheck size={16} />
-                  {config?.mode === "simulation"
+                <ShieldCheck size={16} />
+                {busy && busyAction === "publish"
+                  ? "Working…"
+                  : config?.mode === "simulation"
                     ? "Run simulation"
                     : "Publish and seal"}
-                </Button>
-              </ActionBlockerGroup>
+              </Button>
             )}
           </div>
         </div>
@@ -246,7 +249,7 @@ export function ProjectSealDialog({
                 disabled={busy}
                 onClick={() => void reloadConfig()}
               >
-                Check again
+                {busy && busyAction === "config" ? "Working…" : "Check again"}
               </Button>
             </div>
           )}
@@ -304,18 +307,20 @@ export function ProjectSealDialog({
                 After approval, this version is locked. Later corrections keep
                 the original certificate.
               </p>
-              <ActionBlockerGroup
-                actionLabel="Prepare project preview"
-                blockers={prepareDisabled ? prepareTip : []}
-                busy={busy}
+              <Button
+                disabled={prepareDisabled}
+                onClick={() =>
+                  void act(
+                    () => prepareSeal(projectId),
+                    "Publication preview prepared.",
+                    { actionKey: "prepare" },
+                  )
+                }
               >
-                <Button
-                  disabled={prepareDisabled}
-                  onClick={() => void act(() => prepareSeal(projectId))}
-                >
-                  Prepare project preview
-                </Button>
-              </ActionBlockerGroup>
+                {busy && busyAction === "prepare"
+                  ? "Working…"
+                  : "Prepare project preview"}
+              </Button>
             </div>
           )}
           {seal?.manifest && (
@@ -335,6 +340,7 @@ export function ProjectSealDialog({
                 <input
                   type="checkbox"
                   checked={reviewed}
+                  disabled={busy}
                   onChange={(e) => setReviewed(e.target.checked)}
                 />
                 <span>
@@ -343,43 +349,43 @@ export function ProjectSealDialog({
                 </span>
               </label>
               {ready && (
-                <ActionBlockerGroup
-                  actionLabel="Discard preview"
-                  blockers={[]}
-                  busy={busy}
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void handleDiscard(seal.id)}
                 >
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void act(() => discardSeal(seal.id))}
-                  >
-                    Discard preview
-                  </Button>
-                </ActionBlockerGroup>
+                  {busy && busyAction === "discard"
+                    ? "Working…"
+                    : "Discard preview"}
+                </Button>
               )}
             </div>
           )}
           {seal?.state === "failed" && (
             <>
-              <ActionBlockerGroup
-                actionLabel="Retry saved publication"
-                blockers={retryDisabled ? retryTip : []}
-                busy={busy}
+              <Button
+                disabled={retryDisabled}
+                onClick={() =>
+                  void act(
+                    () => retrySeal(seal.id),
+                    "Publication retry started.",
+                    { actionKey: "retry" },
+                  )
+                }
               >
-                <Button
-                  disabled={retryDisabled}
-                  onClick={() => void act(() => retrySeal(seal.id))}
-                >
-                  Retry saved publication
-                </Button>
-              </ActionBlockerGroup>
+                {busy && busyAction === "retry"
+                  ? "Working…"
+                  : "Retry saved publication"}
+              </Button>
               {!seal.approved_at && (
                 <Button
                   variant="ghost"
                   disabled={busy}
-                  onClick={() => void act(() => discardSeal(seal.id))}
+                  onClick={() => void handleDiscard(seal.id)}
                 >
-                  Discard preview
+                  {busy && busyAction === "discard"
+                    ? "Working…"
+                    : "Discard preview"}
                 </Button>
               )}
               {seal.archive_uri && (
@@ -439,30 +445,32 @@ export function ProjectSealDialog({
                   rows={3}
                 />
               </div>
-              <ActionBlockerGroup
-                actionLabel="Prepare linked correction"
-                blockers={correctionDisabled ? correctionTip : []}
-                busy={busy}
-              >
-                <Button
-                  disabled={correctionDisabled}
-                  onClick={() => {
-                    setCorrectionTouched(true);
-                    if (correctionError) return;
-                    void act(async () => {
+              <Button
+                disabled={correctionDisabled}
+                onClick={() => {
+                  setCorrectionTouched(true);
+                  if (correctionError) return;
+                  void act(
+                    async () => {
                       await prepareSeal(projectId, correction.trim());
                       setCorrection("");
                       setCorrectionTouched(false);
-                    });
-                  }}
-                >
-                  Prepare linked correction
-                </Button>
-              </ActionBlockerGroup>
+                    },
+                    "Linked correction preview prepared.",
+                    { actionKey: "correction" },
+                  );
+                }}
+              >
+                {busy && busyAction === "correction"
+                  ? "Working…"
+                  : "Prepare linked correction"}
+              </Button>
             </section>
           )}
         </>
       )}
     </Modal>
+    {confirmation.dialog}
+    </>
   );
 }

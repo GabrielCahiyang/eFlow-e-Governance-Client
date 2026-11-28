@@ -3,13 +3,14 @@ import { UserPlus, Mail, AlertTriangle } from 'lucide-react';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { Modal, ModalButton } from '../../../components/ui/Modal';
 import { FormField, SelectInput } from '../../../components/ui/FormField';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
+import { useToast } from '../../../components/ui/Toast';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import { inviteOfficePerson } from '../services/officePeople';
 import type { OfficeIdentity } from '../types';
 
 export function OfficePeopleDialog({ office, onClose, onSaved }: { office: OfficeIdentity; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { toast } = useToast();
   const [email, setEmail] = useState(''), [emailTouched, setEmailTouched] = useState(false), [role, setRole] = useState<'representative' | 'employee'>('employee'), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState('');
   const request = useRef(crypto.randomUUID()), pending = useRef(false), attempted = useRef(false);
   useNavigationBlocker({ label: 'Sending project invitation', dirty: !!email && !done, pending: busy, pendingCheck: () => pending.current, onDiscard: onClose });
@@ -28,9 +29,22 @@ export function OfficePeopleDialog({ office, onClose, onSaved }: { office: Offic
     try {
       const receipt = await inviteOfficePerson(request.current, office.id, trimmedEmail, role);
       setDone(receipt.delivery_error ? 'Invitation saved. Email delivery failed; retry from the office’s invitation list.' : 'Invitation sent. Waiting for acceptance.');
-      await onSaved();
+      try {
+        await onSaved();
+        toast(
+          receipt.delivery_error
+            ? 'Invitation saved, but email delivery failed.'
+            : `Invitation sent to ${trimmedEmail}.`,
+          receipt.delivery_error ? 'warning' : 'success',
+        );
+      } catch {
+        toast('Invitation saved, but the office list could not refresh. Reload to verify.', 'warning');
+      }
     } catch (reason) {
-      setError((reason as Error).message);
+      attempted.current = false;
+      const msg = (reason as Error).message || 'Could not send invitation.';
+      setError(msg);
+      toast(msg, 'error');
       await onSaved().catch(() => {});
     } finally {
       pending.current = false; setBusy(false);
@@ -40,9 +54,7 @@ export function OfficePeopleDialog({ office, onClose, onSaved }: { office: Offic
     footer={<>
       <ModalButton disabled={busy} onClick={onClose}>{done ? 'Done' : 'Close'}</ModalButton>
       {!done && (
-        <ActionBlockerGroup actionLabel="Send invitation" blockers={emailError} busy={busy}>
-          <ModalButton variant="primary" pending={busy} disabled={sendDisabled} onClick={() => void send()}><Mail size={16} /> Send invitation</ModalButton>
-        </ActionBlockerGroup>
+        <ModalButton variant="primary" pending={busy} disabled={sendDisabled} onClick={() => void send()}><Mail size={16} /> Send invitation</ModalButton>
       )}
     </>}>
     {done ? <p role="status">{done}</p> : <div className="eflow-head-dialog-form">
@@ -57,14 +69,15 @@ export function OfficePeopleDialog({ office, onClose, onSaved }: { office: Offic
           error={visibleEmailError || undefined}
           onBlur={() => setEmailTouched(true)}
           onChange={event => {
+            request.current = crypto.randomUUID();
             setEmail(event.target.value);
             if (!emailTouched) setEmailTouched(true);
           }}
         />
       </FormField>
-      <FormField label="Invite as"><SelectInput value={role} disabled={busy || attempted.current} onChange={event => setRole(event.target.value as typeof role)} options={[{ value: 'employee', label: 'Office employee' }, { value: 'representative', label: 'Office representative / Head' }]} /></FormField>
+      <FormField label="Invite as"><SelectInput value={role} disabled={busy || attempted.current} onChange={event => { request.current = crypto.randomUUID(); setRole(event.target.value as typeof role); }} options={[{ value: 'employee', label: 'Office employee' }, { value: 'representative', label: 'Office representative / Head' }]} /></FormField>
       <p className="po-project-person-note"><UserPlus size={16} />Both can join assigned work. The lead Office’s Head manages invitations and staffing.</p><p className="po-help">Project access ends at completion or archive. Their permanent account role and Office stay unchanged.</p>
     </div>}
-    {error && <p role="alert"><AlertTriangle size={16} />{error} Your request is retained; retry uses the same invitation.</p>}
+    {error && !done && <p role="alert"><AlertTriangle size={16} />{error}</p>}
   </Modal>;
 }

@@ -2,7 +2,6 @@ import * as Carbon from "@carbon/icons-react";
 import * as Lucide from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import type { TaskCard } from "./councilorData";
 
@@ -79,7 +78,6 @@ export function ConfirmationPad({
   const actionInfo = actionLabels[action] || { label: action, color: "text-neutral-600" };
   const isVote = task.type === "Floor Vote";
   const pinComplete = pin.length === 4;
-  const submitBlocker = !pinComplete ? "Enter your 4-digit PIN to continue." : "";
   const enabledSubmitTooltip = isVote
     ? "Casts your vote and seals it permanently in the immutable ledger. This cannot be undone."
     : "Applies your digital signature and seals this action in the immutable ledger. This cannot be undone.";
@@ -201,26 +199,20 @@ export function ConfirmationPad({
           >
             Cancel
           </button>
-          <ActionBlockerGroup
-            actionLabel={isVote ? "Cast Vote" : "Confirm & Seal"}
-            blockers={submitBlocker}
-            className="flex-1 min-w-0"
-          >
-            <WorkspaceTooltip content={enabledSubmitTooltip} disabled={!pinComplete}>
-              <button
-                type="button"
-                disabled={!pinComplete}
-                onClick={handleSubmit}
-                className={`flex-1 min-w-0 px-3 py-3 rounded-xl text-[14px] font-normal whitespace-nowrap transition-all ${
-                  pinComplete
-                    ? "bg-emerald-600 text-white cursor-pointer hover:bg-emerald-700"
-                    : "bg-neutral-200 text-neutral-400 cursor-not-allowed"
-                }`}
-              >
-                {isVote ? "Cast Vote" : "Confirm & Seal"}
-              </button>
-            </WorkspaceTooltip>
-          </ActionBlockerGroup>
+          <WorkspaceTooltip content={enabledSubmitTooltip} disabled={!pinComplete}>
+            <button
+              type="button"
+              disabled={!pinComplete}
+              onClick={handleSubmit}
+              className={`flex-1 min-w-0 px-3 py-3 rounded-xl text-[14px] font-normal whitespace-nowrap transition-all ${
+                pinComplete
+                  ? "bg-emerald-600 text-white cursor-pointer hover:bg-emerald-700"
+                  : "bg-neutral-200 text-neutral-400 cursor-not-allowed"
+              }`}
+            >
+              {isVote ? "Cast Vote" : "Confirm & Seal"}
+            </button>
+          </WorkspaceTooltip>
         </div>
 
         <p className="text-[10px] font-normal text-neutral-400 text-center mt-4 flex items-center justify-center gap-1">

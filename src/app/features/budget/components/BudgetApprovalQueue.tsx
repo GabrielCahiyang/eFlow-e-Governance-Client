@@ -13,6 +13,7 @@ import {DecisionModal, DecisionResultModal} from '../../../components/ui/Decisio
 import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { useToast } from "../../../components/ui/Toast";
+import { readableUiError } from "../../../shared/userFacingError";
 import { useAuth } from "../../../contexts/AuthContext";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { motionTransition } from "../../../shared/motion/motionTokens";
@@ -338,6 +339,19 @@ export function BudgetApprovalQueue({
     }
   };
 
+  const openReceiptFile = async (filePath: string) => {
+    try {
+      window.open(
+        await createReceiptSignedUrl(filePath),
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } catch (caught) {
+      toast(readableUiError(caught, "Could not open receipt file.", "read"), "error");
+    }
+  };
+  const anyBusy = Boolean(busy) || batchBusy;
+
   const resultDialog = message && !rejection && (messageTone === "error" || messageTone === "warning") && <DecisionResultModal title={messageTone === 'warning' ? 'Check the latest status' : 'Could not save this decision'} message={message} tone={messageTone} onClose={() => setMessage('')} onCheck={() => { void onChanged().then(() => setMessage('')).catch(() => { setMessageTone('error'); setMessage('Could not load the latest status. Please try again.'); }); }} />;
   const governanceBanner = isDepartmentApprover ? (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-card px-4 py-3">
@@ -432,6 +446,7 @@ export function BudgetApprovalQueue({
               actions={
                 <DecisionButtons
                   busy={busy === item.id}
+                  anyBusy={anyBusy}
                   onApprove={() =>
                     void act(item.id, () =>
                       decideWorkBudgetAllocation(
@@ -546,13 +561,7 @@ export function BudgetApprovalQueue({
                         <button
                           key={attachment.id}
                           type="button"
-                          onClick={async () =>
-                            window.open(
-                              await createReceiptSignedUrl(attachment.filePath),
-                              "_blank",
-                              "noopener,noreferrer",
-                            )
-                          }
+                          onClick={() => void openReceiptFile(attachment.filePath)}
                           className="rounded-md border border-neutral-200 bg-white px-2 py-1 text-[8.8px] text-neutral-600"
                         >
                           {attachment.fileName}
@@ -564,6 +573,7 @@ export function BudgetApprovalQueue({
                 actions={
                   <DecisionButtons
                     busy={busy === item.id || batchBusy}
+                    anyBusy={anyBusy}
                     approveLabel={approveLabel}
                     onApprove={() =>
                       void act(item.id, () =>
@@ -666,6 +676,7 @@ export function BudgetApprovalQueue({
                   </div>
                   <DecisionButtons
                     busy={busy === item.id}
+                    anyBusy={anyBusy}
                     approveDisabled={needsHead && !isHead}
                     approveDisabledReason={
                       needsHead && !isHead
@@ -728,13 +739,7 @@ export function BudgetApprovalQueue({
                   {item.receipts.map((receipt) => (
                     <button
                       key={receipt.id}
-                      onClick={async () =>
-                        window.open(
-                          await createReceiptSignedUrl(receipt.filePath),
-                          "_blank",
-                          "noopener,noreferrer",
-                        )
-                      }
+                      onClick={() => void openReceiptFile(receipt.filePath)}
                       className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-left text-[9.5px] text-neutral-600 hover:border-neutral-300"
                     >
                       <strong>{receipt.vendor}</strong> ·{" "}
@@ -779,7 +784,7 @@ export function BudgetApprovalQueue({
                 status={release.status}
                 actions={
                   <button
-                    disabled={busy === release.id}
+                    disabled={anyBusy}
                     onClick={() =>
                       void act(release.id, () =>
                         markPettyCashReleased(release.id),
@@ -905,6 +910,7 @@ const QueueRow = forwardRef<HTMLDivElement, {
 
 function DecisionButtons({
   busy,
+  anyBusy = false,
   onApprove,
   onReject,
   approveLabel = "Approve",
@@ -913,6 +919,7 @@ function DecisionButtons({
   rejectTooltip = "Decline or return this item with a required reason.",
 }: {
   busy: boolean;
+  anyBusy?: boolean;
   onApprove: () => void;
   onReject: () => void;
   approveLabel?: string;
@@ -920,9 +927,10 @@ function DecisionButtons({
   approveDisabledReason?: string;
   rejectTooltip?: string;
 }) {
-  const rejectTip = !busy ? rejectTooltip : "";
+  const isDisabled = busy || anyBusy;
+  const rejectTip = !isDisabled ? rejectTooltip : "";
   const approveBlockers =
-    !busy && approveDisabled
+    !isDisabled && approveDisabled
       ? [approveDisabledReason || "This approval action is currently unavailable."]
       : [];
 
@@ -934,7 +942,7 @@ function DecisionButtons({
             kind="tertiary"
             className="!text-[var(--eflow-warning-text)] !bg-[var(--eflow-warning-bg)]"
             size="small"
-            disabled={busy}
+            disabled={isDisabled}
             onClick={onReject}
           >
             <RotateCcw size={11} className="mr-1" />
@@ -945,13 +953,13 @@ function DecisionButtons({
       <ActionBlockerGroup
         actionLabel={approveLabel}
         blockers={approveBlockers}
-        busy={busy}
+        busy={isDisabled}
         size="sm"
       >
           <Button
             kind="primary"
             size="small"
-            disabled={busy || approveDisabled}
+            disabled={isDisabled || approveDisabled}
             loading={busy}
             onClick={onApprove}
           >

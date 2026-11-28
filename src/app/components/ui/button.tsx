@@ -69,8 +69,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   const [blockersOpen, setBlockersOpen] = React.useState(false);
 
   const normalizedBlockers = React.useMemo(
-    () => (unavailable && !pending ? normalizeBlockers(blockers ?? disabledReason) : []),
-    [unavailable, pending, blockers, disabledReason],
+    () => (unavailable && !pending && blockers ? normalizeBlockers(blockers) : []),
+    [unavailable, pending, blockers],
   );
   const hasStopBlocker = normalizedBlockers.length > 0;
   const derivedLabel =

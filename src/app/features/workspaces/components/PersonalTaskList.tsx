@@ -4,7 +4,10 @@ import { FormField, SelectInput } from '../../../components/ui/FormField';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { Modal } from '../../../components/ui/Modal';
 import { Button } from '../../../components/ui/button';
+import { useToast } from '../../../components/ui/Toast';
+import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { useNavigationBlocker, requestNavigation } from '../../../shared/navigationGuard';
+import { readableUiError } from '../../../shared/userFacingError';
 import type { PersonalCommand, PersonalMember, PersonalSnapshot } from '../types';
 import { PersonalTaskStaffing } from './PersonalTaskStaffing';
 import { WorkTree, fetchPersonalWorkRoots } from '../../nested-work';
@@ -23,15 +26,17 @@ export function PersonalTaskCreate({
   busy: boolean;
   run: Run;
 }) {
+  const { toast } = useToast();
   const [title, setTitle] = useState('');
   const [titleError, setTitleError] = useState('');
   const [lead, setLead] = useState(userId);
   const [reviewer, setReviewer] = useState('');
+  const [adding, setAdding] = useState(false);
   const eligible = members.filter((m) => m.state === 'active' && m.eligible);
   useNavigationBlocker({
     label: 'New personal task',
     dirty: Boolean(title.trim()),
-    pending: busy,
+    pending: busy || adding,
     onDiscard: () => {
       setTitle('');
       setTitleError('');
@@ -49,8 +54,16 @@ export function PersonalTaskCreate({
           return;
         }
         setTitleError('');
-        if (await run('create_task', { title: cleaned, lead_id: lead, reviewer_id: reviewer || null })) {
-          setTitle('');
+        setAdding(true);
+        try {
+          if (await run('create_task', { title: cleaned, lead_id: lead, reviewer_id: reviewer || null })) {
+            setTitle('');
+            toast('Task added.', 'success');
+          }
+        } catch (err) {
+          toast(readableUiError(err, 'Could not add task.'), 'error');
+        } finally {
+          setAdding(false);
         }
       }}
     >
@@ -58,7 +71,7 @@ export function PersonalTaskCreate({
         <BoundedTextInput
           value={title}
           maxLength={200}
-          disabled={busy}
+          disabled={busy || adding}
           error={titleError}
           placeholder="Enter a concise task title"
           onChange={(e) => {
@@ -70,7 +83,7 @@ export function PersonalTaskCreate({
       <FormField label="Task lead">
         <SelectInput
           value={lead}
-          disabled={busy}
+          disabled={busy || adding}
           onChange={(e) => {
             setLead(e.target.value);
             if (reviewer === e.target.value) setReviewer('');
@@ -81,7 +94,7 @@ export function PersonalTaskCreate({
       <FormField label="Independent review">
         <SelectInput
           value={reviewer}
-          disabled={busy}
+          disabled={busy || adding}
           onChange={(e) => setReviewer(e.target.value)}
           options={[
             { value: '', label: 'No review required' },
@@ -89,8 +102,8 @@ export function PersonalTaskCreate({
           ]}
         />
       </FormField>
-      <button type="submit" className="pt-primary" disabled={busy || !title.trim()}>
-        Add task
+      <button type="submit" className="pt-primary" disabled={busy || adding || !title.trim()}>
+        {adding ? 'Adding…' : 'Add task'}
       </button>
     </form>
   );
@@ -109,9 +122,35 @@ export function PersonalTaskList({
   run: Run;
   assignedOnly?: boolean;
 }) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
   const [descendantRoots, setDescendantRoots] = useState<string[]>([]);
   const [workError, setWorkError] = useState('');
   const [retryWork, setRetryWork] = useState(0);
+  const [pendingAction, setPendingAction] = useState<{
+    taskId: string;
+    kind: 'progress' | 'submit' | 'approve' | 'return';
+  } | null>(null);
+
+  const runTaskAction = async (
+    taskId: string,
+    kind: 'progress' | 'submit' | 'approve' | 'return',
+    command: PersonalCommand,
+    payload: Record<string, unknown>,
+    successMessage: string,
+  ) => {
+    setPendingAction({ taskId, kind });
+    try {
+      const ok = await run(command, payload);
+      if (ok) toast(successMessage, 'success');
+    } catch (err) {
+      toast(readableUiError(err, 'Could not update task.'), 'error');
+    } finally {
+      setPendingAction((current) =>
+        current?.taskId === taskId && current.kind === kind ? null : current,
+      );
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -186,31 +225,51 @@ export function PersonalTaskList({
                   <>
                     <button
                       type="button"
-                      disabled={busy || atMaxProgress}
+                      disabled={busy || Boolean(pendingAction) || atMaxProgress}
                       title={atMaxProgress ? 'Already at 99% — submit or mark done to complete.' : undefined}
                       onClick={() =>
-                        void run('progress_task', {
-                          task_id: task.id,
-                          revision: task.revision,
-                          progress: Math.min(task.progress + 25, 99),
-                          note: task.note,
-                        })
+                        void runTaskAction(
+                          task.id,
+                          'progress',
+                          'progress_task',
+                          {
+                            task_id: task.id,
+                            revision: task.revision,
+                            progress: Math.min(task.progress + 25, 99),
+                            note: task.note,
+                          },
+                          'Progress recorded.',
+                        )
                       }
                     >
-                      Record progress
+                      {pendingAction?.taskId === task.id && pendingAction.kind === 'progress'
+                        ? 'Saving…'
+                        : 'Record progress'}
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(pendingAction)}
                       onClick={() =>
-                        void run('submit_task', {
-                          task_id: task.id,
-                          revision: task.revision,
-                          note: task.note,
-                        })
+                        void runTaskAction(
+                          task.id,
+                          'submit',
+                          'submit_task',
+                          {
+                            task_id: task.id,
+                            revision: task.revision,
+                            note: task.note,
+                          },
+                          task.reviewer_id ? 'Submitted for review.' : 'Task marked done.',
+                        )
                       }
                     >
-                      {task.reviewer_id ? 'Submit for review' : 'Mark done'}
+                      {pendingAction?.taskId === task.id && pendingAction.kind === 'submit'
+                        ? task.reviewer_id
+                          ? 'Submitting…'
+                          : 'Completing…'
+                        : task.reviewer_id
+                          ? 'Submit for review'
+                          : 'Mark done'}
                     </button>
                   </>
                 )}
@@ -218,29 +277,54 @@ export function PersonalTaskList({
                   <>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(pendingAction)}
                       onClick={() =>
-                        void run('review_task', {
-                          task_id: task.id,
-                          revision: task.revision,
-                          decision: 'approve',
-                        })
+                        void runTaskAction(
+                          task.id,
+                          'approve',
+                          'review_task',
+                          {
+                            task_id: task.id,
+                            revision: task.revision,
+                            decision: 'approve',
+                          },
+                          'Personal work approved.',
+                        )
                       }
                     >
-                      Approve personal work
+                      {pendingAction?.taskId === task.id && pendingAction.kind === 'approve'
+                        ? 'Approving…'
+                        : 'Approve personal work'}
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(pendingAction)}
                       onClick={() =>
-                        void run('review_task', {
-                          task_id: task.id,
-                          revision: task.revision,
-                          decision: 'reject',
-                        })
+                        void (async () => {
+                          const confirmed = await confirmation.confirm({
+                            title: 'Return this task for changes?',
+                            description: 'The task lead will be asked to revise and resubmit this work.',
+                            actionLabel: 'Return for changes',
+                            tone: 'return',
+                          });
+                          if (!confirmed) return;
+                          await runTaskAction(
+                            task.id,
+                            'return',
+                            'review_task',
+                            {
+                              task_id: task.id,
+                              revision: task.revision,
+                              decision: 'reject',
+                            },
+                            'Returned for changes.',
+                          );
+                        })()
                       }
                     >
-                      Return for changes
+                      {pendingAction?.taskId === task.id && pendingAction.kind === 'return'
+                        ? 'Returning…'
+                        : 'Return for changes'}
                     </button>
                   </>
                 )}
@@ -306,6 +390,7 @@ export function PersonalTaskList({
           />
         </Modal>
       )}
+      {confirmation.dialog}
     </div>
   );
 }

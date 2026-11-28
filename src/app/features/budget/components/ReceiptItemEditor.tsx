@@ -3,7 +3,6 @@ import { Plus, Trash2 } from "lucide-react";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
-import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { fromCentavos, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS, blockInvalidNumberKey, maxDigitsForNumber } from "../../../shared/inputLimits";
 import type { CashFundingLine, ReceiptItem } from "../types";
@@ -27,7 +26,6 @@ function ReceiptItemRow({
   err,
   exceedsReleased,
   disabled,
-  busy = false,
   locked = false,
   show,
   markTouched,
@@ -41,7 +39,6 @@ function ReceiptItemRow({
   err?: ReceiptItemValidation;
   exceedsReleased: boolean;
   disabled: boolean;
-  busy?: boolean;
   locked?: boolean;
   show: (itemId: string, fieldName: string) => boolean;
   markTouched: (key: string) => void;
@@ -97,24 +94,16 @@ function ReceiptItemRow({
       <div className="flex items-center justify-between border-b border-border/70 pb-2">
         <span className="text-[12px] font-semibold text-foreground">Item {index + 1}</span>
         {!locked && (
-          <ActionBlockerGroup
-            actionLabel={`Remove item ${index + 1}`}
-            blockers={disabled ? "Editing is locked." : []}
-            busy={busy}
-            compact
-            size="sm"
+          <button
+            type="button"
+            aria-label={`Remove item ${index + 1}`}
+            disabled={disabled}
+            onClick={onRemove}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
           >
-            <button
-              type="button"
-              aria-label={`Remove item ${index + 1}`}
-              disabled={disabled}
-              onClick={onRemove}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-            >
-              <Trash2 size={12} aria-hidden="true" />
-              <span>Remove</span>
-            </button>
-          </ActionBlockerGroup>
+            <Trash2 size={12} aria-hidden="true" />
+            <span>Remove</span>
+          </button>
         )}
       </div>
 
@@ -340,7 +329,6 @@ export function ReceiptItemEditor({
   exceedsReleased = false,
   onChange,
   disabled,
-  busy = false,
   locked = false,
 }: {
   items: ReceiptItem[];
@@ -351,7 +339,6 @@ export function ReceiptItemEditor({
   exceedsReleased?: boolean;
   onChange: (items: ReceiptItem[]) => void;
   disabled: boolean;
-  busy?: boolean;
   locked?: boolean;
 }) {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -398,7 +385,6 @@ export function ReceiptItemEditor({
           err={itemErrors[index]}
           exceedsReleased={exceedsReleased}
           disabled={disabled || locked}
-          busy={busy}
           locked={locked}
           show={show}
           markTouched={markTouched}
@@ -411,35 +397,28 @@ export function ReceiptItemEditor({
       ))}
 
       {!locked && (
-        <ActionBlockerGroup
-          actionLabel="Add purchased item"
-          blockers={disabled ? "Item editing is currently locked." : []}
-          busy={busy}
-          size="sm"
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            onChange([
+              ...items,
+              {
+                id: crypto.randomUUID(),
+                allocationLineId: sources[0]?.allocationLineId || "",
+                quantity: 1,
+                unit: "pcs.",
+                particular: "",
+                purpose: items[0]?.purpose || "",
+                amount: 0,
+              },
+            ])
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-muted/60 disabled:opacity-50"
         >
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() =>
-              onChange([
-                ...items,
-                {
-                  id: crypto.randomUUID(),
-                  allocationLineId: sources[0]?.allocationLineId || "",
-                  quantity: 1,
-                  unit: "pcs.",
-                  particular: "",
-                  purpose: items[0]?.purpose || "",
-                  amount: 0,
-                },
-              ])
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-muted/60 disabled:opacity-50"
-          >
-            <Plus size={13} aria-hidden="true" />
-            Add purchased item
-          </button>
-        </ActionBlockerGroup>
+          <Plus size={13} aria-hidden="true" />
+          Add purchased item
+        </button>
       )}
     </div>
   );

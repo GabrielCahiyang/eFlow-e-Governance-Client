@@ -2,10 +2,10 @@ import { readableUiError } from '../../../shared/userFacingError';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@vibe/core';
 import { AlertCircle, ArrowLeft, ArrowRight, CalendarDays, Check, ClipboardList, Layers, RefreshCw, Wallet, ShieldCheck, Save, FileUp, UsersRound } from 'lucide-react';
-import { ActionBlockerGroup } from '../../../components/ui/action-blockers';
 import { DecisionModal } from '../../../components/ui/DecisionModal';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
 import { Modal } from '../../../components/ui/Modal';
+import { useToast } from '../../../components/ui/Toast';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { ProjectPdfImportPanel } from '../../project-import';
 import {
@@ -18,7 +18,7 @@ import {
   fetchProjectOffices,
   selectProjectOfficeMembersChecked,
 } from '../../project-offices/services/projectOfficeService';
-import { previewSelection, saveSelection } from '../../project-access';
+import { previewSelection, saveSelection, saveSelectionWithEditors } from '../../project-access';
 import { ProjectTaskTemplateLibrary } from '../../work-templates';
 import { ProjectOpeningPreview } from './ProjectOpeningPreview';
 import type { Organization, UserProfile } from '../../../types';
@@ -121,6 +121,7 @@ export function ProjectSetupWizard({
   initialStep?: number;
   importPdf?: boolean;
 }) {
+  const { toast } = useToast();
   const [id, setId] = useState(projectId || '');
   const starterSelectId = useId();
   const [base, setBase] = useState<ProjectFlow['project']>();
@@ -140,6 +141,7 @@ export function ProjectSetupWizard({
   const [draft, setDraft] = useState<SetupDraft>(() => ({ ...empty, lead: defaultLeadId }));
   const [step, setStep] = useState(initialStep);
   const [busy, setBusy] = useState(false);
+  const [savingAction, setSavingAction] = useState<'draft' | 'next' | null>(null);
   const [fundingBusy, setFundingBusy] = useState(false);
   const [fundingDirty, setFundingDirty] = useState(false);
   const [fundingHasError, setFundingHasError] = useState(false);
@@ -166,6 +168,7 @@ export function ProjectSetupWizard({
     : steps;
   const [visitedTasksStep, setVisitedTasksStep] = useState(initialStep === (importPdf ? aiTasksStep : standardTasksStep));
   const [draftPeopleIds, setDraftPeopleIds] = useState<string[]>([]);
+  const [draftEditorIds, setDraftEditorIds] = useState<string[]>([]);
   const draftPeopleEdited = useRef(false);
   const peopleRequest = useRef<ProjectDraftRecovery['peopleRequest']>(undefined);
   const [recovery, setRecovery] = useState(() => (projectId ? undefined : readProjectDraft(recoveryKey)));
@@ -189,6 +192,17 @@ export function ProjectSetupWizard({
     setDraftPeopleIds((current) =>
       checked ? (current.includes(userId) ? current : [...current, userId]) : current.filter((item) => item !== userId),
     );
+    if (!checked) {
+      setDraftEditorIds((current) => current.filter((item) => item !== userId));
+    }
+    peopleRequest.current = undefined;
+  }, []);
+
+  const toggleDraftEditor = useCallback((userId: string, canEdit: boolean) => {
+    draftPeopleEdited.current = true;
+    setDraftEditorIds((current) =>
+      canEdit ? (current.includes(userId) ? current : [...current, userId]) : current.filter((item) => item !== userId),
+    );
     peopleRequest.current = undefined;
   }, []);
 
@@ -200,11 +214,14 @@ export function ProjectSetupWizard({
         if (!active) return;
         const leadOffice = offices.find((office) => office.relationship_type === 'lead') ?? offices[0];
         if (!leadOffice) return;
-        const existing = members
-          .filter((member) => member.project_office_id === leadOffice.id)
-          .map((member) => member.user_id);
+        const leadRoster = members.filter((member) => member.project_office_id === leadOffice.id);
+        const existing = leadRoster.map((member) => member.user_id);
+        const existingEditors = leadRoster.filter((member) => member.can_edit).map((member) => member.user_id);
         if (existing.length) {
           setDraftPeopleIds((current) => (current.length ? current : existing));
+        }
+        if (existingEditors.length) {
+          setDraftEditorIds((current) => (current.length ? current : existingEditors));
         }
       })
       .catch(() => {});
@@ -302,7 +319,7 @@ export function ProjectSetupWizard({
       recoveryKey &&
       !recovery &&
       !finished.current &&
-      (id || dirty || creationAttempt.current || draftPeopleIds.length > 0)
+      (id || dirty || creationAttempt.current || draftPeopleIds.length > 0 || draftEditorIds.length > 0)
     ) {
       setLocalSaved(
         storeProjectDraft(recoveryKey, {
@@ -312,6 +329,7 @@ export function ProjectSetupWizard({
           base,
           creationAttempt: creationAttempt.current,
           people: draftPeopleIds.length ? draftPeopleIds : undefined,
+          editors: draftEditorIds.length ? draftEditorIds : undefined,
           peopleRequest: peopleRequest.current,
           projectType,
           readyProjectId,
@@ -319,7 +337,7 @@ export function ProjectSetupWizard({
         }),
       );
     }
-  }, [recoveryKey, recovery, draft, step, id, base, dirty, draftPeopleIds, projectType, readyProjectId, pdfMode]);
+  }, [recoveryKey, recovery, draft, step, id, base, dirty, draftPeopleIds, draftEditorIds, projectType, readyProjectId, pdfMode]);
 
   const finish = (target: string) => {
     finished.current = true;
@@ -501,16 +519,16 @@ export function ProjectSetupWizard({
   }, [loadFundingPreview, refreshFundingQuietly]);
 
   async function applyDraftPeople(targetProjectId: string) {
-    if ((!draftPeopleIds.length && !draftPeopleEdited.current) || draftPeopleDisabledReason) return;
+    if ((!draftPeopleIds.length && !draftEditorIds.length && !draftPeopleEdited.current) || draftPeopleDisabledReason) return;
     const { offices, members } = await fetchProjectOffices(targetProjectId);
     const leadOffice =
       offices.find((office) => office.relationship_type === 'lead') ??
       offices.find((office) => inferredOrgId && office.office_id === inferredOrgId) ??
       offices[0];
     if (!leadOffice) return;
-    const existingIds = members
-      .filter((member) => member.project_office_id === leadOffice.id)
-      .map((member) => member.user_id);
+    const leadRoster = members.filter((member) => member.project_office_id === leadOffice.id);
+    const existingIds = leadRoster.map((member) => member.user_id);
+    const existingEditorIds = leadRoster.filter((member) => member.can_edit).map((member) => member.user_id);
     const desired = Array.from(
       new Set([
         ...(draftPeopleEdited.current ? [] : existingIds),
@@ -518,10 +536,20 @@ export function ProjectSetupWizard({
         ...(draft.lead ? [draft.lead] : []),
       ]),
     );
+    const leadOrgHeadId = organizations.find((org) => org.id === leadOffice.office_id)?.head_user_id;
+    const desiredEditors = Array.from(
+      new Set(
+        draftEditorIds.filter((uid) => desired.includes(uid) && uid !== leadOrgHeadId),
+      ),
+    );
     const sameRoster =
       desired.length === existingIds.length && desired.every((uid) => existingIds.includes(uid));
-    if (sameRoster) {
+    const sameEditors =
+      desiredEditors.length === existingEditorIds.length &&
+      desiredEditors.every((uid) => existingEditorIds.includes(uid));
+    if (sameRoster && sameEditors) {
       setDraftPeopleIds([]);
+      setDraftEditorIds([]);
       draftPeopleEdited.current = false;
       peopleRequest.current = undefined;
       return;
@@ -529,7 +557,9 @@ export function ProjectSetupWizard({
     peopleRequest.current ??= { id: crypto.randomUUID(), users: desired };
     const req = peopleRequest.current;
     const impact = await previewSelection(leadOffice.id, req.users);
-    if (impact?.fingerprint) {
+    if (impact?.fingerprint && (!sameEditors || desiredEditors.length > 0)) {
+      await saveSelectionWithEditors(leadOffice.id, req.users, desiredEditors, impact.fingerprint, req.id);
+    } else if (impact?.fingerprint) {
       await saveSelection(leadOffice.id, req.users, impact.fingerprint, req.id);
     } else {
       await selectProjectOfficeMembersChecked(leadOffice.id, req.users, existingIds, req.id);
@@ -537,6 +567,7 @@ export function ProjectSetupWizard({
     peopleRequest.current = undefined;
     draftPeopleEdited.current = false;
     setDraftPeopleIds([]);
+    setDraftEditorIds([]);
     void prefetchProjectOffices(targetProjectId);
   }
 
@@ -550,7 +581,7 @@ export function ProjectSetupWizard({
     return persist();
   };
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: () => Promise<void>, actionKind: 'draft' | 'next' = 'next') {
     if (pending.current || fundingBusy) return;
     if (!navigator.onLine) {
       setError(
@@ -562,6 +593,7 @@ export function ProjectSetupWizard({
     }
     pending.current = true;
     setBusy(true);
+    setSavingAction(actionKind);
     setError('');
     try {
       await action();
@@ -576,6 +608,7 @@ export function ProjectSetupWizard({
     } finally {
       pending.current = false;
       setBusy(false);
+      setSavingAction(null);
     }
   }
 
@@ -677,16 +710,21 @@ export function ProjectSetupWizard({
       if (fundingRecoveryKey) storeFundingDraft(fundingRecoveryKey);
       setFundingDirty(false);
       const target = await persist();
+      let teamSaveFailed = false;
       if (!pdfMode && target) {
         try {
           await applyDraftPeople(target);
         } catch {
-          // Keep project draft saved even if optional pre-selected team sync is skipped.
+          teamSaveFailed = true;
+          toast('Draft saved, but team selections could not be saved.', 'warning');
         }
+      }
+      if (!teamSaveFailed) {
+        toast('Project draft saved.', 'success');
       }
       window.dispatchEvent(new Event('eflow:project-setup'));
       window.setTimeout(() => onClose(createdId.current), 0);
-    });
+    }, 'draft');
 
   const saveDraft = () => {
     if (fundingDirty) {
@@ -733,11 +771,6 @@ export function ProjectSetupWizard({
   const detailsComplete = complete.slice(0, fundingStep).every(Boolean);
   const fundingStepBlocked =
     step === fundingStep && (!hasFundingSatisfied || fundingDirty || fundingHasError);
-  const fundingBlockedReason = fundingHasError
-    ? 'Resolve the funding error before continuing'
-    : fundingDirty
-      ? 'Submit or clear the funding entries before continuing'
-      : 'Submit funding for Accounting certification or select No funding required';
 
   // Load read-only Office Budget preview on Step 04 without creating a ghost project row.
   useEffect(() => {
@@ -879,6 +912,7 @@ export function ProjectSetupWizard({
     setDraft({ ...saved.values, lead: saved.values.lead || defaultLeadId });
     setBase(saved.base);
     setDraftPeopleIds(saved.people ?? []);
+    setDraftEditorIds(saved.editors ?? []);
     peopleRequest.current = saved.peopleRequest;
     setProjectType(saved.projectType ?? '');
     const nextPdfMode = saved.importPdf ?? importPdf;
@@ -968,9 +1002,6 @@ export function ProjectSetupWizard({
 
   if (recovery) {
     const startNewDisabled = !!recovery.creationAttempt;
-    const startNewBlocker = startNewDisabled
-      ? 'A previous project creation request may still be pending. Continue the draft first to verify before starting a new project.'
-      : '';
     const startNewTip = !startNewDisabled
       ? 'Permanently discards your saved local draft and starts a fresh project.'
       : '';
@@ -982,23 +1013,21 @@ export function ProjectSetupWizard({
         onClose={close}
         footer={
           <div className="pf-actions">
-            <ActionBlockerGroup actionLabel="Start new project" blockers={startNewBlocker}>
-              <WorkspaceTooltip content={startNewTip} disabled={!startNewTip}>
-                <span className="inline-flex">
-                  <button
-                    type="button"
-                    disabled={startNewDisabled}
-                    onClick={() => {
-                      storeProjectDraft(recoveryKey);
-                      if (fundingRecoveryKey) storeFundingDraft(fundingRecoveryKey);
-                      setRecovery(undefined);
-                    }}
-                  >
-                    Start new project
-                  </button>
-                </span>
-              </WorkspaceTooltip>
-            </ActionBlockerGroup>
+            <WorkspaceTooltip content={startNewTip} disabled={!startNewTip}>
+              <span className="inline-flex">
+                <button
+                  type="button"
+                  disabled={startNewDisabled}
+                  onClick={() => {
+                    storeProjectDraft(recoveryKey);
+                    if (fundingRecoveryKey) storeFundingDraft(fundingRecoveryKey);
+                    setRecovery(undefined);
+                  }}
+                >
+                  Start new project
+                </button>
+              </span>
+            </WorkspaceTooltip>
             <button type="button" className="pf-primary" onClick={() => continueDraft(recovery)}>
               Continue draft
             </button>
@@ -1011,35 +1040,10 @@ export function ProjectSetupWizard({
   }
 
   const peopleSubmitDisabled = locked || teamAction.disabled;
-  const peopleSubmitTip = !peopleSubmitDisabled || locked
-    ? ''
-    : draftPeopleDisabledReason || 'Resolve team assignment requirements before continuing.';
   const nextDraftTasksDisabled = locked || loading;
-  const nextDraftTasksTip = !nextDraftTasksDisabled || locked ? '' : 'Loading saved project setup…';
   const taskSubmitDisabled = locked || (!pdfMode && taskAction.disabled);
-  const taskSubmitTip = !taskSubmitDisabled || locked
-    ? ''
-    : taskDraftIncompleteNotice
-      ? `Complete ${taskDraftIncompleteNotice.missingLabels.join(', ')} before creating the project.`
-      : 'Complete required draft task details before continuing.';
   const saveDraftDisabled = locked || !draft.title.trim() || uncertain;
-  const saveDraftTip = !saveDraftDisabled || locked
-    ? ''
-    : uncertain
-      ? 'Verify your pending funding submission before saving and closing.'
-      : 'Enter a Project title in Step 01 Details before saving a draft.';
   const nextDisabled = locked || loading || uncertain || fundingStepBlocked || (step === reviewStep && !editable);
-  const nextTip = !nextDisabled || locked
-    ? ''
-    : loading
-      ? 'Loading saved project setup…'
-      : uncertain
-        ? 'Verify your pending funding submission before continuing.'
-        : fundingStepBlocked
-          ? fundingBlockedReason
-          : step === reviewStep && !editable
-            ? 'Only authorized editors can finish project setup.'
-            : '';
 
   return (
     <>
@@ -1074,100 +1078,64 @@ export function ProjectSetupWizard({
             <div className="pf-wizard-footer-actions">
               {!pdfMode && step === peopleStep ? (
                 readyProjectId ? (
-                  <ActionBlockerGroup
-                    actionLabel={teamAction.label}
-                    blockers={peopleSubmitTip}
-                    busy={locked}
-                  >
-                    <button
-                      type="submit"
-                      form={peopleFormId}
-                      className="pf-primary"
-                      disabled={peopleSubmitDisabled}
-                    >
-                      {teamAction.label}
-                      <ArrowRight size={16} />
-                    </button>
-                  </ActionBlockerGroup>
-                ) : (
-                  <ActionBlockerGroup
-                    actionLabel="Next: Draft tasks"
-                    blockers={nextDraftTasksTip}
-                    busy={locked || loading}
-                  >
-                    <button
-                      type="button"
-                      className="pf-primary"
-                      disabled={nextDraftTasksDisabled}
-                      onClick={() => jump(activeTasksStep)}
-                    >
-                      Next: Draft tasks
-                      <ArrowRight size={16} />
-                    </button>
-                  </ActionBlockerGroup>
-                )
-              ) : step === activeTasksStep ? (
-                <ActionBlockerGroup
-                  actionLabel={pdfMode ? 'Open project' : taskAction.label}
-                  blockers={taskSubmitTip}
-                  busy={locked}
-                >
                   <button
-                    type={pdfMode ? 'button' : 'submit'}
-                    form={pdfMode ? undefined : tasksFormId}
+                    type="submit"
+                    form={peopleFormId}
                     className="pf-primary"
-                    disabled={taskSubmitDisabled}
-                    onClick={pdfMode ? close : undefined}
+                    disabled={peopleSubmitDisabled}
                   >
-                    {pdfMode ? 'Open project' : taskAction.label}
+                    {teamAction.label}
                     <ArrowRight size={16} />
                   </button>
-                </ActionBlockerGroup>
+                ) : (
+                  <button
+                    type="button"
+                    className="pf-primary"
+                    disabled={nextDraftTasksDisabled}
+                    onClick={() => jump(activeTasksStep)}
+                  >
+                    Next: Draft tasks
+                    <ArrowRight size={16} />
+                  </button>
+                )
+              ) : step === activeTasksStep ? (
+                <button
+                  type={pdfMode ? 'button' : 'submit'}
+                  form={pdfMode ? undefined : tasksFormId}
+                  className="pf-primary"
+                  disabled={taskSubmitDisabled}
+                  onClick={pdfMode ? close : undefined}
+                >
+                  {pdfMode ? 'Open project' : taskAction.label}
+                  <ArrowRight size={16} />
+                </button>
               ) : (
                 <>
                   {editable && (
-                    <ActionBlockerGroup
-                      actionLabel="Save draft and close"
-                      blockers={saveDraftTip}
-                      busy={locked}
+                    <button
+                      type="button"
+                      disabled={saveDraftDisabled}
+                      onClick={saveDraft}
                     >
-                      <button
-                        type="button"
-                        disabled={saveDraftDisabled}
-                        onClick={saveDraft}
-                      >
-                        <Save size={16} />
-                        Save draft and close
-                      </button>
-                    </ActionBlockerGroup>
+                      <Save size={16} />
+                      {savingAction === 'draft' ? 'Saving draft…' : 'Save draft and close'}
+                    </button>
                   )}
-                  <ActionBlockerGroup
-                    actionLabel={
-                      step === reviewStep
+                  <button
+                    type="button"
+                    className="pf-primary"
+                    disabled={nextDisabled}
+                    onClick={next}
+                  >
+                    {savingAction === 'next' || (locked && savingAction !== 'draft')
+                      ? 'Saving…'
+                      : step === reviewStep
                         ? pdfMode
                           ? 'Next: Import AI PDF'
                           : 'Next: Add people'
-                        : 'Next'
-                    }
-                    blockers={nextTip}
-                    busy={locked || loading}
-                  >
-                    <button
-                      type="button"
-                      className="pf-primary"
-                      disabled={nextDisabled}
-                      onClick={next}
-                    >
-                      {locked
-                        ? 'Saving…'
-                        : step === reviewStep
-                          ? pdfMode
-                            ? 'Next: Import AI PDF'
-                            : 'Next: Add people'
-                          : 'Next'}
-                      <ArrowRight size={16} />
-                    </button>
-                  </ActionBlockerGroup>
+                        : 'Next'}
+                    <ArrowRight size={16} />
+                  </button>
                 </>
               )}
             </div>
@@ -1301,46 +1269,22 @@ export function ProjectSetupWizard({
                   independent Accounting Staff certification before funds are reserved.
                 </p>
                 <div className="pf-funding-toolbar">
-                  {(() => {
-                    const noFundingDisabled =
-                      !editable ||
-                      !!activeFlow?.funds.length ||
-                      openFundingRequests.length > 0 ||
-                      locked ||
-                      fundingDirty ||
-                      uncertain;
-                    const noFundingTip = !noFundingDisabled
-                      ? ''
-                      : !editable
-                        ? 'Only authorized editors can change project funding settings.'
-                        : activeFlow?.funds.length
-                          ? 'Certified funding is already linked to this project.'
-                          : openFundingRequests.length > 0
-                            ? 'Withdraw pending funding requests before choosing No funding required.'
-                            : uncertain
-                              ? 'Verify your pending funding submission before changing this setting.'
-                              : fundingDirty
-                                ? 'Clear your unsaved funding entries below before choosing No funding required.'
-                                : 'Wait for the current save action to finish.';
-                    return (
-                      <ActionBlockerGroup
-                        actionLabel="No funding required"
-                        blockers={noFundingTip}
-                        busy={locked}
-                        size="sm"
-                      >
-                        <label className="pf-checkbox">
-                          <input
-                            type="checkbox"
-                            checked={draft.noFunding}
-                            disabled={noFundingDisabled}
-                            onChange={(e) => update('noFunding', e.target.checked)}
-                          />
-                          No funding required for this project
-                        </label>
-                      </ActionBlockerGroup>
-                    );
-                  })()}
+                  <label className="pf-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.noFunding}
+                      disabled={
+                        !editable ||
+                        !!activeFlow?.funds.length ||
+                        openFundingRequests.length > 0 ||
+                        locked ||
+                        fundingDirty ||
+                        uncertain
+                      }
+                      onChange={(e) => update('noFunding', e.target.checked)}
+                    />
+                    No funding required for this project
+                  </label>
                   {!draft.noFunding && fundingPanelData && (
                     <button
                       type="button"
@@ -1550,11 +1494,15 @@ export function ProjectSetupWizard({
                     profilesLoading={profilesLoading}
                     orgId={inferredOrgId || undefined}
                     projectLeadId={draft.lead}
+                    officeHeadId={officeHeadId || undefined}
                     selectedIds={draftPeopleIds}
+                    editorIds={draftEditorIds}
                     disabled={locked || !editable}
                     disabledReason={draftPeopleDisabledReason}
                     workloadByUser={workload.byUserId}
+                    workloadLoading={workload.loading}
                     onToggle={toggleDraftPerson}
+                    onToggleEditor={toggleDraftEditor}
                   />
                 )
               )}
