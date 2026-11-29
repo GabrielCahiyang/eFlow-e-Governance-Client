@@ -15,9 +15,6 @@ vi.mock("../../src/app/features/process-mining/services/processMiningService", (
   ),
   fetchSavedProcessMiningSnapshot: mockFetchSavedSnapshot,
   saveProcessMiningSnapshot: mockSaveSnapshot,
-  startProcessMiningJob: vi.fn(),
-  getProcessMiningJob: vi.fn(),
-  cancelProcessMiningJob: vi.fn(),
   runProcessMiningAnalysis: mockRunAnalysis,
 }));
 
@@ -313,11 +310,11 @@ describe("DeepAnalysisPanel", () => {
   it("falls back to database snapshot with full date and time when live server is offline", async () => {
     mockFetchSavedSnapshot.mockResolvedValueOnce({
       report: sampleReport,
-      savedAt: "2026-11-18T21:45:00Z", // Nov 19, 2026, 5:45 AM in Asia/Manila
+      savedAt: "2026-11-18T21:45:00Z", // 11/19/2026, 05:45 AM in Asia/Manila
       savedByName: "Cheryl Gallo",
     });
     mockRunAnalysis.mockRejectedValueOnce(
-      new Error("The Process Mining analysis service (:8321) is offline."),
+      new Error("Could not load live workflow logs from Supabase."),
     );
 
     render(
@@ -334,7 +331,7 @@ describe("DeepAnalysisPanel", () => {
       expect(screen.getByText(/Saved report · May be outdated\./)).toBeTruthy();
     });
     expect(
-      screen.getByText(/Last saved update: Nov 19, 2026, 5:45 AM \(by Cheryl Gallo\)/),
+      screen.getByText(/Last saved update: 11\/19\/2026, 05:45 AM \(by Cheryl Gallo\)/),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry live analysis" })).toBeTruthy();
     expect(screen.getByText("86.5%")).toBeTruthy();

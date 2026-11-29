@@ -95,10 +95,20 @@ beforeEach(() => {
   config = [
     { key: "organization_name", value: "Original City" },
     { key: "app_version", value: "2.0" },
+    { key: "login_portal_title", value: "LGU Ormoc City" },
+    { key: "login_portal_subtitle", value: "Use your official LGU account." },
   ];
   api.from.mockImplementation(() => ({
     select: () => ({
       in: () => Promise.resolve({ data: config, error: null }),
+    }),
+    upsert: vi.fn(async (rows: Array<{ key: string; value: string }>) => {
+      for (const row of rows) {
+        const existing = config.find((c) => c.key === row.key);
+        if (existing) existing.value = row.value;
+        else config.push({ key: row.key, value: row.value });
+      }
+      return { data: rows, error: null };
     }),
   }));
   api.rpc.mockImplementation(async (_name: string, p: any) => ({
@@ -198,15 +208,9 @@ describe("R12 effective administration", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await screen.findByText(/General settings saved and audited/);
-    expect(api.phase2).toHaveBeenCalledWith(
-      "/admin/login-branding",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({
-          login_portal_title: "City of Ormoc Portal",
-          login_portal_subtitle: "Sign in with your verified LGU account.",
-        }),
-      }),
+    expect(config.find((c) => c.key === "login_portal_title")?.value).toBe("City of Ormoc Portal");
+    expect(config.find((c) => c.key === "login_portal_subtitle")?.value).toBe(
+      "Sign in with your verified LGU account.",
     );
   });
   it("keeps the same uncertain request and locks editing until verification succeeds", async () => {

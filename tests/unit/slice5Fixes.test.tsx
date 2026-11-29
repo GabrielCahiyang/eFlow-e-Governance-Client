@@ -51,6 +51,7 @@ vi.mock("../../src/app/features/staffing", () => ({
 vi.mock("../../src/app/features/project-publication/services/publicationService", () => ({
   loadSealStatus: sealMocks.loadSealStatus,
   loadSealConfiguration: sealMocks.loadSealConfiguration,
+  advanceSealQueue: vi.fn().mockResolvedValue({ processed: false }),
   prepareSeal: vi.fn(),
   loadSealPreview: vi.fn(),
   approveSeal: vi.fn(),
@@ -127,24 +128,23 @@ describe("Slice 5 QA fixes (#14 self-lead reviewer & #15 seal service messages)"
     ).toBeTruthy();
   });
 
-  it("shows :8321 host offline guidance in ProjectSealDialog when worker host is unreachable (#15)", async () => {
-    sealMocks.loadSealStatus.mockRejectedValueOnce(new Error("connect ECONNREFUSED 127.0.0.1:8321"));
+  it("shows publishing unavailable guidance in ProjectSealDialog when sealing worker is disabled (#15)", async () => {
+    sealMocks.loadSealStatus.mockRejectedValueOnce(new Error("The blockchain sealing service is temporarily unreachable."));
     sealMocks.loadSealConfiguration.mockResolvedValueOnce({
+      mode: "live",
       worker_enabled: false,
-      chain_id: null,
-      contract_address: null,
-      explorer_tx_prefix: null,
-      ipfs_gateway_prefix: null,
-      allowed_mime_types: [],
+      configured: false,
+      chain_id: 80002,
+      message: "Publishing is paused.",
     });
 
     render(<ProjectSealDialog projectId="proj-1" title="Sample Project" onClose={vi.fn()} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/8321/)).toBeTruthy();
+      expect(screen.getByText(/blockchain sealing service is temporarily unreachable/i)).toBeTruthy();
     });
     expect(
-      screen.getByText(/blockchain publication worker service is offline or not enabled on this host/i),
+      screen.getByText(/Publishing is unavailable right now/i),
     ).toBeTruthy();
   });
 });

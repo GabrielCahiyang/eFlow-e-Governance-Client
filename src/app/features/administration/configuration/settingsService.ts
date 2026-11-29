@@ -1,5 +1,4 @@
 import { supabase } from "../../../../lib/supabase";
-import { jsonRequest, phase2Request } from "../../../shared/phase2Api";
 import {
   DEFAULT_SESSION_IDLE_TIMEOUT_MINUTES,
   DEFAULT_SESSION_WARNING_LEAD_MINUTES,
@@ -226,18 +225,25 @@ function cacheLoginBranding(values: LoginBrandingSettings) {
 
 export async function fetchLoginBrandingSettings(): Promise<LoginBrandingSettings> {
   try {
-    const data = await phase2Request<
-      Partial<LoginBrandingSettings> & {
-        organization_name?: string;
-        organization_subtitle?: string;
+    const { data, error } = await supabase
+      .from("system_config")
+      .select("key,value")
+      .in("key", ["login_portal_title", "login_portal_subtitle"]);
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return { ...DEFAULT_LOGIN_BRANDING };
+    }
+    const values = new Map<string, string>();
+    for (const row of data) {
+      if (row && typeof row.key === "string" && typeof row.value === "string") {
+        values.set(row.key, row.value.trim());
       }
-    >("/auth/public-branding", { method: "GET" }, true);
+    }
     const resolved: LoginBrandingSettings = {
       login_portal_title:
-        (data?.login_portal_title ?? data?.organization_name ?? "").trim() ||
+        values.get("login_portal_title") ||
         DEFAULT_LOGIN_BRANDING.login_portal_title,
       login_portal_subtitle:
-        (data?.login_portal_subtitle ?? data?.organization_subtitle ?? "").trim() ||
+        values.get("login_portal_subtitle") ||
         DEFAULT_LOGIN_BRANDING.login_portal_subtitle,
     };
     cacheLoginBranding(resolved);
@@ -268,20 +274,34 @@ export async function saveLoginBrandingSettings(
   values: LoginBrandingSettings,
 ): Promise<LoginBrandingSettings> {
   validateLoginBrandingSettings(values);
-  const payload: LoginBrandingSettings = {
+  const normalized: LoginBrandingSettings = {
     login_portal_title: values.login_portal_title.trim(),
     login_portal_subtitle: values.login_portal_subtitle.trim(),
   };
-  const data = await phase2Request<LoginBrandingSettings>(
-    "/admin/login-branding",
-    jsonRequest("PUT", payload),
+  const updatedAt = new Date().toISOString();
+  const { error } = await supabase.from("system_config").upsert(
+    [
+      {
+        key: "login_portal_title",
+        value: normalized.login_portal_title,
+        updated_at: updatedAt,
+      },
+      {
+        key: "login_portal_subtitle",
+        value: normalized.login_portal_subtitle,
+        updated_at: updatedAt,
+      },
+    ],
+    { onConflict: "key" },
   );
-  const normalized: LoginBrandingSettings = {
-    login_portal_title:
-      data.login_portal_title?.trim() || DEFAULT_LOGIN_BRANDING.login_portal_title,
-    login_portal_subtitle:
-      data.login_portal_subtitle?.trim() || DEFAULT_LOGIN_BRANDING.login_portal_subtitle,
-  };
+  if (error) {
+    throw new SettingsWriteError(
+      error.message || "Sign-in branding settings could not be saved.",
+      !["22023", "42501", "40001", "PGRST202", "PGRST301"].includes(
+        error.code || "",
+      ),
+    );
+  }
   cacheLoginBranding(normalized);
   window.dispatchEvent(new CustomEvent("eflow-presentation-settings-changed"));
   return normalized;

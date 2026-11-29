@@ -3,8 +3,10 @@ import { readableUiError } from "../../../shared/userFacingError";
 import {
   buildProcessMiningScopeKey,
   fetchSavedProcessMiningSnapshot,
+  recordProcessMiningRun,
   runProcessMiningAnalysis,
   saveProcessMiningSnapshot,
+  type ProcessMiningRunEntry,
 } from "../services/processMiningService";
 import type {
   ProcessMiningFilters,
@@ -23,9 +25,9 @@ export const EMPTY_PROCESS_MINING_FILTERS: ProcessMiningFilters = {
 const STORAGE_PREFIX = "eflow:deep-analysis:v2";
 
 const INITIAL_PROGRESS: ProcessMiningProgress = {
-  stage: "connecting",
-  message: "Connecting to the analysis service…",
-  history: [{ stage: "connecting", message: "Connecting to the analysis service…" }],
+  stage: "loading_scope",
+  message: "Loading permitted Office workflow records…",
+  history: [{ stage: "loading_scope", message: "Loading permitted Office workflow records…" }],
 };
 
 function snapshotStorageKey(scopeKey: string, filters: ProcessMiningFilters): string {
@@ -68,12 +70,39 @@ function writeLocalSnapshot(
   }
 }
 
+function emitRunTelemetry(entry: ProcessMiningRunEntry): void {
+  try {
+    if (typeof recordProcessMiningRun === "function") {
+      void recordProcessMiningRun(entry);
+    }
+  } catch {
+    // Telemetry must never interrupt Deep Process Analysis or partial test mocks.
+  }
+}
+
 export function useProcessMiningAnalysis(
   initialProjectId = "",
   cacheScopeKey = "office",
-  dbContext: { orgId?: string; userId?: string; userName?: string } = {},
+  dbContext: {
+    orgId?: string;
+    orgName?: string;
+    userId?: string;
+    userName?: string;
+    projectTitle?: string;
+    projectTitlesById?: Record<string, string>;
+  } = {},
 ) {
   const { orgId = "", userId = "", userName = "" } = dbContext;
+  const metaRef = useRef({
+    orgName: dbContext.orgName,
+    projectTitle: dbContext.projectTitle,
+    projectTitlesById: dbContext.projectTitlesById,
+  });
+  metaRef.current = {
+    orgName: dbContext.orgName,
+    projectTitle: dbContext.projectTitle,
+    projectTitlesById: dbContext.projectTitlesById,
+  };
 
   const [filters, setFilters] = useState<ProcessMiningFilters>(() => ({
     ...EMPTY_PROCESS_MINING_FILTERS,
@@ -157,6 +186,17 @@ export function useProcessMiningAnalysis(
       setLoading(false);
     });
 
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const resolveProjectTitle = (nextReport?: ProcessMiningReport | null): string | null => {
+      if (!filters.projectId) return null;
+      return (
+        metaRef.current.projectTitle ||
+        metaRef.current.projectTitlesById?.[filters.projectId] ||
+        nextReport?.projects.find((p) => p.projectId === filters.projectId)?.title ||
+        null
+      );
+    };
+
     void runProcessMiningAnalysis(filters, {
       signal: controller.signal,
       onProgress: (next) => {
@@ -169,6 +209,10 @@ export function useProcessMiningAnalysis(
         if (seq !== requestSeq.current || controller.signal.aborted) {
           return;
         }
+        const durationMs = Math.max(
+          0,
+          Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt),
+        );
         liveSettled = true;
         const immediateStamp = nextReport.summary.generatedAt || new Date().toISOString();
         const immediateSnap: SavedProcessMiningSnapshot = {
@@ -184,6 +228,20 @@ export function useProcessMiningAnalysis(
         setError("");
         setLoading(false);
         setRefreshing(false);
+
+        if (userId) {
+          emitRunTelemetry({
+            orgId: orgId || null,
+            orgName: metaRef.current.orgName || null,
+            actorId: userId,
+            actorName: userName || null,
+            filters,
+            projectTitle: resolveProjectTitle(nextReport),
+            report: nextReport,
+            durationMs,
+            status: "completed",
+          });
+        }
 
         if (orgId) {
           const persisted = await saveProcessMiningSnapshot({
@@ -204,8 +262,30 @@ export function useProcessMiningAnalysis(
         if (caught instanceof DOMException && caught.name === "AbortError") {
           return;
         }
-        if (seq !== requestSeq.current) {
+        if (seq !== requestSeq.current || controller.signal.aborted) {
           return;
+        }
+        const durationMs = Math.max(
+          0,
+          Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt),
+        );
+        const failureMessage = readableUiError(
+          caught,
+          "Unable to load workflow records for Deep Process Analysis right now.",
+          "read",
+        );
+        if (userId) {
+          emitRunTelemetry({
+            orgId: orgId || null,
+            orgName: metaRef.current.orgName || null,
+            actorId: userId,
+            actorName: userName || null,
+            filters,
+            projectTitle: resolveProjectTitle(null),
+            durationMs,
+            status: "failed",
+            errorMessage: failureMessage,
+          });
         }
         liveSettled = true;
         const dbSnap = await dbPromise.catch(() => null);
@@ -221,13 +301,7 @@ export function useProcessMiningAnalysis(
           setIsCachedSnapshot(true);
           setError("");
         } else {
-          setError(
-            readableUiError(
-              caught,
-              "Unable to reach the live analysis server right now.",
-              "read",
-            ),
-          );
+          setError(failureMessage);
         }
         setLoading(false);
         setRefreshing(false);

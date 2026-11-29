@@ -111,6 +111,14 @@ export function DeepAnalysisPanel({
   onOpenProject?: (projectId: string) => void;
   onOpenTaskId?: (taskId: string) => void;
 }) {
+  const projectTitlesById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const project of projects) {
+      map[project.id] = project.title;
+    }
+    return map;
+  }, [projects]);
+
   const {
     filters,
     updateFilters,
@@ -125,7 +133,12 @@ export function DeepAnalysisPanel({
     progress,
     error,
     invalidDateRange,
-  } = useProcessMiningAnalysis("", cacheScopeKey, { orgId, userId, userName });
+  } = useProcessMiningAnalysis("", cacheScopeKey, {
+    orgId,
+    userId,
+    userName,
+    projectTitlesById,
+  });
 
   const [detailTab, setDetailTab] = useState<DetailTab>("projects");
   const [inspectedStage, setInspectedStage] = useState<string | null>(null);

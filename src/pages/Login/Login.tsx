@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { phase2Request } from "../../app/shared/phase2Api";
+import { fetchLoginBrandingSettings } from "../../app/features/administration/configuration/settingsService";
 import { INPUT_LIMITS } from "../../app/shared/inputLimits";
 import {
   LANDING_PREFERENCE_EVENT,
@@ -148,40 +148,18 @@ export function Login() {
     const syncBranding = async () => {
       setLoginBranding(readCachedLoginBranding());
       try {
-        const data = await phase2Request<{
-          login_portal_title?: string;
-          login_portal_subtitle?: string;
-          organization_name?: string;
-          organization_subtitle?: string;
-        }>("/auth/public-branding", { method: "GET" }, true);
+        const data = await fetchLoginBrandingSettings();
         if (!data) return;
-        const title =
-          data.login_portal_title?.trim() ||
-          data.organization_name?.trim() ||
-          DEFAULT_LOGIN_ORG;
+        const title = data.login_portal_title?.trim() || DEFAULT_LOGIN_ORG;
         const subtitle =
-          data.login_portal_subtitle?.trim() ||
-          data.organization_subtitle?.trim() ||
-          DEFAULT_LOGIN_SUBTITLE;
+          data.login_portal_subtitle?.trim() || DEFAULT_LOGIN_SUBTITLE;
         const next = {
           organization_name: title,
           organization_subtitle: subtitle,
         };
         if (active) setLoginBranding(next);
-        try {
-          window.localStorage?.setItem(
-            PUBLIC_BRANDING_STORAGE_KEY,
-            JSON.stringify({
-              login_portal_title: title,
-              login_portal_subtitle: subtitle,
-              ...next,
-            }),
-          );
-        } catch {
-          // Ignore storage write errors
-        }
       } catch {
-        // Offline or test environment without gateway
+        // Offline or public branding unavailable
       }
     };
     void syncBranding();

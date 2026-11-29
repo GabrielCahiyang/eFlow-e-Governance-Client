@@ -21,8 +21,6 @@ from routers.onboarding import router as onboarding_router
 from routers.staffing import router as staffing_router
 from routers.login_security import router as login_security_router
 from routers.help_assistant import router as help_assistant_router
-from routers.project_seals import router as project_seals_router
-from routers.process_mining import router as process_mining_router
 from routers.admin_retention import router as admin_retention_router
 from pds.worker import start_worker
 from services.retention_service import start_retention_worker
@@ -71,8 +69,6 @@ app.include_router(onboarding_router)
 app.include_router(staffing_router)
 app.include_router(login_security_router)
 app.include_router(help_assistant_router)
-app.include_router(project_seals_router)
-app.include_router(process_mining_router)
 app.include_router(admin_retention_router)
 
 

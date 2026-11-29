@@ -1,0 +1,733 @@
+/* Minimalist 12-column Bento Grid for Blockchain Sealing & Process Mining Maintenance */
+
+.eflow-bt {
+  display: grid;
+  gap: var(--eflow-space-5);
+  min-width: 0;
+  color: var(--eflow-text);
+}
+
+.eflow-bt-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--eflow-space-4);
+  min-width: 0;
+}
+
+.eflow-bt-span-3 {
+  grid-column: span 3 / span 3;
+}
+.eflow-bt-span-4 {
+  grid-column: span 4 / span 4;
+}
+.eflow-bt-span-5 {
+  grid-column: span 5 / span 5;
+}
+.eflow-bt-span-6 {
+  grid-column: span 6 / span 6;
+}
+.eflow-bt-span-12 {
+  grid-column: span 12 / span 12;
+}
+
+.eflow-bt-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eflow-space-3);
+  min-width: 0;
+  padding: var(--eflow-space-4);
+  background: var(--eflow-surface);
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-surface);
+}
+
+.eflow-bt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eflow-space-2);
+  flex-wrap: wrap;
+}
+
+.eflow-bt-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--eflow-text-sm);
+  font-weight: 600;
+  color: var(--eflow-text);
+  letter-spacing: -0.01em;
+}
+
+.eflow-bt-card-title svg {
+  color: var(--eflow-primary);
+  flex-shrink: 0;
+}
+
+.eflow-bt-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--eflow-text-muted);
+}
+
+/* Status pills */
+.eflow-bt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-pill--positive {
+  background: var(--eflow-positive-bg);
+  color: var(--eflow-positive-text);
+}
+
+.eflow-bt-pill--warning {
+  background: var(--eflow-warning-bg);
+  color: var(--eflow-warning-text);
+}
+
+.eflow-bt-pill--negative {
+  background: var(--eflow-negative-bg);
+  color: var(--eflow-negative-text);
+}
+
+.eflow-bt-pill--info {
+  background: var(--eflow-info-bg);
+  color: var(--eflow-info-text);
+}
+
+.eflow-bt-pill--neutral {
+  background: var(--eflow-subtle);
+  color: var(--eflow-text-secondary);
+}
+
+/* Alert strips inside cards */
+.eflow-bt-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--eflow-radius-control);
+  font-size: var(--eflow-text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.eflow-bt-alert svg {
+  flex-shrink: 0;
+}
+
+.eflow-bt-alert--danger {
+  background: var(--eflow-negative-bg);
+  color: var(--eflow-negative-text);
+  border: 1px solid color-mix(in srgb, var(--eflow-negative-text) 28%, transparent);
+}
+
+.eflow-bt-alert--warning {
+  background: var(--eflow-warning-bg);
+  color: var(--eflow-warning-text);
+  border: 1px solid color-mix(in srgb, var(--eflow-warning-text) 25%, transparent);
+}
+
+/* Hero metrics */
+.eflow-bt-hero-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--eflow-space-2);
+  flex-wrap: wrap;
+}
+
+.eflow-bt-hero-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--eflow-text);
+}
+
+.eflow-bt-hero-num {
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--eflow-text);
+}
+
+.eflow-bt-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Progress & proportion bars */
+.eflow-bt-bar-group {
+  display: grid;
+  gap: 5px;
+}
+
+.eflow-bt-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eflow-space-2);
+  font-size: var(--eflow-text-xs);
+  color: var(--eflow-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-bar-meta strong {
+  color: var(--eflow-text);
+  font-weight: 600;
+}
+
+.eflow-bt-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--eflow-subtle);
+  overflow: hidden;
+}
+
+.eflow-bt-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 180ms ease;
+}
+
+.eflow-bt-bar-fill--ok {
+  background: var(--eflow-positive-text);
+}
+
+.eflow-bt-bar-fill--warn {
+  background: var(--eflow-warning-text);
+}
+
+.eflow-bt-bar-fill--danger {
+  background: var(--eflow-negative-text);
+}
+
+.eflow-bt-bar-fill--primary {
+  background: var(--eflow-primary);
+}
+
+/* Compact key-value lists */
+.eflow-bt-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 14px;
+  margin: 0;
+  padding-top: var(--eflow-space-2);
+  border-top: 1px solid var(--eflow-border);
+  font-size: var(--eflow-text-xs);
+}
+
+.eflow-bt-kv dt {
+  color: var(--eflow-text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.eflow-bt-kv dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  text-align: right;
+  font-weight: 500;
+  color: var(--eflow-text);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.eflow-bt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-sm);
+  background: var(--eflow-subtle);
+  color: var(--eflow-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.eflow-bt-icon-btn:hover {
+  background: var(--eflow-secondary);
+  color: var(--eflow-text);
+}
+
+.eflow-bt-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--eflow-primary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.eflow-bt-link:hover {
+  text-decoration: underline;
+}
+
+/* 2x2 stat tiles */
+.eflow-bt-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--eflow-space-2);
+}
+
+.eflow-bt-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: var(--eflow-radius-control);
+  background: var(--eflow-subtle);
+  border: 1px solid color-mix(in srgb, var(--eflow-border) 65%, transparent);
+  min-width: 0;
+}
+
+.eflow-bt-tile span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--eflow-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eflow-bt-tile strong {
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--eflow-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-tile strong.is-compact {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.eflow-bt-tile strong.is-positive {
+  color: var(--eflow-positive-text);
+}
+
+.eflow-bt-tile strong.is-warning {
+  color: var(--eflow-warning-text);
+}
+
+.eflow-bt-tile strong.is-negative {
+  color: var(--eflow-negative-text);
+}
+
+/* 3-stat mini strip */
+.eflow-bt-tri-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--eflow-space-2);
+}
+
+/* 4-metric maintenance strip */
+.eflow-bt-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--eflow-space-2);
+}
+
+/* Toggle switch row */
+.eflow-bt-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eflow-space-3);
+  padding: 10px 12px;
+  border-radius: var(--eflow-radius-control);
+  background: var(--eflow-subtle);
+  border: 1px solid color-mix(in srgb, var(--eflow-border) 70%, transparent);
+}
+
+.eflow-bt-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--eflow-text-sm);
+  font-weight: 600;
+  color: var(--eflow-text);
+}
+
+.eflow-bt-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--eflow-switch);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+  flex-shrink: 0;
+}
+
+.eflow-bt-switch[aria-checked="true"] {
+  background: var(--eflow-primary);
+}
+
+.eflow-bt-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.eflow-bt-switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--eflow-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 22%);
+  transform: translateX(0);
+  transition: transform 150ms ease;
+}
+
+.eflow-bt-switch[aria-checked="true"] .eflow-bt-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* 3 bounded numeric inputs */
+.eflow-bt-inputs-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--eflow-space-3);
+}
+
+.eflow-bt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.eflow-bt-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--eflow-text-secondary);
+}
+
+.eflow-bt-field input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-control);
+  background: var(--eflow-surface);
+  color: var(--eflow-text);
+  font-size: var(--eflow-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-field input:focus {
+  outline: none;
+  border-color: var(--eflow-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--eflow-primary) 18%, transparent);
+}
+
+.eflow-bt-field input[aria-invalid="true"] {
+  border-color: var(--eflow-danger);
+}
+
+.eflow-bt-field-hint {
+  font-size: 11px;
+  color: var(--eflow-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.eflow-bt-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--eflow-space-2);
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+/* 7-day SVG sparkline */
+.eflow-bt-sparkline {
+  margin-top: auto;
+  padding-top: var(--eflow-space-2);
+  border-top: 1px solid var(--eflow-border);
+}
+
+.eflow-bt-sparkline-svg {
+  width: 100%;
+  height: 58px;
+  display: block;
+}
+
+.eflow-bt-sparkline-labels {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--eflow-text-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Top offices list */
+.eflow-bt-office-list {
+  display: grid;
+  gap: 8px;
+}
+
+.eflow-bt-office-row {
+  display: grid;
+  gap: 4px;
+}
+
+.eflow-bt-office-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--eflow-text-xs);
+}
+
+.eflow-bt-office-name {
+  color: var(--eflow-text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eflow-bt-office-count {
+  color: var(--eflow-text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.eflow-bt-scope-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: var(--eflow-space-2);
+  border-top: 1px solid var(--eflow-border);
+}
+
+/* Search & segmented filter bar */
+.eflow-bt-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--eflow-space-2);
+  flex-wrap: wrap;
+}
+
+.eflow-bt-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 220px;
+}
+
+.eflow-bt-search svg {
+  position: absolute;
+  left: 10px;
+  color: var(--eflow-text-muted);
+  pointer-events: none;
+}
+
+.eflow-bt-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-control);
+  background: var(--eflow-surface);
+  color: var(--eflow-text);
+  font-size: var(--eflow-text-xs);
+}
+
+.eflow-bt-search input:focus {
+  outline: none;
+  border-color: var(--eflow-primary);
+}
+
+.eflow-bt-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--eflow-radius-control);
+  border: 1px solid var(--eflow-border);
+  background: var(--eflow-subtle);
+}
+
+.eflow-bt-seg button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--eflow-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.eflow-bt-seg button[aria-pressed="true"] {
+  background: var(--eflow-surface);
+  color: var(--eflow-text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+/* Hairline tables */
+.eflow-bt-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-control);
+}
+
+.eflow-bt-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--eflow-text-xs);
+}
+
+.eflow-bt-table th,
+.eflow-bt-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--eflow-border);
+  vertical-align: middle;
+}
+
+.eflow-bt-table th {
+  background: var(--eflow-subtle);
+  color: var(--eflow-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.eflow-bt-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.eflow-bt-table tbody tr:hover {
+  background: color-mix(in srgb, var(--eflow-subtle) 65%, transparent);
+}
+
+.eflow-bt-cell-primary {
+  font-weight: 600;
+  color: var(--eflow-text);
+}
+
+.eflow-bt-cell-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--eflow-text-muted);
+}
+
+.eflow-bt-cell-err {
+  display: block;
+  margin-top: 2px;
+  max-width: 260px;
+  font-size: 11px;
+  color: var(--eflow-negative-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eflow-bt-empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: var(--eflow-text-xs);
+  color: var(--eflow-text-muted);
+}
+
+.eflow-bt-skeleton {
+  height: 76px;
+  border-radius: var(--eflow-radius-control);
+  background: var(--eflow-subtle);
+  opacity: 0.7;
+}
+
+@keyframes eflow-bt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.eflow-bt-spin {
+  animation: eflow-bt-spin 0.8s linear infinite;
+}
+
+@media (max-width: 1023px) {
+  .eflow-bt-span-3,
+  .eflow-bt-span-4,
+  .eflow-bt-span-5,
+  .eflow-bt-span-6,
+  .eflow-bt-span-12 {
+    grid-column: span 12 / span 12;
+  }
+
+  .eflow-bt-switch {
+    min-height: 22px !important;
+  }
+
+  .eflow-bt-icon-btn {
+    min-height: 28px !important;
+    width: 28px;
+    height: 28px;
+  }
+
+  .eflow-bt-seg button {
+    min-height: 30px !important;
+  }
+}
+
+@media (max-width: 639px) {
+  .eflow-bt-metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .eflow-bt-inputs-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eflow-bt-search {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+}

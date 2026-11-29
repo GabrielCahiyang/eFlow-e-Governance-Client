@@ -8,8 +8,25 @@ import { SkillTagMaintenance } from "./SkillTagMaintenance";
 import { StatusMaintenance } from "./StatusMaintenance";
 import { WorkloadMaintenance } from "./WorkloadMaintenance";
 import { ArchiveRetentionMaintenance } from "../retention/ArchiveRetentionMaintenance";
+import { BlockchainProcessMiningMaintenance } from "../blockchain-telemetry";
 
-export type SystemIntegrationsTab = "general" | "statuses" | "skills" | "workload" | "retention";
+export type SystemIntegrationsTab =
+  | "general"
+  | "statuses"
+  | "skills"
+  | "workload"
+  | "retention"
+  | "blockchain_telemetry";
+
+function isAdminOnlySystemTab(tab: SystemIntegrationsTab): boolean {
+  return (
+    tab === "statuses" ||
+    tab === "skills" ||
+    tab === "workload" ||
+    tab === "retention" ||
+    tab === "blockchain_telemetry"
+  );
+}
 
 export function SystemIntegrationsWorkspace({
   initialTab = "general",
@@ -21,12 +38,12 @@ export function SystemIntegrationsWorkspace({
   const [tab, setTab] = useState<SystemIntegrationsTab>(initialTab);
 
   useEffect(() => {
-    if ((initialTab === "statuses" || initialTab === "skills" || initialTab === "workload" || initialTab === "retention") && !isAdmin) setTab("general");
+    if (isAdminOnlySystemTab(initialTab) && !isAdmin) setTab("general");
     else setTab(initialTab);
   }, [initialTab, isAdmin]);
 
   const activeTab: SystemIntegrationsTab =
-    (tab === "statuses" || tab === "skills" || tab === "workload" || tab === "retention") && !isAdmin ? "general" : tab;
+    isAdminOnlySystemTab(tab) && !isAdmin ? "general" : tab;
 
   const tabs: WorkspaceTab[] = [
     {
@@ -56,6 +73,11 @@ export function SystemIntegrationsWorkspace({
             label: "Archive & Retention",
             content: <ArchiveRetentionMaintenance embedded />,
           },
+          {
+            id: "blockchain_telemetry",
+            label: "Blockchain & Process Mining",
+            content: <BlockchainProcessMiningMaintenance embedded />,
+          },
         ]
       : []),
   ];
@@ -64,7 +86,7 @@ export function SystemIntegrationsWorkspace({
     <div className="min-h-full space-y-6">
       <WorkspaceHeader
         title="System & Maintenance"
-        description="Configure branding, invitation defaults, deadline rules, maintenance notices, work statuses, skill tags, workload overload thresholds, and archive retention."
+        description="Configure branding, invitation defaults, deadline rules, maintenance notices, work statuses, skill tags, workload overload thresholds, archive retention, and blockchain & process mining maintenance."
       />
       <WorkspaceTabs
         label="System & Maintenance sections"

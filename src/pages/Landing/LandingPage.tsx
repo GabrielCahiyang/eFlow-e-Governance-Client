@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import { ArrowRight } from "lucide-react";
 import { EFlowMark } from "../../components/EFlowMark";
-import { phase2Request } from "../../app/shared/phase2Api";
+import { fetchLoginBrandingSettings } from "../../app/features/administration/configuration/settingsService";
 import { LandingBoardStage } from "./components/LandingBoardStage";
 import { LandingFooter } from "./components/LandingFooter";
 import styles from "./LandingPage.module.scss";
@@ -79,11 +79,8 @@ export function LandingPage({ onSignIn }: LandingPageProps) {
     let active = true;
     const syncBranding = async () => {
       try {
-        const data = await phase2Request<{
-          login_portal_title?: string;
-          organization_name?: string;
-        }>("/auth/public-branding", { method: "GET" }, true);
-        const name = data?.login_portal_title?.trim() || data?.organization_name?.trim();
+        const data = await fetchLoginBrandingSettings();
+        const name = data?.login_portal_title?.trim();
         if (active && name) {
           setOrganizationName(name);
         }

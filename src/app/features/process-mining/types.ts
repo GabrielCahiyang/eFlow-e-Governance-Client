@@ -27,17 +27,6 @@ export interface ProcessMiningProgress {
   history: ProcessMiningProgressStep[];
 }
 
-export interface ProcessMiningJobSnapshot {
-  job_id: string;
-  status: "queued" | "processing" | "completed" | "failed";
-  position?: number | null;
-  jobs_ahead?: number;
-  queue_depth?: number;
-  progress?: ProcessMiningProgress | null;
-  result?: ProcessMiningReport | null;
-  error?: string | null;
-}
-
 export interface ProcessMiningSummary {
   projectsAnalyzed: number;
   totalEvents: number;

@@ -12,9 +12,9 @@ export function ProcessMiningLoader({
     ? progress.history
     : [
         {
-          stage: progress?.stage || "connecting",
+          stage: progress?.stage || "loading_scope",
           message:
-            progress?.message || "Preparing server-side Process Mining analysis…",
+            progress?.message || "Preparing Deep Process Analysis…",
         },
       ];
   const currentMessage =
@@ -34,10 +34,10 @@ export function ProcessMiningLoader({
       <section className="pm-loader-card">
         <div className="pm-loader-head">
           <Workflow size={18} className="text-[var(--eflow-primary,#0c6f6b)]" aria-hidden="true" />
-          <h2>Running server-side Process Mining</h2>
+          <h2>Running Deep Process Analysis</h2>
         </div>
         <p className="pm-loader-sub">
-          Reconstructing workflow traces, measuring stage waiting times, and checking conformance on the eFlow analysis server.
+          Reconstructing workflow traces, measuring stage waiting times, and checking conformance across permitted Office records.
         </p>
 
         <ol className="pm-activity" aria-label="Analysis activity">

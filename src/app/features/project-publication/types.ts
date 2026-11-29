@@ -56,12 +56,35 @@ export interface SealStatus {
   auto_archive_at: string | null;
   snapshot: ProjectSeal | null;
 }
+export interface SealWalletHealth {
+  publisher_address: string | null;
+  balance_wei: string | null;
+  balance_pol: string | null;
+  gas_price_gwei: string | null;
+  estimated_gas_units: number;
+  estimated_fee_wei: string | null;
+  estimated_fee_pol: string | null;
+  max_fee_pol: string;
+  estimated_seals_remaining: number | null;
+  can_seal: boolean;
+  insufficient_balance: boolean;
+  fee_exceeds_cap: boolean;
+  low_balance: boolean;
+  block_reason: string | null;
+  contract_address: string | null;
+  contract_verified: boolean;
+  rpc_connected: boolean;
+  rpc_host: string | null;
+  block_number: number | null;
+  checked_at: string;
+}
 export interface SealConfiguration {
   mode: "simulation" | "live";
   chain_id: number;
   configured: boolean;
   worker_enabled: boolean;
   message: string;
+  wallet?: SealWalletHealth;
 }
 export interface PublicCertificate {
   id: string;
