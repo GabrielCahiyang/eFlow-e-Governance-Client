@@ -711,4 +711,60 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(weirdReply.title).toMatch(/Flow Audit/i);
     expect(weirdReply.actions?.some((a) => a.kind === "open_audit")).toBe(true);
   });
+
+  it("hard-blocks duplicate Final Approvals, Amount Checks on Task/Subtask reviews, and Rejection on work output flows while protecting the sole Final Approval", () => {
+    const start = makeNode("start", "start", { label: "Work Submitted" });
+    const rev = makeNode("rev", "role_step", { label: "Lead Review", targetRoleKey: "project_lead" });
+    const gw = makeNode("gw", "condition_gateway", {
+      label: "Amount ≥ ₱50k",
+      configJson: { field: "amount", op: "gte", value: 50000 },
+    });
+    const ok1 = makeNode("ok1", "terminal_approved", { label: "Completed & Verified" });
+    const ok2 = makeNode("ok2", "terminal_approved", { label: "Duplicate Final Approval" });
+    const rej = makeNode("rej", "terminal_rejected", { label: "Rejected" });
+
+    const nodes = [start, rev, gw, ok1, ok2, rej];
+    const edges = [
+      makeEdge("e1", "start", "gw", "approve"),
+      makeEdge("e2", "gw", "rev", "conditional", {
+        conditionJson: { field: "amount", op: "gte", value: 50000 },
+      }),
+      makeEdge("e3", "gw", "ok1", "default"),
+      makeEdge("e4", "rev", "ok1", "approve"),
+      makeEdge("e5", "rev", "ok2", "approve"),
+      makeEdge("e6", "rev", "rej", "reject"),
+    ];
+
+    const check = validateWorkflowGraph(nodes, edges, SAMPLE_STAFF, {}, [], "task_submission");
+    expect(check.valid).toBe(false);
+    expect(check.errors.some((e) => e.code === "duplicate_approved")).toBe(true);
+    expect(check.errors.some((e) => e.code === "disallowed_amount_check")).toBe(true);
+    expect(check.errors.some((e) => e.code === "disallowed_rejection")).toBe(true);
+
+    // Sole Final Approval cannot be deleted by removeNodeWithBridge
+    const cleanNodes = [start, rev, ok1];
+    const cleanEdges = [makeEdge("c1", "start", "rev", "approve"), makeEdge("c2", "rev", "ok1", "approve")];
+    const protectedRes = removeNodeWithBridge(cleanNodes, cleanEdges, "ok1");
+    expect(protectedRes.nodes.some((n) => n.id === "ok1")).toBe(true);
+
+    // Simulator hides Request Amount (₱) when allowAmountCheck is false
+    const sim = simulateWorkflowRoute(cleanNodes, cleanEdges, SAMPLE_STAFF, {
+      amount: 0,
+      officeId: null,
+    });
+    render(
+      <WorkflowRouteSimulator
+        assignableRoles={[{ key: "head", label: "Head" }]}
+        allowAmountCheck={false}
+        allowedSubRoles={["nearest_lead", "project_lead", "task_lead"]}
+        amountRaw="0"
+        onAmountChange={vi.fn()}
+        requesterRoleKey=""
+        onRequesterRoleChange={vi.fn()}
+        simulation={sim}
+        onFocusNode={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText(/Request Amount/i)).toBeNull();
+  });
 });

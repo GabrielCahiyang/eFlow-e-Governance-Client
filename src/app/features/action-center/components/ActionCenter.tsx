@@ -75,6 +75,7 @@ export function ActionCenter({role,hasLeadingWork=false,page='Inbox',onNavigate}
           'proposal',
           'collaboration',
           'conversation',
+          'workflow',
         ].includes(destination.intent.kind),
     );
     if(item.taskId && !skipsPersonalTaskCheck && !tasks.some(task=>task.id===item.taskId)&&!(destination?.intent.entityId&&['subtask','leading_task','subtask_review'].includes(destination.intent.kind))) {setNotice('The referenced task is unavailable, deleted or outside your access. Open your current work or review queue.');return;}

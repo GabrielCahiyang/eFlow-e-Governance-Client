@@ -1,8 +1,9 @@
-import type {
-  GraphValidationResult,
-  WorkflowEdgeRecord,
-  WorkflowNodeRecord,
-  WorkflowPublishLockStatus,
+import {
+  getWorkflowEntityCapabilities,
+  type GraphValidationResult,
+  type WorkflowEdgeRecord,
+  type WorkflowNodeRecord,
+  type WorkflowPublishLockStatus,
 } from "../types";
 import type { WorkflowHealthReport } from "./workflowFlowAdvisor";
 
@@ -186,7 +187,25 @@ export function answerWorkflowQuestion(
     };
   }
 
-  // 4. Amount Check / Conditional Branching
+  // 4. Rejection / Final Approval meaning & rules
+  if (/(reject|declin|final approval|two final|endpoint|terminal|outcome)/.test(q)) {
+    const caps = getWorkflowEntityCapabilities(ctx.entityType);
+    return {
+      title: `Outcomes on "${ctx.blueprintName}"`,
+      body: "Every LEDIPO approval flow keeps strictly ONE Submission start and ONE Final Approval endpoint so requests never split into conflicting end states.",
+      bullets: [
+        caps.allowRejection
+          ? `Rejection (optional, max 1): ${caps.rejectionDescription}`
+          : 'No Rejection block here: Work reviews and closeouts use "Send back for revision" so staff can fix and resubmit outputs instead of permanently killing work.',
+        caps.allowAmountCheck
+          ? "Amount Check is enabled because this is a financial request flow."
+          : "Amount Check is hidden here because this flow does not carry a ₱ request amount.",
+      ],
+      actions: [{ kind: "open_audit", label: "Run Flow Audit" }],
+    };
+  }
+
+  // 5. Amount Check / Conditional Branching
   if (/(amount|50|peso|₱|branch|condition|gateway|threshold|split|otherwise)/.test(q)) {
     return {
       title: "How Amount Check Branching Works",

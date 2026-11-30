@@ -85,6 +85,10 @@ const VISUAL_BY_TYPE: Partial<Record<NotificationType, Omit<NotificationVisual, 
   project_office_invitation: { icon: UserPlus, categoryLabel: "Invitation", tone: "info" },
   office_invitation: { icon: UserPlus, categoryLabel: "Invitation", tone: "info" },
   office_invitation_accepted: { icon: UserPlus, categoryLabel: "Invitation", tone: "positive" },
+  workflow_approval: { icon: ShieldCheck, categoryLabel: "Approval needed", tone: "warning" },
+  workflow_completed: { icon: ClipboardCheck, categoryLabel: "Approved", tone: "positive" },
+  workflow_returned: { icon: RefreshCw, categoryLabel: "Changes requested", tone: "warning" },
+  workflow_rejected: { icon: AlertTriangle, categoryLabel: "Declined", tone: "danger" },
   system: { icon: Bell, categoryLabel: "System", tone: "neutral" },
 };
 
@@ -244,6 +248,8 @@ export function matchesNotificationCategory(
         "m7_personal_work_proposal",
         "project_approval",
         "project_completion_review",
+        "workflow_token",
+        "workflow_instance",
       ].includes(item.entityType || "")
     );
   }

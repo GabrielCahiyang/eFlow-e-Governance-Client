@@ -105,6 +105,7 @@ import {
   WORKFLOW_ENTITY_TYPE_OPTIONS,
   WORKFLOW_PROJECT_SUBROLES,
   getProjectSubRoleMeta,
+  getWorkflowEntityCapabilities,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type WorkflowApprovalPolicy,
@@ -456,6 +457,55 @@ export function WorkflowFlowBuilder() {
     [blueprints, selectedBlueprintId],
   );
 
+  const entityCapabilities = useMemo(
+    () => getWorkflowEntityCapabilities(selectedBlueprint?.entityType),
+    [selectedBlueprint?.entityType],
+  );
+
+  const allowedSubRoleOptions = useMemo(
+    () =>
+      WORKFLOW_PROJECT_SUBROLES.filter((sr) =>
+        entityCapabilities.allowedSubRoles.includes(sr.key),
+      ),
+    [entityCapabilities.allowedSubRoles],
+  );
+
+  const allowedActionHookOptions = useMemo(
+    () =>
+      WORKFLOW_ACTION_HOOK_OPTIONS.filter((opt) =>
+        entityCapabilities.allowedActionHooks.includes(opt.value),
+      ),
+    [entityCapabilities.allowedActionHooks],
+  );
+
+  const approvedTerminalCount = useMemo(
+    () => nodes.filter((n) => n.nodeType === "terminal_approved").length,
+    [nodes],
+  );
+
+  const rejectedTerminalCount = useMemo(
+    () => nodes.filter((n) => n.nodeType === "terminal_rejected").length,
+    [nodes],
+  );
+
+  const canAddStageType = useCallback(
+    (nodeType: WorkflowNodeType): boolean => {
+      if (nodeType === "role_step") return true;
+      if (nodeType === "condition_gateway") return entityCapabilities.allowAmountCheck;
+      if (nodeType === "terminal_approved") return approvedTerminalCount === 0;
+      if (nodeType === "terminal_rejected") {
+        return entityCapabilities.allowRejection && rejectedTerminalCount === 0;
+      }
+      return false;
+    },
+    [
+      entityCapabilities.allowAmountCheck,
+      entityCapabilities.allowRejection,
+      approvedTerminalCount,
+      rejectedTerminalCount,
+    ],
+  );
+
   const existingDraftVersion = useMemo(
     () => selectedBlueprint?.versions.find((v) => v.status === "draft") || null,
     [selectedBlueprint],
@@ -677,6 +727,10 @@ export function WorkflowFlowBuilder() {
     (nodeType: WorkflowNodeType) => {
       if (!isDraft) return;
       setAddMenuOpen(false);
+      if (!canAddStageType(nodeType)) {
+        toast("That stage type is not allowed or already exists in this flow.", "info");
+        return;
+      }
       // Smart auto-wire: insert after selected non-terminal node, OR splice before Final Approval
       if (
         selectedNode &&
@@ -755,6 +809,8 @@ export function WorkflowFlowBuilder() {
     },
     [
       isDraft,
+      canAddStageType,
+      toast,
       selectedNode,
       handleInsertAfterNode,
       nodes,
@@ -794,6 +850,10 @@ export function WorkflowFlowBuilder() {
       }
       event.preventDefault();
       setAddMenuOpen(false);
+      if (!canAddStageType(rawType)) {
+        toast("That stage type is not allowed or already exists in this flow.", "info");
+        return;
+      }
       const instance = rfInstanceRef.current;
       const flowPos = instance
         ? instance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
@@ -808,14 +868,21 @@ export function WorkflowFlowBuilder() {
       setSelectedEdgeId(null);
       toast(`Dropped "${newNode.label}" — drag from a dot to connect it.`, "info");
     },
-    [isDraft, buildNewNode, commitGraph, nodes, edges, direction, toast],
+    [isDraft, canAddStageType, buildNewNode, commitGraph, nodes, edges, direction, toast],
   );
 
   const handleDuplicateNode = useCallback(
     (nodeId: string) => {
       if (!isDraft) return;
       const source = nodes.find((n) => n.id === nodeId);
-      if (!source || source.nodeType === "start") return;
+      if (
+        !source ||
+        source.nodeType === "start" ||
+        source.nodeType === "terminal_approved" ||
+        source.nodeType === "terminal_rejected"
+      ) {
+        return;
+      }
       const copy: WorkflowNodeRecord = {
         ...source,
         id: crypto.randomUUID(),
@@ -850,6 +917,10 @@ export function WorkflowFlowBuilder() {
       if (!isDraft) return;
       const target = nodes.find((n) => n.id === nodeId);
       if (!target || target.nodeType === "start") return;
+      if (target.nodeType === "terminal_approved" && approvedTerminalCount <= 1) {
+        toast("Every flow must keep one Final Approval stage.", "info");
+        return;
+      }
       const result = removeNodeWithBridge(nodes, edges, nodeId);
       const arranged = autoLayoutWorkflowNodes(result.nodes, result.edges, direction);
       commitGraph(arranged, result.edges, direction);
@@ -859,7 +930,17 @@ export function WorkflowFlowBuilder() {
       }
       scheduleFitView(200);
     },
-    [isDraft, nodes, edges, direction, commitGraph, selectedNodeId, toast, scheduleFitView],
+    [
+      isDraft,
+      approvedTerminalCount,
+      nodes,
+      edges,
+      direction,
+      commitGraph,
+      selectedNodeId,
+      toast,
+      scheduleFitView,
+    ],
   );
 
   const handleDeleteEdge = useCallback(
@@ -1015,6 +1096,12 @@ export function WorkflowFlowBuilder() {
           thresholdAmount: cond?.amount ?? null,
           thresholdOp: cond?.op,
           actionHookLabel: getActionHookShortLabel(node.actionHook),
+          rejectionSummary: entityCapabilities.rejectionSummary,
+          canDuplicate:
+            node.nodeType === "role_step" || node.nodeType === "condition_gateway",
+          canDelete:
+            node.nodeType !== "start" &&
+            !(node.nodeType === "terminal_approved" && approvedTerminalCount <= 1),
           direction,
           editable: isDraft,
           simState: simulation ? (simIndexMap.has(node.id) ? "hit" : "dim") : "none",
@@ -1037,6 +1124,8 @@ export function WorkflowFlowBuilder() {
     isDraft,
     roleLabelMap,
     incomingCountMap,
+    entityCapabilities.rejectionSummary,
+    approvedTerminalCount,
     direction,
     simulation,
     errorsByNodeId,
@@ -1123,6 +1212,7 @@ export function WorkflowFlowBuilder() {
           edgeType: edge.edgeType,
           label: edge.label || "",
           editable: isDraft,
+          allowAmountCheck: entityCapabilities.allowAmountCheck,
           direction,
           returnCorridorX: minNodeX,
           returnCorridorY: minNodeY,
@@ -1152,6 +1242,7 @@ export function WorkflowFlowBuilder() {
     simulation,
     errorEdgeIds,
     isDraft,
+    entityCapabilities.allowAmountCheck,
     handleInsertOnEdge,
     handleDeleteEdge,
   ]);
@@ -2246,6 +2337,8 @@ export function WorkflowFlowBuilder() {
       {simOpen && simulation && (
         <WorkflowRouteSimulator
           assignableRoles={assignableRoles}
+          allowAmountCheck={entityCapabilities.allowAmountCheck}
+          allowedSubRoles={entityCapabilities.allowedSubRoles}
           amountRaw={simAmountRaw}
           onAmountChange={setSimAmountRaw}
           requesterRoleKey={simRequesterRole}
@@ -2262,6 +2355,7 @@ export function WorkflowFlowBuilder() {
             nodes={nodes}
             edges={edges}
             staff={staff}
+            entityType={selectedBlueprint?.entityType}
             assignableRoles={assignableRoles}
             roleLabelMap={roleLabelMap}
             isDraft={isDraft}
@@ -2421,7 +2515,9 @@ export function WorkflowFlowBuilder() {
                                 colorClass: "text-[var(--eflow-negative-text)]",
                               },
                             ] as const
-                          ).map(({ type, label, Icon, colorClass }) => (
+                          )
+                            .filter((item) => canAddStageType(item.type))
+                            .map(({ type, label, Icon, colorClass }) => (
                             <button
                               key={type}
                               type="button"
@@ -2690,13 +2786,25 @@ export function WorkflowFlowBuilder() {
                           }}
                         >
                           <option value="">Select approver…</option>
-                          <optgroup label="Project & Work Sub-Roles (Dynamic per item)">
-                            {WORKFLOW_PROJECT_SUBROLES.map((sr) => (
-                              <option key={sr.key} value={sr.key}>
-                                {sr.label} ({sr.shortBadge})
+                          {allowedSubRoleOptions.length > 0 && (
+                            <optgroup label="Project & Work Sub-Roles (Dynamic per item)">
+                              {allowedSubRoleOptions.map((sr) => (
+                                <option key={sr.key} value={sr.key}>
+                                  {sr.label} ({sr.shortBadge})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {selectedIsSubRole &&
+                            selectedNode.targetRoleKey &&
+                            !entityCapabilities.allowedSubRoles.includes(
+                              selectedNode.targetRoleKey as never,
+                            ) && (
+                              <option value={selectedNode.targetRoleKey}>
+                                {selectedSubMeta?.label || selectedNode.targetRoleKey} (Not valid for
+                                this flow)
                               </option>
-                            ))}
-                          </optgroup>
+                            )}
                           <optgroup label="LEDIPO Office Roles">
                             {assignableRoles.map((role) => (
                               <option key={role.key} value={role.key}>
@@ -2917,31 +3025,41 @@ export function WorkflowFlowBuilder() {
                             )}
                           </div>
 
-                          {isDraft && approveEdges.length >= 1 && (
-                            <div className="eflow-wf-field">
-                              <label htmlFor="wf-route-parallel">Add Parallel Branch</label>
-                              <select
-                                id="wf-route-parallel"
-                                value=""
-                                onChange={(e) => {
-                                  if (e.target.value) {
-                                    addParallelBranch(selectedNode.id, e.target.value);
-                                  }
-                                }}
-                              >
-                                <option value="">+ Fork to another stage…</option>
-                                {inspectorForwardTargets
-                                  .filter(
-                                    (t) => !approveEdges.some((e) => e.targetNodeId === t.id),
-                                  )
-                                  .map((n) => (
-                                    <option key={n.id} value={n.id}>
-                                      {n.label}
-                                    </option>
-                                  ))}
-                              </select>
-                            </div>
-                          )}
+                          {isDraft &&
+                            approveEdges.length >= 1 &&
+                            inspectorForwardTargets.some(
+                              (t) =>
+                                t.nodeType !== "terminal_approved" &&
+                                t.nodeType !== "terminal_rejected" &&
+                                !approveEdges.some((e) => e.targetNodeId === t.id),
+                            ) && (
+                              <div className="eflow-wf-field">
+                                <label htmlFor="wf-route-parallel">Add Parallel Branch</label>
+                                <select
+                                  id="wf-route-parallel"
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      addParallelBranch(selectedNode.id, e.target.value);
+                                    }
+                                  }}
+                                >
+                                  <option value="">+ Fork to another stage…</option>
+                                  {inspectorForwardTargets
+                                    .filter(
+                                      (t) =>
+                                        t.nodeType !== "terminal_approved" &&
+                                        t.nodeType !== "terminal_rejected" &&
+                                        !approveEdges.some((e) => e.targetNodeId === t.id),
+                                    )
+                                    .map((n) => (
+                                      <option key={n.id} value={n.id}>
+                                        {n.label}
+                                      </option>
+                                    ))}
+                                </select>
+                              </div>
+                            )}
 
                           <div className="eflow-wf-field">
                             <label htmlFor="wf-route-return">On Return for Revision →</label>
@@ -2967,7 +3085,7 @@ export function WorkflowFlowBuilder() {
                             </select>
                           </div>
 
-                          {inspectorRejectTargets.length > 0 && (
+                          {entityCapabilities.allowRejection && inspectorRejectTargets.length > 0 && (
                             <div className="eflow-wf-field">
                               <label htmlFor="wf-route-reject">On Reject →</label>
                               <select
@@ -3099,79 +3217,97 @@ export function WorkflowFlowBuilder() {
                     );
                   })()}
 
-                {/* Final Approval / Rejection Controls */}
-                {(selectedNode.nodeType === "terminal_approved" ||
-                  selectedNode.nodeType === "terminal_rejected") && (
+                {/* Final Approval Controls (Protected single endpoint — flow-specific hooks only) */}
+                {selectedNode.nodeType === "terminal_approved" && (
                   <>
+                    <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5 text-[11.5px] text-[var(--eflow-text-secondary)]">
+                      Every approval path ends at this single <strong>Final Approval</strong> stage.
+                    </div>
                     <div className="eflow-wf-field">
-                      <label htmlFor="wf-term-outcome">Outcome</label>
+                      <label htmlFor="wf-term-hook">Automatic System Action</label>
                       <select
-                        id="wf-term-outcome"
-                        value={selectedNode.nodeType}
+                        id="wf-term-hook"
+                        value={selectedNode.actionHook || ""}
                         disabled={!isDraft}
                         onChange={(e) =>
-                          updateSelectedNode({
-                            nodeType: e.target.value as WorkflowNodeType,
-                            actionHook:
-                              e.target.value === "terminal_approved"
-                                ? selectedNode.actionHook
-                                : null,
-                          })
+                          updateSelectedNode({ actionHook: e.target.value || null })
                         }
                       >
-                        <option value="terminal_approved">Final Approval</option>
-                        <option value="terminal_rejected">Rejection</option>
+                        {allowedActionHookOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        {selectedNode.actionHook &&
+                          !entityCapabilities.allowedActionHooks.includes(
+                            selectedNode.actionHook,
+                          ) && (
+                            <option value={selectedNode.actionHook}>
+                              {getActionHookShortLabel(selectedNode.actionHook) ||
+                                selectedNode.actionHook}{" "}
+                              (Not valid for this flow)
+                            </option>
+                          )}
                       </select>
                     </div>
-
-                    {selectedNode.nodeType === "terminal_approved" && (
-                      <div className="eflow-wf-field">
-                        <label htmlFor="wf-term-hook">Automatic System Action</label>
-                        <select
-                          id="wf-term-hook"
-                          value={selectedNode.actionHook || ""}
-                          disabled={!isDraft}
-                          onChange={(e) =>
-                            updateSelectedNode({ actionHook: e.target.value || null })
-                          }
-                        >
-                          {WORKFLOW_ACTION_HOOK_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
                   </>
                 )}
 
-                {isDraft && selectedNode.nodeType !== "start" && (
-                  <>
-                    <hr className="eflow-wf-divider" />
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDuplicateNode(selectedNode.id)}
-                      >
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Duplicate
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]"
-                        onClick={() => handleDeleteNode(selectedNode.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Delete
-                      </Button>
-                    </div>
-                  </>
+                {/* Rejection Controls (Explains exactly what Rejection does on this flow) */}
+                {selectedNode.nodeType === "terminal_rejected" && (
+                  <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-negative-bg)] p-3 text-[12px] text-[var(--eflow-negative-text)]">
+                    <div className="mb-1 font-semibold">What Rejection Does</div>
+                    <p className="m-0 leading-relaxed">
+                      {entityCapabilities.allowRejection
+                        ? entityCapabilities.rejectionDescription
+                        : 'Work reviews and closeouts do not use permanent Rejection — remove this block and use "Send back for revision" instead.'}
+                    </p>
+                  </div>
                 )}
+
+                {isDraft &&
+                  selectedNode.nodeType !== "start" &&
+                  (() => {
+                    const showDup =
+                      selectedNode.nodeType === "role_step" ||
+                      selectedNode.nodeType === "condition_gateway";
+                    const showDel = !(
+                      selectedNode.nodeType === "terminal_approved" &&
+                      approvedTerminalCount <= 1
+                    );
+                    if (!showDup && !showDel) return null;
+                    return (
+                      <>
+                        <hr className="eflow-wf-divider" />
+                        <div className={showDup && showDel ? "grid grid-cols-2 gap-2" : "flex"}>
+                          {showDup && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className={!showDel ? "w-full" : undefined}
+                              onClick={() => handleDuplicateNode(selectedNode.id)}
+                            >
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              Duplicate
+                            </Button>
+                          )}
+                          {showDel && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className={`${!showDup ? "w-full " : ""}text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]`}
+                              onClick={() => handleDeleteNode(selectedNode.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Delete
+                            </Button>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
               </>
             ) : selectedEdge ? (
               <>
@@ -3224,9 +3360,17 @@ export function WorkflowFlowBuilder() {
                   >
                     <option value="approve">Approve / Next Stage</option>
                     <option value="return_for_revision">Return for Revision</option>
-                    <option value="reject">Reject</option>
-                    <option value="conditional">Matches Amount Rule</option>
-                    <option value="default">Otherwise (Default)</option>
+                    {(entityCapabilities.allowRejection || selectedEdge.edgeType === "reject") && (
+                      <option value="reject">Reject</option>
+                    )}
+                    {(entityCapabilities.allowAmountCheck ||
+                      selectedEdge.edgeType === "conditional" ||
+                      selectedEdge.edgeType === "default") && (
+                      <>
+                        <option value="conditional">Matches Amount Rule</option>
+                        <option value="default">Otherwise (Default)</option>
+                      </>
+                    )}
                   </select>
                 </div>
 

@@ -9,11 +9,17 @@ import {
 import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { formatSlaCompact } from "../engine/graphValidator";
-import { WORKFLOW_PROJECT_SUBROLES, type RouteSimulationResult } from "../types";
+import {
+  WORKFLOW_PROJECT_SUBROLES,
+  type RouteSimulationResult,
+  type WorkflowProjectSubRoleKey,
+} from "../types";
 import { EligibleApproversPopover } from "./EligibleApproversPopover";
 
 export interface WorkflowRouteSimulatorProps {
   assignableRoles: ReadonlyArray<{ key: string; label: string }>;
+  allowAmountCheck?: boolean;
+  allowedSubRoles?: readonly WorkflowProjectSubRoleKey[];
   amountRaw: string;
   onAmountChange: (raw: string) => void;
   requesterRoleKey: string;
@@ -24,11 +30,12 @@ export interface WorkflowRouteSimulatorProps {
 
 /**
  * LEDIPO-native Route Simulator panel.
- * Simulates amount branches, dynamic Project/Task/Subtask sub-role escalation,
- * LEDIPO officer counts, and Separation-of-Duties (SoD) self-approval clashes.
+ * Only renders Request Amount (₱) on financial flows and filters SoD sub-roles per flow capability.
  */
 export function WorkflowRouteSimulator({
   assignableRoles,
+  allowAmountCheck = true,
+  allowedSubRoles,
   amountRaw,
   onAmountChange,
   requesterRoleKey,
@@ -38,23 +45,30 @@ export function WorkflowRouteSimulator({
 }: WorkflowRouteSimulatorProps) {
   const slaLabel = formatSlaCompact(simulation.totalSlaHours);
   const approvalStageCount = simulation.steps.filter((s) => s.nodeType === "role_step").length;
+  const subRoleOptions = WORKFLOW_PROJECT_SUBROLES.filter(
+    (sr) =>
+      sr.key !== "nearest_lead" &&
+      (!allowedSubRoles || allowedSubRoles.includes(sr.key)),
+  );
 
   return (
     <section className="eflow-wf-sim-panel" aria-label="Route simulator">
       <div className="eflow-wf-sim-panel__controls">
-        <div className="eflow-wf-sim__field">
-          <label htmlFor="wf-sim-amount">Request Amount (₱)</label>
-          <div style={{ width: 164 }}>
-            <MoneyInput
-              id="wf-sim-amount"
-              value={amountRaw}
-              onValueChange={onAmountChange}
-              min={0}
-              max={INPUT_LIMITS.MONEY_MAX_LINE}
-              placeholder="50,000.00"
-            />
+        {allowAmountCheck && (
+          <div className="eflow-wf-sim__field">
+            <label htmlFor="wf-sim-amount">Request Amount (₱)</label>
+            <div style={{ width: 164 }}>
+              <MoneyInput
+                id="wf-sim-amount"
+                value={amountRaw}
+                onValueChange={onAmountChange}
+                min={0}
+                max={INPUT_LIMITS.MONEY_MAX_LINE}
+                placeholder="50,000.00"
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="eflow-wf-sim__field">
           <label htmlFor="wf-sim-role">Submitted By (SoD Check)</label>
@@ -64,13 +78,15 @@ export function WorkflowRouteSimulator({
             onChange={(e) => onRequesterRoleChange(e.target.value)}
           >
             <option value="">Standard LEDIPO Staff (no clash)</option>
-            <optgroup label="Project & Work Sub-Roles">
-              {WORKFLOW_PROJECT_SUBROLES.filter((sr) => sr.key !== "nearest_lead").map((sr) => (
-                <option key={sr.key} value={sr.key}>
-                  {sr.label}
-                </option>
-              ))}
-            </optgroup>
+            {subRoleOptions.length > 0 && (
+              <optgroup label="Project & Work Sub-Roles">
+                {subRoleOptions.map((sr) => (
+                  <option key={sr.key} value={sr.key}>
+                    {sr.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
             <optgroup label="LEDIPO Office Roles">
               {assignableRoles.map((role) => (
                 <option key={role.key} value={role.key}>

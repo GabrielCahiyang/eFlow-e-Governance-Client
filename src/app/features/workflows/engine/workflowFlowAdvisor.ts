@@ -1,5 +1,6 @@
 import {
   getProjectSubRoleMeta,
+  getWorkflowEntityCapabilities,
   isProjectSubRoleKey,
   type GraphValidationResult,
   type WorkflowEdgeRecord,
@@ -185,32 +186,63 @@ export function analyzeWorkflowHealth(input: {
     }
   }
 
-  // 3. Useless duplicate Final Approval blocks doing the exact same action
+  // 3. Useless duplicate Final Approval blocks — keep strictly one
   const approvedTerminals = nodes.filter((n) => n.nodeType === "terminal_approved");
   if (approvedTerminals.length > 1) {
-    const byHook = new Map<string, WorkflowNodeRecord[]>();
-    for (const term of approvedTerminals) {
-      const key = term.actionHook || "__none__";
-      const list = byHook.get(key) ?? [];
-      list.push(term);
-      byHook.set(key, list);
-    }
-    for (const [, dupTerms] of byHook.entries()) {
-      if (dupTerms.length > 1) {
-        findings.push({
-          id: `dup-term-${dupTerms[1].id}`,
-          category: "useless",
-          severity: "medium",
-          title: `Duplicate Final Approval block: "${dupTerms[1].label}"`,
-          detail: `"${dupTerms[0].label}" and "${dupTerms[1].label}" both end the flow with the exact same action. Point both incoming arrows to one Final Approval box to keep the flow clean.`,
-          nodeId: dupTerms[1].id,
-        });
-      }
+    for (const extra of approvedTerminals.slice(1)) {
+      findings.push({
+        id: `dup-term-${extra.id}`,
+        category: "useless",
+        severity: "high",
+        title: `Duplicate Final Approval block: "${extra.label}"`,
+        detail: `A flow must have only ONE Final Approval endpoint. Remove "${extra.label}" and route every approval path to "${approvedTerminals[0].label}".`,
+        nodeId: extra.id,
+        quickFix: {
+          type: "remove_node",
+          nodeId: extra.id,
+          label: `Remove "${extra.label}"`,
+        },
+      });
     }
   }
 
-  // 4. Unreachable / unused Rejection block
-  for (const rej of nodes.filter((n) => n.nodeType === "terminal_rejected")) {
+  // 4. Disallowed, duplicate, or unused Rejection block
+  const caps = getWorkflowEntityCapabilities(entityType);
+  const rejectedTerminals = nodes.filter((n) => n.nodeType === "terminal_rejected");
+  for (let i = 0; i < rejectedTerminals.length; i += 1) {
+    const rej = rejectedTerminals[i];
+    if (!caps.allowRejection) {
+      findings.push({
+        id: `disallowed-reject-${rej.id}`,
+        category: "useless",
+        severity: "high",
+        title: `Invalid Rejection block: "${rej.label}"`,
+        detail: `This flow uses "Send back for revision" instead of permanent Rejection. Remove "${rej.label}".`,
+        nodeId: rej.id,
+        quickFix: {
+          type: "remove_node",
+          nodeId: rej.id,
+          label: `Remove "${rej.label}"`,
+        },
+      });
+      continue;
+    }
+    if (i > 0) {
+      findings.push({
+        id: `dup-reject-${rej.id}`,
+        category: "useless",
+        severity: "high",
+        title: `Duplicate Rejection block: "${rej.label}"`,
+        detail: `Only one Rejection endpoint is allowed. Remove "${rej.label}".`,
+        nodeId: rej.id,
+        quickFix: {
+          type: "remove_node",
+          nodeId: rej.id,
+          label: `Remove "${rej.label}"`,
+        },
+      });
+      continue;
+    }
     const incomingCount = forwardEdges.filter((e) => e.targetNodeId === rej.id).length;
     if (incomingCount === 0) {
       findings.push({

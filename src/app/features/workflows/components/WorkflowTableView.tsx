@@ -24,6 +24,7 @@ import {
 import {
   WORKFLOW_PROJECT_SUBROLES,
   getProjectSubRoleMeta,
+  getWorkflowEntityCapabilities,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type WorkflowApprovalPolicy,
@@ -57,6 +58,7 @@ export interface WorkflowTableViewProps {
   nodes: readonly WorkflowNodeRecord[];
   edges: readonly WorkflowEdgeRecord[];
   staff: readonly WorkflowStaffMember[];
+  entityType?: string;
   assignableRoles: ReadonlyArray<{ key: string; label: string }>;
   roleLabelMap: Record<string, string>;
   isDraft: boolean;
@@ -79,6 +81,7 @@ export function WorkflowTableView({
   nodes,
   edges,
   staff,
+  entityType,
   assignableRoles,
   roleLabelMap,
   isDraft,
@@ -93,6 +96,19 @@ export function WorkflowTableView({
   onDeleteNode,
 }: WorkflowTableViewProps) {
   const [query, setQuery] = useState("");
+  const capabilities = useMemo(
+    () => getWorkflowEntityCapabilities(entityType),
+    [entityType],
+  );
+  const allowedSubRoles = useMemo(
+    () =>
+      WORKFLOW_PROJECT_SUBROLES.filter((sr) => capabilities.allowedSubRoles.includes(sr.key)),
+    [capabilities.allowedSubRoles],
+  );
+  const approvedTerminalCount = useMemo(
+    () => nodes.filter((n) => n.nodeType === "terminal_approved").length,
+    [nodes],
+  );
 
   const orderedNodes = useMemo(
     () => getTopologicalFlowOrder(nodes, edges),
@@ -266,13 +282,22 @@ export function WorkflowTableView({
                               }}
                             >
                               <option value="">Select approver…</option>
-                              <optgroup label="Project & Work Sub-Roles (Dynamic)">
-                                {WORKFLOW_PROJECT_SUBROLES.map((sr) => (
-                                  <option key={sr.key} value={sr.key}>
-                                    {sr.label} ({sr.shortBadge})
+                              {allowedSubRoles.length > 0 && (
+                                <optgroup label="Project & Work Sub-Roles (Dynamic)">
+                                  {allowedSubRoles.map((sr) => (
+                                    <option key={sr.key} value={sr.key}>
+                                      {sr.label} ({sr.shortBadge})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {isSubRole &&
+                                node.targetRoleKey &&
+                                !capabilities.allowedSubRoles.includes(node.targetRoleKey as never) && (
+                                  <option value={node.targetRoleKey}>
+                                    {roleLabel} (Not valid on this flow)
                                   </option>
-                                ))}
-                              </optgroup>
+                                )}
                               <optgroup label="LEDIPO Office Roles">
                                 {assignableRoles.map((r) => (
                                   <option key={r.key} value={r.key}>
@@ -453,8 +478,9 @@ export function WorkflowTableView({
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                         </Button>
-                        {isDraft && node.nodeType !== "start" && (
-                          <>
+                        {isDraft &&
+                          (node.nodeType === "role_step" ||
+                            node.nodeType === "condition_gateway") && (
                             <Button
                               type="button"
                               variant="ghost"
@@ -465,6 +491,13 @@ export function WorkflowTableView({
                             >
                               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
+                          )}
+                        {isDraft &&
+                          node.nodeType !== "start" &&
+                          !(
+                            node.nodeType === "terminal_approved" &&
+                            approvedTerminalCount <= 1
+                          ) && (
                             <Button
                               type="button"
                               variant="ghost"
@@ -476,8 +509,7 @@ export function WorkflowTableView({
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
-                          </>
-                        )}
+                          )}
                       </div>
                     </td>
                   </tr>

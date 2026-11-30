@@ -344,3 +344,103 @@ export const WORKFLOW_ENTITY_TYPE_OPTIONS = [
   { value: "project_closeout", label: "Project Closeout & Seal" },
   { value: "general_request", label: "General Office Request" },
 ] as const;
+
+export interface WorkflowEntityCapabilities {
+  allowAmountCheck: boolean;
+  allowRejection: boolean;
+  rejectionSummary: string;
+  rejectionDescription: string;
+  allowedSubRoles: readonly WorkflowProjectSubRoleKey[];
+  allowedActionHooks: readonly string[];
+  recommendedActionHook: string;
+}
+
+const CAPABILITIES_BY_ENTITY: Record<string, WorkflowEntityCapabilities> = {
+  petty_cash_request: {
+    allowAmountCheck: true,
+    allowRejection: true,
+    rejectionSummary: "Denies cash advance",
+    rejectionDescription:
+      "Permanently declines the cash advance request, releases any reserved budget hold, and notifies the requester.",
+    allowedSubRoles: ["project_lead"],
+    allowedActionHooks: ["", "release_cash_and_post_ledger"],
+    recommendedActionHook: "release_cash_and_post_ledger",
+  },
+  office_petty_cash: {
+    allowAmountCheck: true,
+    allowRejection: true,
+    rejectionSummary: "Denies petty cash",
+    rejectionDescription:
+      "Permanently declines the office petty cash request so no funds are released, and notifies the requester.",
+    allowedSubRoles: [],
+    allowedActionHooks: ["", "release_cash_and_post_ledger"],
+    recommendedActionHook: "release_cash_and_post_ledger",
+  },
+  project_funding: {
+    allowAmountCheck: true,
+    allowRejection: true,
+    rejectionSummary: "Declines funding",
+    rejectionDescription:
+      "Declines the funding allocation request without committing LEDIPO fiscal funds, and notifies the requester.",
+    allowedSubRoles: ["project_lead"],
+    allowedActionHooks: ["", "certify_project_funding"],
+    recommendedActionHook: "certify_project_funding",
+  },
+  project_opening: {
+    allowAmountCheck: false,
+    allowRejection: true,
+    rejectionSummary: "Declines project proposal",
+    rejectionDescription:
+      "Declines the non-head project proposal so the project is not opened in LEDIPO, and notifies the proposer.",
+    allowedSubRoles: [],
+    allowedActionHooks: ["", "approve_project_opening"],
+    recommendedActionHook: "approve_project_opening",
+  },
+  task_submission: {
+    allowAmountCheck: false,
+    allowRejection: false,
+    rejectionSummary: "",
+    rejectionDescription: "",
+    allowedSubRoles: ["nearest_lead", "project_lead", "task_lead"],
+    allowedActionHooks: ["", "complete_work_item"],
+    recommendedActionHook: "complete_work_item",
+  },
+  subtask_submission: {
+    allowAmountCheck: false,
+    allowRejection: false,
+    rejectionSummary: "",
+    rejectionDescription: "",
+    allowedSubRoles: ["nearest_lead", "subtask_lead", "task_lead", "project_lead"],
+    allowedActionHooks: ["", "approve_subtask_output"],
+    recommendedActionHook: "approve_subtask_output",
+  },
+  project_closeout: {
+    allowAmountCheck: false,
+    allowRejection: false,
+    rejectionSummary: "",
+    rejectionDescription: "",
+    allowedSubRoles: ["project_lead"],
+    allowedActionHooks: ["", "archive_and_seal_project"],
+    recommendedActionHook: "archive_and_seal_project",
+  },
+  general_request: {
+    allowAmountCheck: true,
+    allowRejection: true,
+    rejectionSummary: "Denies request",
+    rejectionDescription:
+      "Closes this request as permanently denied and notifies the requester with the approver's reason.",
+    allowedSubRoles: ["project_lead"],
+    allowedActionHooks: [""],
+    recommendedActionHook: "",
+  },
+};
+
+const DEFAULT_CAPABILITIES: WorkflowEntityCapabilities = CAPABILITIES_BY_ENTITY.general_request;
+
+/** Returns the strict allowed blocks, sub-roles, and hooks for a given LEDIPO workflow entity type. */
+export function getWorkflowEntityCapabilities(
+  entityType: string | null | undefined,
+): WorkflowEntityCapabilities {
+  if (!entityType) return DEFAULT_CAPABILITIES;
+  return CAPABILITIES_BY_ENTITY[entityType] ?? DEFAULT_CAPABILITIES;
+}

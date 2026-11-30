@@ -3,6 +3,7 @@ import { formatPeso, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import {
   getProjectSubRoleMeta,
+  getWorkflowEntityCapabilities,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type GraphValidationResult,
@@ -152,7 +153,9 @@ export function validateWorkflowGraph(
       nodeById.has(edge.targetNodeId),
   );
 
-  // 1. Entry & exit cardinality
+  // 1. Entry & exit cardinality (strictly 1 Submission, strictly 1 Final Approval, at most 1 Rejection where supported)
+  const capabilities = entityType ? getWorkflowEntityCapabilities(entityType) : null;
+
   const starts = nodes.filter((node) => node.nodeType === "start");
   if (starts.length !== 1) {
     errors.push({
@@ -162,11 +165,52 @@ export function validateWorkflowGraph(
   }
 
   const approvedTerminals = nodes.filter((node) => node.nodeType === "terminal_approved");
-  if (approvedTerminals.length < 1) {
+  if (approvedTerminals.length !== 1) {
     errors.push({
-      code: "missing_approved",
-      message: "Add at least one Final Approval stage.",
+      code: approvedTerminals.length < 1 ? "missing_approved" : "duplicate_approved",
+      nodeId: approvedTerminals.length > 1 ? approvedTerminals[1].id : undefined,
+      message: "An approval flow must have exactly one Final Approval stage.",
     });
+  }
+
+  const rejectedTerminals = nodes.filter((node) => node.nodeType === "terminal_rejected");
+  if (capabilities && !capabilities.allowRejection && rejectedTerminals.length > 0) {
+    for (const rej of rejectedTerminals) {
+      errors.push({
+        code: "disallowed_rejection",
+        nodeId: rej.id,
+        message: `Remove "${rej.label}" — work reviews and closeouts use "Send back for revision" instead of permanent Rejection.`,
+      });
+    }
+  } else if (rejectedTerminals.length > 1) {
+    errors.push({
+      code: "duplicate_rejected",
+      nodeId: rejectedTerminals[1].id,
+      message: "An approval flow can have at most one Rejection stage.",
+    });
+  }
+
+  if (capabilities && !capabilities.allowRejection) {
+    for (const edge of validEdges) {
+      if (edge.edgeType === "reject") {
+        errors.push({
+          code: "disallowed_rejection",
+          nodeId: edge.sourceNodeId,
+          edgeId: edge.id,
+          message: `Remove the Reject transition — this flow uses "Send back for revision" instead.`,
+        });
+      }
+    }
+  }
+
+  if (capabilities && !capabilities.allowAmountCheck) {
+    for (const gw of nodes.filter((n) => n.nodeType === "condition_gateway")) {
+      errors.push({
+        code: "disallowed_amount_check",
+        nodeId: gw.id,
+        message: `Remove Amount Check "${gw.label}" — this flow does not have a ₱ request amount.`,
+      });
+    }
   }
 
   // 2. Duplicate transition guard (same source, target, and edgeType)
@@ -391,18 +435,12 @@ export function validateWorkflowGraph(
         });
       } else if (isProjectSubRoleKey(node.targetRoleKey)) {
         const subMeta = getProjectSubRoleMeta(node.targetRoleKey);
-        if (
-          (node.targetRoleKey === "subtask_lead" || node.targetRoleKey === "task_lead") &&
-          entityType &&
-          ["petty_cash_request", "office_petty_cash", "project_funding", "project_opening"].includes(
-            entityType,
-          )
-        ) {
-          warnings.push({
+        if (capabilities && !capabilities.allowedSubRoles.includes(node.targetRoleKey)) {
+          errors.push({
             code: "subrole_context_mismatch",
             nodeId: node.id,
             roleKey: node.targetRoleKey,
-            message: `"${node.label}" uses ${subMeta?.label || node.targetRoleKey}, which applies to task/subtask work rather than office financial or project-opening requests.`,
+            message: `"${node.label}" cannot use ${subMeta?.label || node.targetRoleKey} on this flow type. Pick an approver role that exists for this request.`,
           });
         }
       } else if (staff.length > 0) {
@@ -656,6 +694,13 @@ export function removeNodeWithBridge(
 ): { nodes: WorkflowNodeRecord[]; edges: WorkflowEdgeRecord[]; bridged: boolean } {
   const target = nodes.find((n) => n.id === nodeId);
   if (!target || target.nodeType === "start") {
+    return { nodes: [...nodes], edges: [...edges], bridged: false };
+  }
+  // Protect the single Final Approval anchor unless a duplicate already exists
+  if (
+    target.nodeType === "terminal_approved" &&
+    nodes.filter((n) => n.nodeType === "terminal_approved").length <= 1
+  ) {
     return { nodes: [...nodes], edges: [...edges], bridged: false };
   }
 

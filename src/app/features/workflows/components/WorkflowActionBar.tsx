@@ -48,6 +48,18 @@ export function WorkflowActionBar({
   if (mode === "decide" && (!tokenId || isRequester)) return null;
   if (mode === "resubmit" && !isRequester) return null;
 
+  const broadcastDomainRefresh = () => {
+    if (typeof window === "undefined") return;
+    for (const evt of [
+      "eflow:work-updated",
+      "eflow:project-setup",
+      "eflow:finance-updated",
+      "eflow:expenses-updated",
+    ]) {
+      window.dispatchEvent(new Event(evt));
+    }
+  };
+
   const handleDecision = async (action: "approve" | "return" | "reject") => {
     if (!tokenId || pendingAction) return;
     if ((action === "return" || action === "reject") && !remarks.trim()) {
@@ -59,6 +71,7 @@ export function WorkflowActionBar({
     try {
       await advanceWorkflowToken(tokenId, action, remarks.trim());
       setRemarks("");
+      broadcastDomainRefresh();
       toast(
         action === "approve"
           ? "Step approved."
@@ -82,6 +95,7 @@ export function WorkflowActionBar({
     try {
       await resubmitWorkflowInstance(instanceId, remarks.trim());
       setRemarks("");
+      broadcastDomainRefresh();
       toast("Request resubmitted.", "success");
       await onCompleted?.();
     } catch (error) {

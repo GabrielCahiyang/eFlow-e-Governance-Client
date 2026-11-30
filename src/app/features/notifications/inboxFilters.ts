@@ -38,6 +38,8 @@ export const URGENT_NOTIFICATION_TYPES: readonly NotificationType[] = [
   'project_retention_blocked',
   'project_retention_ready',
   'collaboration_request',
+  'workflow_approval',
+  'workflow_returned',
 ];
 
 export const CATEGORY_TYPES: Record<
@@ -52,6 +54,10 @@ export const CATEGORY_TYPES: Record<
     'project_funding_request',
     'project_funding_certification',
     'budget_approval',
+    'workflow_approval',
+    'workflow_completed',
+    'workflow_returned',
+    'workflow_rejected',
   ],
   assignments: ['assignment', 'reassignment'],
   work: ['status_change', 'overdue', 'reminder', 'undo', 'burnout_warning'],

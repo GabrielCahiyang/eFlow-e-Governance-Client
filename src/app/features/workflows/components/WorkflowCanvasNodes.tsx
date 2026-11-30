@@ -35,6 +35,9 @@ export interface WorkflowCanvasNodeData extends Record<string, unknown> {
   thresholdAmount?: number | null;
   thresholdOp?: string;
   actionHookLabel?: string;
+  rejectionSummary?: string;
+  canDuplicate?: boolean;
+  canDelete?: boolean;
   direction: WorkflowLayoutDirection;
   editable: boolean;
   simState?: "none" | "hit" | "dim";
@@ -131,33 +134,37 @@ export function WorkflowStepNode({
         </>
       )}
 
-      {/* Subtle hover quick-actions in Draft mode */}
-      {data.editable && data.nodeType !== "start" && (
+      {/* Subtle hover quick-actions in Draft mode (never allow duplicating terminals or deleting Submission/sole Final Approval) */}
+      {data.editable && (data.canDuplicate || data.canDelete) && (
         <div className="eflow-wf-node__quickbar nodrag nopan">
-          <button
-            type="button"
-            className="eflow-wf-node__quickbtn"
-            title="Duplicate stage"
-            aria-label={`Duplicate ${data.label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onDuplicateNode?.(id);
-            }}
-          >
-            <Copy className="h-3 w-3" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="eflow-wf-node__quickbtn eflow-wf-node__quickbtn--danger"
-            title="Delete stage"
-            aria-label={`Delete ${data.label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onDeleteNode?.(id);
-            }}
-          >
-            <Trash2 className="h-3 w-3" aria-hidden="true" />
-          </button>
+          {data.canDuplicate && (
+            <button
+              type="button"
+              className="eflow-wf-node__quickbtn"
+              title="Duplicate stage"
+              aria-label={`Duplicate ${data.label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onDuplicateNode?.(id);
+              }}
+            >
+              <Copy className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+          {data.canDelete && (
+            <button
+              type="button"
+              className="eflow-wf-node__quickbtn eflow-wf-node__quickbtn--danger"
+              title="Delete stage"
+              aria-label={`Delete ${data.label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onDeleteNode?.(id);
+              }}
+            >
+              <Trash2 className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
 
@@ -256,6 +263,12 @@ export function WorkflowStepNode({
         {data.nodeType === "terminal_approved" && data.actionHookLabel && (
           <span className="eflow-wf-pill eflow-wf-pill--positive max-w-full truncate">
             {data.actionHookLabel}
+          </span>
+        )}
+
+        {data.nodeType === "terminal_rejected" && (
+          <span className="eflow-wf-pill eflow-wf-pill--negative max-w-full truncate">
+            {data.rejectionSummary || "Denies request"}
           </span>
         )}
 

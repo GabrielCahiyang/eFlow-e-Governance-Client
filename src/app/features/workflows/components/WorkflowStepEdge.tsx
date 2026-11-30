@@ -25,6 +25,7 @@ export interface WorkflowTransitionEdgeData extends Record<string, unknown> {
   edgeType: WorkflowEdgeType;
   label: string;
   editable: boolean;
+  allowAmountCheck?: boolean;
   direction?: WorkflowLayoutDirection;
   returnCorridorX?: number;
   returnCorridorY?: number;
@@ -341,11 +342,19 @@ export function WorkflowStepEdge({
               <button
                 type="button"
                 className="eflow-wf-edge-pill__btn"
-                title="Insert stage on this transition"
+                title={
+                  data?.allowAmountCheck
+                    ? "Insert stage on this transition"
+                    : "Insert approval stage on this transition"
+                }
                 aria-label={`Insert stage on ${displayLabel}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMenuOpen((prev) => !prev);
+                  if (!data?.allowAmountCheck) {
+                    data?.onInsertOnEdge?.(id, "role_step");
+                  } else {
+                    setMenuOpen((prev) => !prev);
+                  }
                 }}
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
@@ -368,7 +377,7 @@ export function WorkflowStepEdge({
             )}
           </div>
 
-          {menuOpen && canInsert && (
+          {menuOpen && canInsert && data?.allowAmountCheck && (
             <div className="eflow-wf-edge-menu" role="menu">
               <button
                 type="button"

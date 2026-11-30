@@ -21,11 +21,14 @@ import {
   fetchWorkflowInstanceDetail,
   startWorkflowInstance,
 } from "../services/workflowService";
-import type {
-  PendingWorkflowApproval,
-  WorkflowBlueprint,
-  WorkflowInstanceDetail,
-  WorkflowInstanceStatus,
+import {
+  WORKFLOW_ENTITY_TYPE_OPTIONS,
+  WORKFLOW_PROJECT_SUBROLES,
+  getWorkflowEntityCapabilities,
+  type PendingWorkflowApproval,
+  type WorkflowBlueprint,
+  type WorkflowInstanceDetail,
+  type WorkflowInstanceStatus,
 } from "../types";
 import { WorkflowActionBar } from "./WorkflowActionBar";
 import { WorkflowProgressTracker } from "./WorkflowProgressTracker";
@@ -72,9 +75,16 @@ export function WorkflowPendingApprovalsPanel({
 
   const roleLabels = useMemo(() => {
     const map: Record<string, string> = {};
+    for (const r of WORKFLOW_PROJECT_SUBROLES) map[r.key] = r.label;
     for (const r of roleCatalog) map[r.key] = r.label;
     return map;
   }, [roleCatalog]);
+
+  const entityLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const opt of WORKFLOW_ENTITY_TYPE_OPTIONS) map[opt.value] = opt.label;
+    return map;
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!userId || isAdmin) {
@@ -83,12 +93,20 @@ export function WorkflowPendingApprovalsPanel({
       return;
     }
     try {
-      const [queue, mine] = await Promise.all([
+      const [queue, mine, blueprints] = await Promise.all([
         fetchMyPendingWorkflowApprovals(),
         fetchMySubmittedWorkflowInstances(userId),
+        fetchWorkflowBlueprints(),
       ]);
       setPending(queue);
       setReturnedMine(mine.filter((item) => item.status === "returned"));
+      setPublishedBlueprints(
+        blueprints.filter(
+          (bp) =>
+            bp.entityType === "custom_request" &&
+            bp.versions.some((v) => v.status === "published"),
+        ),
+      );
     } catch {
       // Keep UI quiet on background refresh failure
     }
@@ -152,15 +170,10 @@ export function WorkflowPendingApprovalsPanel({
   };
 
   const openStartDialog = async () => {
-    try {
-      const all = await fetchWorkflowBlueprints();
-      const live = all.filter((bp) => bp.versions.some((v) => v.status === "published"));
-      setPublishedBlueprints(live);
-      if (live[0]) setSelectedFlowKey(live[0].workflowKey);
-      setStartOpen(true);
-    } catch (error) {
-      toast(readableUiError(error, "Could not load available flows.", "read"), "error");
+    if (publishedBlueprints[0]) {
+      setSelectedFlowKey(publishedBlueprints[0].workflowKey);
     }
+    setStartOpen(true);
   };
 
   const handleStartSubmit = async (event: FormEvent) => {
@@ -200,6 +213,8 @@ export function WorkflowPendingApprovalsPanel({
   if (isAdmin || !userId) return null;
 
   const totalCount = pending.length + returnedMine.length;
+  const hasCustomLaunchableFlows = publishedBlueprints.length > 0;
+  if (totalCount === 0 && !hasCustomLaunchableFlows) return null;
 
   return (
     <section aria-label="Approval requests" className="space-y-3">
@@ -213,10 +228,12 @@ export function WorkflowPendingApprovalsPanel({
           )}
         </div>
 
-        <Button type="button" variant="outline" size="sm" onClick={() => void openStartDialog()}>
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          New approval request
-        </Button>
+        {hasCustomLaunchableFlows && (
+          <Button type="button" variant="outline" size="sm" onClick={() => void openStartDialog()}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            New custom request
+          </Button>
+        )}
       </div>
 
       {totalCount > 0 && (
@@ -226,6 +243,8 @@ export function WorkflowPendingApprovalsPanel({
             const detail = detailsById[item.instanceId];
             const amount = Number(item.contextSnapshot?.amount);
             const hasAmount = Number.isFinite(amount) && amount > 0;
+            const caps = getWorkflowEntityCapabilities(item.entityType);
+            const flowModuleLabel = entityLabels[item.entityType] || item.workflowName;
 
             return (
               <article key={item.tokenId} className="eflow-wf-ticket">
@@ -236,7 +255,7 @@ export function WorkflowPendingApprovalsPanel({
                         {item.nodeLabel}
                       </span>
                       <span className="eflow-wf-pill eflow-wf-pill--neutral">
-                        {item.workflowName} · v{item.versionNumber}
+                        {flowModuleLabel} · v{item.versionNumber}
                       </span>
                       {hasAmount && (
                         <span className="eflow-wf-pill eflow-wf-pill--warning">
@@ -283,7 +302,7 @@ export function WorkflowPendingApprovalsPanel({
                       instanceId={item.instanceId}
                       mode="decide"
                       canReturn={item.canReturn}
-                      canReject={item.canReject}
+                      canReject={item.canReject && caps.allowRejection}
                       isRequester={item.requesterId === userId}
                       isAdmin={isAdmin}
                       onCompleted={async () => {
@@ -339,16 +358,22 @@ export function WorkflowPendingApprovalsPanel({
                     {detail && (
                       <WorkflowProgressTracker detail={detail} roleLabels={roleLabels} />
                     )}
-                    <WorkflowActionBar
-                      instanceId={item.id}
-                      mode="resubmit"
-                      isRequester
-                      isAdmin={isAdmin}
-                      onCompleted={async () => {
-                        setExpandedId(null);
-                        await refresh();
-                      }}
-                    />
+                    {detail?.entityType === "custom_request" ? (
+                      <WorkflowActionBar
+                        instanceId={item.id}
+                        mode="resubmit"
+                        isRequester
+                        isAdmin={isAdmin}
+                        onCompleted={async () => {
+                          setExpandedId(null);
+                          await refresh();
+                        }}
+                      />
+                    ) : (
+                      <p className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2 text-[12px] text-[var(--eflow-text-secondary)]">
+                        Update the work or request details in its workspace and submit again to restart this approval flow.
+                      </p>
+                    )}
                   </div>
                 )}
               </article>

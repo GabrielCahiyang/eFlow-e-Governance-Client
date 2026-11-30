@@ -68,6 +68,10 @@ export type NotificationType =
   | 'project_office_invitation'
   | 'office_invitation'
   | 'office_invitation_accepted'
+  | 'workflow_approval'
+  | 'workflow_completed'
+  | 'workflow_returned'
+  | 'workflow_rejected'
   | 'system';
 
 export interface Notification {

@@ -16,7 +16,8 @@ export type NotificationIntentKind =
   | "proposal"
   | "collaboration"
   | "conversation"
-  | "budget";
+  | "budget"
+  | "workflow";
 
 export type NotificationProjectTab =
   | "tasks"
@@ -283,6 +284,42 @@ export function resolveNotificationDestination(
       isOperationalRole(role) ? { section: "messages", page: "Messages" } : null,
       "conversation",
       "Open conversation",
+    );
+  }
+  if (
+    notification.type === "workflow_approval" ||
+    notification.type === "workflow_returned" ||
+    notification.entityType === "workflow_token"
+  ) {
+    if (role === "admin") return null;
+    return makeDestination(
+      notification,
+      { section: "inbox", page: "Needs action" },
+      "workflow",
+      notification.type === "workflow_returned"
+        ? "Review returned request"
+        : "Open approval request",
+    );
+  }
+  if (
+    notification.type === "workflow_completed" ||
+    notification.type === "workflow_rejected" ||
+    notification.entityType === "workflow_instance"
+  ) {
+    if (role === "admin") return null;
+    if (notification.projectId) {
+      return makeDestination(
+        notification,
+        destinationForProject(role),
+        "project",
+        "Open project",
+      );
+    }
+    return makeDestination(
+      notification,
+      { section: "inbox", page: "Needs action" },
+      "workflow",
+      "Open approval details",
     );
   }
   const title = notification.title.trim().toLowerCase();
