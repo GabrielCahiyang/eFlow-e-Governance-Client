@@ -231,6 +231,24 @@ export async function cloneWorkflowToDraft(blueprintId: string): Promise<string>
   return String(data);
 }
 
+export async function restoreArchivedWorkflowVersion(sourceVersionId: string): Promise<string> {
+  const { data, error } = await supabase.rpc("wf_restore_archived_version", {
+    p_source_version_id: sourceVersionId,
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+  return String(data);
+}
+
+export async function restoreDefaultWorkflow(blueprintId: string): Promise<string> {
+  const { data, error } = await supabase.rpc("wf_restore_default_flow", {
+    p_blueprint_id: blueprintId,
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+  return String(data);
+}
+
 export async function discardDraftWorkflowVersion(versionId: string): Promise<void> {
   const { error } = await supabase
     .from("workflow_versions")

@@ -35,6 +35,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  RotateCcw,
   Save,
   Send,
   Sparkles,
@@ -98,6 +99,8 @@ import {
   fetchWorkflowVersionGraph,
   publishWorkflowVersion,
   renameWorkflowBlueprint,
+  restoreArchivedWorkflowVersion,
+  restoreDefaultWorkflow,
   saveDraftWorkflowGraph,
 } from "../services/workflowService";
 import {
@@ -208,7 +211,16 @@ export function WorkflowFlowBuilder() {
   const [zoomPercent, setZoomPercent] = useState(100);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<
-    "clone" | "save" | "publish" | "discard" | "deleteFlow" | "rename" | "duplicate" | null
+    | "clone"
+    | "save"
+    | "publish"
+    | "discard"
+    | "deleteFlow"
+    | "rename"
+    | "duplicate"
+    | "restoreArchived"
+    | "restoreDefault"
+    | null
   >(null);
   const [dirty, setDirty] = useState(false);
 
@@ -1452,10 +1464,71 @@ export function WorkflowFlowBuilder() {
     }
   };
 
+  const isArchived = versionMeta?.status === "archived";
+  const isBuiltinFlow = Boolean(
+    selectedBlueprint && BUILTIN_WORKFLOW_KEYS.has(selectedBlueprint.workflowKey),
+  );
   const canDiscardDraft = isDraft && (selectedBlueprint?.versions.length ?? 0) > 1;
   const canDeleteFlow = Boolean(
     selectedBlueprint && !BUILTIN_WORKFLOW_KEYS.has(selectedBlueprint.workflowKey),
   );
+
+  const handleRestoreArchivedVersion = async () => {
+    setFlowMenuOpen(false);
+    if (!isArchived || !versionMeta || !selectedBlueprint || busyAction) return;
+    const confirmed = await confirm({
+      title: `Restore archived v${versionMeta.versionNumber}?`,
+      description: `Creates a new editable draft copied from archived v${versionMeta.versionNumber} of "${selectedBlueprint.name}". Your currently live version stays active until you click Publish.`,
+      actionLabel: `Restore v${versionMeta.versionNumber} as Draft`,
+      cancelLabel: "Cancel",
+    });
+    if (!confirmed) return;
+
+    setBusyAction("restoreArchived");
+    try {
+      const restoredDraftId = await restoreArchivedWorkflowVersion(versionMeta.id);
+      setDirty(false);
+      await loadWorkspace(selectedBlueprint.id, restoredDraftId);
+      scheduleFitView(220);
+      toast(
+        `Restored archived v${versionMeta.versionNumber} into a new draft. Click Publish to make it live.`,
+        "success",
+      );
+    } catch (error) {
+      toast(readableUiError(error, "Could not restore archived version.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRestoreDefaultFlow = async () => {
+    setFlowMenuOpen(false);
+    if (!isBuiltinFlow || !selectedBlueprint || busyAction) return;
+    const confirmed = await confirm({
+      title: `Restore system default for "${selectedBlueprint.name}"?`,
+      description:
+        "Creates a new draft with the original LEDIPO default stages and transitions. Your currently live version and archived history stay untouched until you click Publish.",
+      actionLabel: "Restore Default as Draft",
+      cancelLabel: "Cancel",
+    });
+    if (!confirmed) return;
+
+    setBusyAction("restoreDefault");
+    try {
+      const defaultDraftId = await restoreDefaultWorkflow(selectedBlueprint.id);
+      setDirty(false);
+      await loadWorkspace(selectedBlueprint.id, defaultDraftId);
+      scheduleFitView(220);
+      toast(
+        `Restored LEDIPO system default for "${selectedBlueprint.name}" into a new draft. Click Publish to make it live.`,
+        "success",
+      );
+    } catch (error) {
+      toast(readableUiError(error, "Could not restore system default flow.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleDiscardDraft = async () => {
     setFlowMenuOpen(false);
@@ -1995,6 +2068,28 @@ export function WorkflowFlowBuilder() {
                       <Copy className="h-3.5 w-3.5 text-[var(--eflow-text-secondary)]" />
                       Duplicate Flow
                     </button>
+                    {isArchived && versionMeta && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="eflow-wf-menu__item"
+                        onClick={() => void handleRestoreArchivedVersion()}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-[var(--eflow-primary)]" />
+                        Restore v{versionMeta.versionNumber} as Draft
+                      </button>
+                    )}
+                    {isBuiltinFlow && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="eflow-wf-menu__item"
+                        onClick={() => void handleRestoreDefaultFlow()}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-[var(--eflow-warning-text)]" />
+                        Restore System Default
+                      </button>
+                    )}
                   </>
                 )}
                 {(canDiscardDraft || canDeleteFlow) && <hr className="eflow-wf-divider my-1" />}
@@ -2211,6 +2306,17 @@ export function WorkflowFlowBuilder() {
                 {publishBlockedByActiveWork ? "Publish Locked" : "Publish"}
               </Button>
             </>
+          ) : isArchived && versionMeta ? (
+            <Button
+              type="button"
+              size="sm"
+              pending={busyAction === "restoreArchived"}
+              disabled={!selectedBlueprintId || Boolean(busyAction)}
+              onClick={() => void handleRestoreArchivedVersion()}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Restore v{versionMeta.versionNumber}
+            </Button>
           ) : (
             <Button
               type="button"
@@ -2381,22 +2487,37 @@ export function WorkflowFlowBuilder() {
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
           >
-            {/* Published Read-Only Banner */}
+            {/* Published / Archived Read-Only Banner */}
             {!loading && versionMeta && !isDraft && (
               <div className="eflow-wf-canvas-banner">
-                <span className="eflow-wf-pill eflow-wf-pill--positive">
+                <span
+                  className={`eflow-wf-pill ${
+                    isArchived ? "eflow-wf-pill--neutral" : "eflow-wf-pill--positive"
+                  }`}
+                >
                   v{versionMeta.versionNumber} · {formatVersionStatus(versionMeta.status)} · Read-only
                 </span>
-                <button
-                  type="button"
-                  className="eflow-wf-link-btn"
-                  disabled={Boolean(busyAction)}
-                  onClick={() => void handleOpenOrCreateDraft()}
-                >
-                  {existingDraftVersion
-                    ? `Open Draft (v${existingDraftVersion.versionNumber})`
-                    : "Create Draft to edit"}
-                </button>
+                {isArchived ? (
+                  <button
+                    type="button"
+                    className="eflow-wf-link-btn"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleRestoreArchivedVersion()}
+                  >
+                    Restore v{versionMeta.versionNumber} as Draft
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="eflow-wf-link-btn"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleOpenOrCreateDraft()}
+                  >
+                    {existingDraftVersion
+                      ? `Open Draft (v${existingDraftVersion.versionNumber})`
+                      : "Create Draft to edit"}
+                  </button>
+                )}
               </div>
             )}
 
