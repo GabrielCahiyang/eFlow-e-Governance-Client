@@ -34,7 +34,7 @@ export function TeamSupervisionWorkspace() {
   const selectedMetric = analytics.memberMetrics.find((metric) => metric.employeeId === selectedEmployeeId);
   const filteredAttention = useMemo(() => analytics.attention.filter((item) => attentionFilter === "all" || item.kind === attentionFilter), [analytics.attention, attentionFilter]);
   const criticalCount = analytics.attention.filter((item) => item.severity === "critical").length;
-  const canManageIdentity = ["head", "head"].includes(analytics.userProfile?.role || "");
+  const canManageIdentity = ["head"].includes(analytics.userProfile?.role || "");
   const roleByEmployeeId = useMemo(() => new Map(Array.from(analytics.profilesById.entries()).map(([id, profile]) => [id, String(profile.role || "member")])), [analytics.profilesById]);
   const directDepartmentEmployees = useMemo(
     () => analytics.deptEmployees.filter((employee) => employee.department === analytics.userProfile?.departmentId),

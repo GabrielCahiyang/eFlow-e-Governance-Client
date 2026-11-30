@@ -40,9 +40,10 @@ export const administrativeSubPages = [
   { label: "Individual Access", kind: "People & Access", section: "users", page: "User Access", adminOnly: true },
   { label: "Work Statuses", kind: "System", section: "administration", page: "Status Maintenance", adminOnly: true },
   { label: "Skill Tags", kind: "System", section: "administration", page: "Skill Tags", adminOnly: true },
-  { label: "Workload & Overload", kind: "System", section: "administration", page: "Workload & Overload", adminOnly: true },
+  { label: "Workload & Process Mining", kind: "System", section: "administration", page: "Workload & Process Mining", adminOnly: true },
+  { label: "Approval Flows", kind: "System", section: "administration", page: "Approval Flows", adminOnly: true },
   { label: "Archive & Retention", kind: "System", section: "administration", page: "Archive & Retention", adminOnly: true },
-  { label: "Blockchain & Process Mining", kind: "System", section: "administration", page: "Blockchain & Process Mining", adminOnly: true },
+  { label: "Blockchain", kind: "System", section: "administration", page: "Blockchain", adminOnly: true },
 ] as const;
 
 const ADMIN_ONLY_LEGACY_PAGES = new Set([
@@ -53,13 +54,16 @@ const ADMIN_ONLY_LEGACY_PAGES = new Set([
   "Role Defaults",
   "User Access",
   "Individual Access",
+  "Approval Flows",
   "Roles & Access",
   "Status Maintenance",
   "Work Statuses",
   "Skill Tags",
   "Workload & Overload",
+  "Workload & Process Mining",
   "Workload Maintenance",
   "Archive & Retention",
+  "Blockchain",
   "Blockchain & Process Mining",
 ]);
 
@@ -116,8 +120,11 @@ const PAGE_TO_CANONICAL: Record<string, (typeof administrativePages)[number]["la
   "Work Statuses": "System & Maintenance",
   "Skill Tags": "System & Maintenance",
   "Workload & Overload": "System & Maintenance",
+  "Workload & Process Mining": "System & Maintenance",
   "Workload Maintenance": "System & Maintenance",
+  "Approval Flows": "System & Maintenance",
   "Archive & Retention": "System & Maintenance",
+  "Blockchain": "System & Maintenance",
   "Blockchain & Process Mining": "System & Maintenance",
   "Workspace Policy": "System & Maintenance",
   "Email & Integrations": "System & Maintenance",
@@ -143,11 +150,12 @@ export function resolveSupportSubTab(section: string, page?: string): string | u
   if (page === "Locked out accounts" || page === "Lockouts & Security") return "locked-accounts";
   if (page === "Role Defaults" || (section === "permissions" && !page)) return "role-defaults";
   if (page === "User Access" || page === "Individual Access") return "user-access";
+  if (page === "Approval Flows") return "approval-flows";
   if (page === "Status Maintenance" || page === "Work Statuses") return "statuses";
   if (page === "Skill Tags") return "skills";
-  if (page === "Workload & Overload" || page === "Workload Maintenance") return "workload";
+  if (page === "Workload & Overload" || page === "Workload & Process Mining" || page === "Workload Maintenance") return "workload";
   if (page === "Archive & Retention") return "retention";
-  if (page === "Blockchain & Process Mining") return "blockchain_telemetry";
+  if (page === "Blockchain" || page === "Blockchain & Process Mining") return "blockchain";
   if (page === "System Settings" || page === "Workspace Policy" || page === "System & Maintenance" || page === "System & Integrations" || page === "Email & Integrations" || page === "Runtime / AI Health" || page === "Email & Runtime Health" || section === "administration") return "general";
   if (page === "All Users" || page === "People & Accounts" || page === "Office Structure" || page === "Org Structure" || section === "users" || section === "org_tree") return "office";
   return undefined;

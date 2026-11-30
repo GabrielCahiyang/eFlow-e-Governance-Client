@@ -145,7 +145,7 @@ export function CollaborationDraftWorkspace({
     () =>
       new Set(
         [
-          ...(["head", "head"].includes(userProfile?.role || "")
+          ...(["head"].includes(userProfile?.role || "")
             ? [homeOrgId]
             : []),
           ...memberships
@@ -195,7 +195,7 @@ export function CollaborationDraftWorkspace({
     !readOnly &&
       state.draft &&
       state.draft.ownerOrgId === homeOrgId &&
-      ["head", "head"].includes(userProfile?.role || ""),
+      ["head"].includes(userProfile?.role || ""),
   );
   const currentOrganizationApproval = state.approvals.find(
     (approval) =>

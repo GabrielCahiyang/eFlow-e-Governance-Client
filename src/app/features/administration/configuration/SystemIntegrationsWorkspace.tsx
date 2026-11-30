@@ -3,28 +3,31 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { isAdminRole } from "../../../shared/roles";
 import { requestNavigation } from "../../../shared/navigationGuard";
 import { WorkspaceHeader, WorkspaceTabs, type WorkspaceTab } from "../../../components/ui/workspace";
+import { WorkflowFlowBuilder } from "../../workflows";
+import { BlockchainMaintenance } from "../blockchain-telemetry";
+import { ArchiveRetentionMaintenance } from "../retention/ArchiveRetentionMaintenance";
 import { ApplicationSettings } from "./ApplicationSettings";
 import { SkillTagMaintenance } from "./SkillTagMaintenance";
 import { StatusMaintenance } from "./StatusMaintenance";
 import { WorkloadMaintenance } from "./WorkloadMaintenance";
-import { ArchiveRetentionMaintenance } from "../retention/ArchiveRetentionMaintenance";
-import { BlockchainProcessMiningMaintenance } from "../blockchain-telemetry";
 
 export type SystemIntegrationsTab =
   | "general"
   | "statuses"
   | "skills"
   | "workload"
+  | "approval-flows"
   | "retention"
-  | "blockchain_telemetry";
+  | "blockchain";
 
 function isAdminOnlySystemTab(tab: SystemIntegrationsTab): boolean {
   return (
     tab === "statuses" ||
     tab === "skills" ||
     tab === "workload" ||
+    tab === "approval-flows" ||
     tab === "retention" ||
-    tab === "blockchain_telemetry"
+    tab === "blockchain"
   );
 }
 
@@ -65,8 +68,13 @@ export function SystemIntegrationsWorkspace({
           },
           {
             id: "workload",
-            label: "Workload & Overload",
+            label: "Workload & Process Mining",
             content: <WorkloadMaintenance embedded />,
+          },
+          {
+            id: "approval-flows",
+            label: "Approval Flows",
+            content: <WorkflowFlowBuilder />,
           },
           {
             id: "retention",
@@ -74,9 +82,9 @@ export function SystemIntegrationsWorkspace({
             content: <ArchiveRetentionMaintenance embedded />,
           },
           {
-            id: "blockchain_telemetry",
-            label: "Blockchain & Process Mining",
-            content: <BlockchainProcessMiningMaintenance embedded />,
+            id: "blockchain",
+            label: "Blockchain",
+            content: <BlockchainMaintenance embedded />,
           },
         ]
       : []),
@@ -86,7 +94,7 @@ export function SystemIntegrationsWorkspace({
     <div className="min-h-full space-y-6">
       <WorkspaceHeader
         title="System & Maintenance"
-        description="Configure branding, invitation defaults, deadline rules, maintenance notices, work statuses, skill tags, workload overload thresholds, archive retention, and blockchain & process mining maintenance."
+        description="Manage workspace defaults, work statuses, skill tags, workload & process mining, approval flows, archive retention, and blockchain sealing."
       />
       <WorkspaceTabs
         label="System & Maintenance sections"

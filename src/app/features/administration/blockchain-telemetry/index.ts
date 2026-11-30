@@ -1,3 +1,5 @@
+export { BlockchainMaintenance } from "./BlockchainMaintenance";
+export { ProcessMiningMaintenanceSection } from "./ProcessMiningMaintenanceSection";
 export { BlockchainProcessMiningMaintenance } from "./BlockchainProcessMiningMaintenance";
 export {
   clearProcessMiningSnapshots,

@@ -206,6 +206,139 @@
   }
 }
 
+/* Shared 12-column minimalist Admin Bento Grid (General & maintenance settings) */
+.eflow-admin-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--eflow-space-4);
+  min-width: 0;
+}
+.eflow-admin-span-4 {
+  grid-column: span 4 / span 4;
+}
+.eflow-admin-span-6 {
+  grid-column: span 6 / span 6;
+}
+.eflow-admin-span-12 {
+  grid-column: span 12 / span 12;
+}
+.eflow-admin-bento-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eflow-space-3);
+  min-width: 0;
+  padding: var(--eflow-space-4);
+  background: var(--eflow-surface);
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-surface);
+}
+.eflow-admin-bento-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eflow-space-2);
+  flex-wrap: wrap;
+}
+.eflow-admin-bento-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--eflow-text-sm);
+  font-weight: 600;
+  color: var(--eflow-text);
+  letter-spacing: -0.01em;
+}
+.eflow-admin-bento-card__title svg {
+  color: var(--eflow-primary);
+  flex-shrink: 0;
+}
+.eflow-admin-bento-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: var(--eflow-subtle);
+  color: var(--eflow-text-secondary);
+}
+.eflow-admin-bento-pill--warning {
+  background: var(--eflow-warning-bg);
+  color: var(--eflow-warning-text);
+}
+.eflow-admin-bento-pill--positive {
+  background: var(--eflow-positive-bg);
+  color: var(--eflow-positive-text);
+}
+.eflow-admin-bento-pill--info {
+  background: var(--eflow-info-bg);
+  color: var(--eflow-info-text);
+}
+.eflow-admin-bento-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.eflow-admin-bento-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.eflow-admin-bento-field {
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--eflow-text-secondary);
+}
+.eflow-admin-bento-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: var(--eflow-radius-control);
+  border: 1px solid color-mix(in srgb, var(--eflow-border) 75%, transparent);
+  background: var(--eflow-subtle);
+  font-size: var(--eflow-text-xs);
+  font-weight: 500;
+  color: var(--eflow-text);
+  cursor: pointer;
+}
+.eflow-admin-bento-toggle input[type="checkbox"] {
+  margin-top: 0;
+}
+.eflow-admin-bento-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--eflow-surface);
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-surface);
+}
+@media (max-width: 1023px) {
+  .eflow-admin-span-4,
+  .eflow-admin-span-6,
+  .eflow-admin-span-12 {
+    grid-column: span 12 / span 12;
+  }
+}
+@media (max-width: 639px) {
+  .eflow-admin-bento-2col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .eflow-admin-workspace{padding:var(--eflow-content-padding);overflow-wrap:anywhere}
 .eflow-admin-workspace .eflow-workspace-header{padding:0 0 var(--eflow-space-4)}
 .eflow-admin-workspace .eflow-workspace-panel{padding:var(--eflow-space-5) 0 0}

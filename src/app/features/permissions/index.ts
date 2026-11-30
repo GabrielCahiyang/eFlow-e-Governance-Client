@@ -7,3 +7,4 @@ export * from "./services/permissionService";
 export * from "./hooks/useRoleCatalog";
 export { RoleDefaultsTab } from "./components/RoleDefaultsTab";
 export { UserAccessTab } from "./components/UserAccessTab";
+export { CustomRoleModal, type CustomRoleModalProps } from "./components/CustomRoleModal";

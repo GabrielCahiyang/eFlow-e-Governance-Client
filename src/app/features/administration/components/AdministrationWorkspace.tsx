@@ -49,7 +49,14 @@ export function AdministrationWorkspace({ activeSection = 'users', activePage }:
   const accessTab: UserManagementTab =
     subTab === 'user-access' ? 'user-access' : 'role-defaults';
   const systemTab: SystemIntegrationsTab =
-    subTab === 'statuses' || subTab === 'skills' || subTab === 'workload' || subTab === 'retention' || subTab === 'blockchain_telemetry' ? subTab : 'general';
+    subTab === 'statuses' ||
+    subTab === 'skills' ||
+    subTab === 'workload' ||
+    subTab === 'approval-flows' ||
+    subTab === 'retention' ||
+    subTab === 'blockchain'
+      ? subTab
+      : 'general';
 
   const contents = {
     'People & Accounts': <UserManagement initialTab={peopleTab} {...directoryProps} />,

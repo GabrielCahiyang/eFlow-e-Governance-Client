@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Gauge, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { Activity, Gauge, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../../lib/supabase';
 import { Button } from '../../../components/ui/button';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
@@ -10,6 +10,8 @@ import { WorkspaceHeader } from '../../../components/ui/workspace';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import { readableUiError } from '../../../shared/userFacingError';
+import { ProcessMiningMaintenanceSection } from '../blockchain-telemetry/ProcessMiningMaintenanceSection';
+import '../blockchain-telemetry/blockchainTelemetry.css';
 import {
   DEFAULT_WORKLOAD_THRESHOLDS,
   fetchWorkloadThresholdSettings,
@@ -224,6 +226,7 @@ function validateDraft(d: DraftStrings): Record<string, string> {
 export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }) {
   const { toast } = useToast();
   const confirmation = useConfirmation();
+  const [subView, setSubView] = useState<'overload' | 'process_mining'>('overload');
   const [bundle, setBundle] = useState<WorkloadThresholdSettingsBundle | null>(null);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const [scopeOrgId, setScopeOrgId] = useState<string>(''); // '' = Global default
@@ -407,27 +410,57 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
   };
 
   return (
-    <section className="space-y-5" aria-label="Workload & Overload Maintenance">
+    <section className="space-y-4" aria-label="Workload & Process Mining Maintenance">
       {confirmation.dialog}
       {!embedded && (
         <WorkspaceHeader
-          title="Workload & Overload Maintenance"
-          description="Configure global defaults and optional per-office thresholds used to flag overloaded staff during Project Lead, Task Lead, Subtask, Team, and AI assignments."
+          title="Workload & Process Mining"
+          description="Overload thresholds, commitment weights, and Process Mining engine controls."
         />
       )}
 
-      <div className="rounded-xl border border-border bg-card p-5 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-          <div className="space-y-1">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <Gauge size={18} className="text-primary" aria-hidden="true" />
-              Overload Thresholds &amp; Point Weights
-            </h3>
-            <p className="text-xs text-muted-foreground max-w-2xl">
-              These limits govern live overload detection across Project Setup, Task &amp; Subtask staffing, Add people,
-              Head Dashboard, and AI assignment scoring. All deadlines evaluate in Philippine Time (Asia/Manila).
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="eflow-bt-seg"
+          role="group"
+          aria-label="Workload and Process Mining views"
+        >
+          <button
+            type="button"
+            aria-pressed={subView === 'overload'}
+            onClick={() => setSubView('overload')}
+            className="inline-flex items-center gap-1.5"
+          >
+            <Gauge size={13} aria-hidden="true" />
+            Overload Thresholds
+          </button>
+          <button
+            type="button"
+            aria-pressed={subView === 'process_mining'}
+            onClick={() => setSubView('process_mining')}
+            className="inline-flex items-center gap-1.5"
+          >
+            <Activity size={13} aria-hidden="true" />
+            Process Mining
+          </button>
+        </div>
+      </div>
+
+      {subView === 'process_mining' ? (
+        <ProcessMiningMaintenanceSection />
+      ) : (
+        <>
+          <div className="rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--eflow-border)] pb-4">
+              <div className="space-y-0.5">
+                <h3 className="flex items-center gap-2 text-[15px] font-semibold text-[var(--eflow-text)]">
+                  <Gauge size={16} className="text-[var(--eflow-primary)]" aria-hidden="true" />
+                  Overload Thresholds &amp; Point Weights
+                </h3>
+                <p className="text-xs text-[var(--eflow-text-muted)]">
+                  Live capacity limits across project, task, and AI staffing (Asia/Manila).
+                </p>
+              </div>
           <div className="min-w-[240px] space-y-1">
             <label htmlFor="wl-scope-select" className="block text-xs font-semibold text-foreground">
               Configuration scope
@@ -477,7 +510,10 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
           </FeedbackState>
         )}
         {notice && (
-          <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+          <p
+            role="status"
+            className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-positive-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--eflow-positive-text)]"
+          >
             {notice}
           </p>
         )}
@@ -574,7 +610,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   onChange={(event) =>
                     setDraft((prev) => ({ ...prev, requireOverrideReason: event.target.checked }))
                   }
-                  className="mt-0.5 h-4 w-4 accent-[#00006b]"
+                  className="mt-0.5 h-4 w-4 accent-[var(--eflow-primary)]"
                 />
                 <span>
                   <strong className="block font-semibold">Require written override justification for Overloaded assignments</strong>
@@ -763,6 +799,8 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
     </section>
   );

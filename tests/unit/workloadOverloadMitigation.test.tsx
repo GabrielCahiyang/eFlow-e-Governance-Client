@@ -314,6 +314,15 @@ describe('WorkloadMaintenance — Admin threshold & weight validation', () => {
 
     render(<WorkloadMaintenance />);
 
+    expect(screen.getByRole('button', { name: /Overload Thresholds/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: /Process Mining/i })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
     const heavyInput = await screen.findByLabelText(/Heavy \(Near Capacity\) threshold/i);
     const overloadInput = screen.getByLabelText(/Overloaded threshold/i);
 

@@ -1,0 +1,3228 @@
+import "../workflows.css";
+import "@xyflow/react/dist/style.css";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  Background,
+  BackgroundVariant,
+  MarkerType,
+  MiniMap,
+  ReactFlow,
+  type Connection,
+  type Edge,
+  type Node,
+  type NodeChange,
+  type ReactFlowInstance,
+  type Viewport,
+} from "@xyflow/react";
+import {
+  AlertTriangle,
+  ArrowDownUp,
+  ArrowLeftRight,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  GitBranch,
+  Hand,
+  HelpCircle,
+  LayoutGrid,
+  Map as MapIcon,
+  Maximize2,
+  Minus,
+  MoreHorizontal,
+  MousePointer2,
+  Pencil,
+  Play,
+  Plus,
+  Redo2,
+  Save,
+  Send,
+  Table2,
+  Trash2,
+  Undo2,
+  UserCheck,
+  UserPlus,
+  Workflow as WorkflowIcon,
+  X,
+  XCircle,
+} from "lucide-react";
+import { Button } from "../../../components/ui/button";
+import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/BoundedInput";
+import { FieldValidationTooltip } from "../../../components/ui/FieldValidationTooltip";
+import { MoneyInput } from "../../../components/ui/MoneyInput";
+import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
+import { formatManilaDateTime } from "../../../shared/calendarDisplay";
+import { formatPeso } from "../../../shared/currency";
+import { INPUT_LIMITS } from "../../../shared/inputLimits";
+import { useNavigationBlocker } from "../../../shared/navigationGuard";
+import { readableUiError } from "../../../shared/userFacingError";
+import {
+  CustomRoleModal,
+  type CustomRoleModalProps,
+  createCustomRole,
+  fetchRolePermissions,
+  useRoleCatalog,
+  type RolePermissionRow,
+} from "../../permissions";
+import {
+  WORKFLOW_NODE_HEIGHT,
+  WORKFLOW_NODE_WIDTH,
+  WORKFLOW_SLA_MAX_HOURS,
+  WORKFLOW_SLA_MIN_HOURS,
+  autoLayoutWorkflowNodes,
+  formatScopeLabel,
+  formatSlaCompact,
+  getValidReturnTargets,
+  insertNodeOnEdge,
+  removeNodeWithBridge,
+  resolveStaffForNode,
+  simulateWorkflowRoute,
+  validateWorkflowGraph,
+} from "../engine/graphValidator";
+import {
+  BUILTIN_WORKFLOW_KEYS,
+  cloneWorkflowToDraft,
+  createWorkflowBlueprint,
+  deleteWorkflowBlueprint,
+  discardDraftWorkflowVersion,
+  duplicateWorkflowBlueprint,
+  fetchWorkflowBlueprints,
+  fetchWorkflowStaffAndOffices,
+  fetchWorkflowVersionGraph,
+  publishWorkflowVersion,
+  renameWorkflowBlueprint,
+  saveDraftWorkflowGraph,
+} from "../services/workflowService";
+import {
+  WORKFLOW_ACTION_HOOK_OPTIONS,
+  WORKFLOW_ENTITY_TYPE_OPTIONS,
+  type GraphValidationIssue,
+  type WorkflowApprovalPolicy,
+  type WorkflowBlueprint,
+  type WorkflowEdgeRecord,
+  type WorkflowEdgeType,
+  type WorkflowLayoutDirection,
+  type WorkflowNodeRecord,
+  type WorkflowNodeType,
+  type WorkflowOfficeOption,
+  type WorkflowScopeResolution,
+  type WorkflowStaffMember,
+  type WorkflowVersionSummary,
+} from "../types";
+import { EligibleApproversList } from "./EligibleApproversPopover";
+import { WORKFLOW_NODE_TYPES, type WorkflowCanvasNodeData } from "./WorkflowCanvasNodes";
+import { WorkflowRouteSimulator } from "./WorkflowRouteSimulator";
+import { WORKFLOW_EDGE_TYPES, type WorkflowTransitionEdgeData } from "./WorkflowStepEdge";
+import { WorkflowTableView } from "./WorkflowTableView";
+
+interface GraphSnapshot {
+  nodes: WorkflowNodeRecord[];
+  edges: WorkflowEdgeRecord[];
+  direction: WorkflowLayoutDirection;
+}
+
+const MAX_UNDO_HISTORY = 30;
+
+function getActionHookShortLabel(hook: string | null): string | undefined {
+  if (!hook) return undefined;
+  return WORKFLOW_ACTION_HOOK_OPTIONS.find((item) => item.value === hook)?.label;
+}
+
+function getEntityShortLabel(entityType: string): string {
+  return (
+    WORKFLOW_ENTITY_TYPE_OPTIONS.find((item) => item.value === entityType)?.label ||
+    entityType.replace(/_/g, " ")
+  );
+}
+
+function defaultEdgeLabel(edgeType: WorkflowEdgeType, sourceType?: WorkflowNodeType): string {
+  if (edgeType === "return_for_revision") return "Return";
+  if (edgeType === "reject") return "Reject";
+  if (edgeType === "default") return "Otherwise";
+  if (edgeType === "conditional") return "Matches rule";
+  if (sourceType === "start") return "Submit";
+  return "Approve";
+}
+
+function getConditionAmount(node: WorkflowNodeRecord): { amount: number; op: "gte" | "lt" } {
+  const rawVal = Number(node.configJson?.value);
+  const amount = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 50000;
+  const op = node.configJson?.op === "lt" ? "lt" : "gte";
+  return { amount, op };
+}
+
+function formatVersionStatus(status: WorkflowVersionSummary["status"]): string {
+  if (status === "published") return "Published";
+  if (status === "draft") return "Draft";
+  return "Archived";
+}
+
+function isEditableFormElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+export function WorkflowFlowBuilder() {
+  const { toast } = useToast();
+  const { confirm, dialog: confirmDialog } = useConfirmation();
+  const { roleCatalog, customRoles, reload: reloadRoleCatalog } = useRoleCatalog();
+
+  const [blueprints, setBlueprints] = useState<WorkflowBlueprint[]>([]);
+  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>("");
+  const [selectedVersionId, setSelectedVersionId] = useState<string>("");
+  const [versionMeta, setVersionMeta] = useState<WorkflowVersionSummary | null>(null);
+  const [nodes, setNodes] = useState<WorkflowNodeRecord[]>([]);
+  const [edges, setEdges] = useState<WorkflowEdgeRecord[]>([]);
+  const [direction, setDirection] = useState<WorkflowLayoutDirection>("TB");
+  const [staff, setStaff] = useState<WorkflowStaffMember[]>([]);
+  const [offices, setOffices] = useState<WorkflowOfficeOption[]>([]);
+  const [rolePermissionRows, setRolePermissionRows] = useState<RolePermissionRow[]>([]);
+
+  // Undo/Redo history stack (in-memory, up to 30 snapshots)
+  const [undoStack, setUndoStack] = useState<GraphSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<GraphSnapshot[]>([]);
+
+  // View & canvas controls
+  const [viewMode, setViewMode] = useState<"canvas" | "table">("canvas");
+  const [toolMode, setToolMode] = useState<"select" | "pan">("select");
+  const [spacePanning, setSpacePanning] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<
+    "clone" | "save" | "publish" | "discard" | "deleteFlow" | "rename" | "duplicate" | null
+  >(null);
+  const [dirty, setDirty] = useState(false);
+
+  // Selection & menus
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [flowMenuOpen, setFlowMenuOpen] = useState(false);
+  const [validationOpen, setValidationOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const flowMenuRef = useRef<HTMLDivElement | null>(null);
+  const validationRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
+
+  const rfInstanceRef = useRef<ReactFlowInstance<
+    Node<WorkflowCanvasNodeData>,
+    Edge<WorkflowTransitionEdgeData>
+  > | null>(null);
+  const [nodeDimensions, setNodeDimensions] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
+
+  // Inspector SLA draft & validation tooltip
+  const [slaRaw, setSlaRaw] = useState("");
+  const [slaTip, setSlaTip] = useState<string | null>(null);
+  const slaInputRef = useRef<HTMLInputElement | null>(null);
+  const slaTipTimerRef = useRef<number | null>(null);
+
+  // Route simulator state
+  const [simOpen, setSimOpen] = useState(false);
+  const [simAmountRaw, setSimAmountRaw] = useState("65000");
+  const [simOfficeId, setSimOfficeId] = useState("");
+  const [simRequesterRole, setSimRequesterRole] = useState("");
+
+  // Inline "+ New role" modal
+  const [newRoleModalOpen, setNewRoleModalOpen] = useState(false);
+  const [newRoleSaving, setNewRoleSaving] = useState(false);
+  const [newRoleError, setNewRoleError] = useState<string | null>(null);
+
+  // Modals: New Flow, Rename Flow, Duplicate Flow, Pre-Publish Readiness
+  const [newFlowOpen, setNewFlowOpen] = useState(false);
+  const [newFlowName, setNewFlowName] = useState("");
+  const [newFlowEntity, setNewFlowEntity] = useState("general_request");
+  const [newFlowDesc, setNewFlowDesc] = useState("");
+  const [newFlowSaving, setNewFlowSaving] = useState(false);
+
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameName, setRenameName] = useState("");
+  const [renameDesc, setRenameDesc] = useState("");
+
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [duplicateName, setDuplicateName] = useState("");
+
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+
+  const isDraft = versionMeta?.status === "draft";
+
+  const assignableRoles = useMemo(
+    () => roleCatalog.filter((role) => role.key !== "admin" && !role.isLocked),
+    [roleCatalog],
+  );
+
+  const roleLabelMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const role of roleCatalog) map[role.key] = role.label;
+    return map;
+  }, [roleCatalog]);
+
+  const officeNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const office of offices) map[office.id] = office.name;
+    return map;
+  }, [offices]);
+
+  const scheduleFitView = useCallback((duration = 200) => {
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        void rfInstanceRef.current?.fitView({ padding: 0.22, duration });
+      });
+    });
+  }, []);
+
+  const focusCanvasNode = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setSelectedEdgeId(null);
+    setValidationOpen(false);
+    const instance = rfInstanceRef.current;
+    if (!instance) return;
+    const target = instance.getNode(nodeId);
+    if (target) {
+      const w = target.measured?.width ?? WORKFLOW_NODE_WIDTH;
+      const h = target.measured?.height ?? WORKFLOW_NODE_HEIGHT;
+      void instance.setCenter(target.position.x + w / 2, target.position.y + h / 2, {
+        zoom: Math.max(instance.getZoom(), 0.95),
+        duration: 240,
+      });
+    }
+  }, []);
+
+  const pushHistory = useCallback(
+    (prevNodes: WorkflowNodeRecord[], prevEdges: WorkflowEdgeRecord[], prevDir: WorkflowLayoutDirection) => {
+      setUndoStack((stack) => [
+        ...stack.slice(-(MAX_UNDO_HISTORY - 1)),
+        { nodes: prevNodes, edges: prevEdges, direction: prevDir },
+      ]);
+      setRedoStack([]);
+    },
+    [],
+  );
+
+  const commitGraph = useCallback(
+    (
+      nextNodes: WorkflowNodeRecord[],
+      nextEdges: WorkflowEdgeRecord[],
+      nextDirection: WorkflowLayoutDirection = direction,
+    ) => {
+      pushHistory(nodes, edges, direction);
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+      setDirection(nextDirection);
+      setDirty(true);
+    },
+    [nodes, edges, direction, pushHistory],
+  );
+
+  const loadGraph = useCallback(
+    async (versionId: string) => {
+      const graph = await fetchWorkflowVersionGraph(versionId);
+      setVersionMeta(graph.version);
+      setNodes(graph.nodes);
+      setEdges(graph.edges);
+      setNodeDimensions({});
+      setDirection(graph.version.layoutDirection);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setUndoStack([]);
+      setRedoStack([]);
+      setDirty(false);
+      scheduleFitView(0);
+    },
+    [scheduleFitView],
+  );
+
+  const loadWorkspace = useCallback(
+    async (preferBlueprintId?: string, preferVersionId?: string) => {
+      setLoading(true);
+      try {
+        const [bps, directory] = await Promise.all([
+          fetchWorkflowBlueprints(),
+          fetchWorkflowStaffAndOffices(),
+        ]);
+        setBlueprints(bps);
+        setStaff(directory.staff);
+        setOffices(directory.offices);
+        if (!simOfficeId && directory.offices[0]) {
+          setSimOfficeId(directory.offices[0].id);
+        }
+
+        const targetBp =
+          bps.find((item) => item.id === (preferBlueprintId || selectedBlueprintId)) || bps[0];
+        if (!targetBp) {
+          setSelectedBlueprintId("");
+          setSelectedVersionId("");
+          setVersionMeta(null);
+          setNodes([]);
+          setEdges([]);
+          setDirty(false);
+          return;
+        }
+
+        setSelectedBlueprintId(targetBp.id);
+        const targetVersion =
+          targetBp.versions.find((v) => v.id === preferVersionId) ||
+          targetBp.versions.find((v) => v.status === "draft") ||
+          targetBp.versions.find((v) => v.status === "published") ||
+          targetBp.versions[0];
+
+        if (targetVersion) {
+          setSelectedVersionId(targetVersion.id);
+          await loadGraph(targetVersion.id);
+        }
+      } catch (error) {
+        toast(readableUiError(error, "Could not load approval flows.", "read"), "error");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loadGraph, selectedBlueprintId, simOfficeId, toast],
+  );
+
+  useEffect(() => {
+    void loadWorkspace();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Protect unsaved draft changes when navigating away from Approval Flows
+  useNavigationBlocker({
+    label: "Approval flow draft",
+    dirty: Boolean(isDraft && dirty),
+    pending: Boolean(busyAction),
+    onDiscard: () => {
+      if (selectedVersionId) void loadGraph(selectedVersionId);
+    },
+  });
+
+  // Close popovers on outside click
+  useEffect(() => {
+    if (!addMenuOpen && !flowMenuOpen && !validationOpen && !shortcutsOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as globalThis.Node;
+      if (addMenuOpen && addMenuRef.current && !addMenuRef.current.contains(target)) {
+        setAddMenuOpen(false);
+      }
+      if (flowMenuOpen && flowMenuRef.current && !flowMenuRef.current.contains(target)) {
+        setFlowMenuOpen(false);
+      }
+      if (validationOpen && validationRef.current && !validationRef.current.contains(target)) {
+        setValidationOpen(false);
+      }
+      if (shortcutsOpen && shortcutsRef.current && !shortcutsRef.current.contains(target)) {
+        setShortcutsOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [addMenuOpen, flowMenuOpen, validationOpen, shortcutsOpen]);
+
+  useEffect(
+    () => () => {
+      if (slaTipTimerRef.current) window.clearTimeout(slaTipTimerRef.current);
+    },
+    [],
+  );
+
+  const selectedBlueprint = useMemo(
+    () => blueprints.find((item) => item.id === selectedBlueprintId) || null,
+    [blueprints, selectedBlueprintId],
+  );
+
+  const existingDraftVersion = useMemo(
+    () => selectedBlueprint?.versions.find((v) => v.status === "draft") || null,
+    [selectedBlueprint],
+  );
+
+  const publishedVersion = useMemo(
+    () => selectedBlueprint?.versions.find((v) => v.status === "published") || null,
+    [selectedBlueprint],
+  );
+
+  const selectedNode = useMemo(
+    () => nodes.find((node) => node.id === selectedNodeId) || null,
+    [nodes, selectedNodeId],
+  );
+
+  const selectedEdge = useMemo(
+    () => edges.find((edge) => edge.id === selectedEdgeId) || null,
+    [edges, selectedEdgeId],
+  );
+
+  // Keep SLA text draft in sync whenever selection changes
+  useEffect(() => {
+    setSlaRaw(selectedNode?.slaHours != null ? String(selectedNode.slaHours) : "");
+    setSlaTip(null);
+  }, [selectedNode?.id, selectedNode?.slaHours]);
+
+  const validation = useMemo(
+    () => validateWorkflowGraph(nodes, edges, staff, roleLabelMap, offices),
+    [nodes, edges, staff, roleLabelMap, offices],
+  );
+
+  const errorsByNodeId = useMemo(() => {
+    const map = new Map<string, GraphValidationIssue[]>();
+    for (const err of validation.errors) {
+      if (!err.nodeId) continue;
+      const list = map.get(err.nodeId) ?? [];
+      list.push(err);
+      map.set(err.nodeId, list);
+    }
+    return map;
+  }, [validation.errors]);
+
+  const warningsByNodeId = useMemo(() => {
+    const map = new Map<string, GraphValidationIssue[]>();
+    for (const warn of validation.warnings) {
+      if (!warn.nodeId) continue;
+      const list = map.get(warn.nodeId) ?? [];
+      list.push(warn);
+      map.set(warn.nodeId, list);
+    }
+    return map;
+  }, [validation.warnings]);
+
+  const errorEdgeIds = useMemo(
+    () => new Set(validation.errors.map((e) => e.edgeId).filter(Boolean) as string[]),
+    [validation.errors],
+  );
+
+  const simulation = useMemo(() => {
+    if (!simOpen) return null;
+    const parsedAmount = Number(simAmountRaw);
+    return simulateWorkflowRoute(nodes, edges, staff, {
+      amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+      officeId: simOfficeId || null,
+      requesterRoleKey: simRequesterRole || null,
+      roleLabels: roleLabelMap,
+      officeNameMap,
+    });
+  }, [simOpen, simAmountRaw, simOfficeId, simRequesterRole, nodes, edges, staff, roleLabelMap, officeNameMap]);
+
+  const incomingCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const edge of edges) {
+      if (edge.edgeType === "return_for_revision") continue;
+      counts.set(edge.targetNodeId, (counts.get(edge.targetNodeId) ?? 0) + 1);
+    }
+    return counts;
+  }, [edges]);
+
+  const buildNewNode = useCallback(
+    (nodeType: WorkflowNodeType, positionX = 220, positionY = 80): WorkflowNodeRecord => {
+      const defaultRole = assignableRoles[0]?.key || "head";
+      return {
+        id: crypto.randomUUID(),
+        versionId: selectedVersionId,
+        nodeKey: `${nodeType}_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 5)}`,
+        label:
+          nodeType === "role_step"
+            ? "New Approval Stage"
+            : nodeType === "condition_gateway"
+              ? "Amount ≥ ₱50,000.00"
+              : nodeType === "terminal_rejected"
+                ? "Rejected"
+                : "Final Approval",
+        nodeType,
+        targetRoleKey: nodeType === "role_step" ? defaultRole : null,
+        scopeResolution: "same_office_as_requester",
+        specificOfficeId: null,
+        approvalPolicy: "any_one",
+        joinPolicy: "any_incoming",
+        actionHook: null,
+        requireRemarksOnReturn: true,
+        slaHours: nodeType === "role_step" ? 24 : null,
+        configJson:
+          nodeType === "condition_gateway"
+            ? { field: "amount", op: "gte", value: 50000 }
+            : {},
+        positionX,
+        positionY,
+      };
+    },
+    [assignableRoles, selectedVersionId],
+  );
+
+  // Undo & Redo handlers
+  const handleUndo = useCallback(() => {
+    if (!isDraft || undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((stack) => stack.slice(0, -1));
+    setRedoStack((stack) => [...stack, { nodes, edges, direction }]);
+    setNodes(prev.nodes);
+    setEdges(prev.edges);
+    setDirection(prev.direction);
+    setDirty(true);
+    scheduleFitView(180);
+  }, [isDraft, undoStack, nodes, edges, direction, scheduleFitView]);
+
+  const handleRedo = useCallback(() => {
+    if (!isDraft || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack, { nodes, edges, direction }]);
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setDirection(next.direction);
+    setDirty(true);
+    scheduleFitView(180);
+  }, [isDraft, redoStack, nodes, edges, direction, scheduleFitView]);
+
+  const handleInsertOnEdge = useCallback(
+    (edgeId: string, nodeType: WorkflowNodeType) => {
+      if (!isDraft) return;
+      const newNode = buildNewNode(nodeType);
+      const spliced = insertNodeOnEdge(nodes, edges, edgeId, newNode);
+      const arranged = autoLayoutWorkflowNodes(spliced.nodes, spliced.edges, direction);
+      commitGraph(arranged, spliced.edges, direction);
+      setSelectedNodeId(newNode.id);
+      setSelectedEdgeId(null);
+      scheduleFitView(220);
+    },
+    [isDraft, buildNewNode, nodes, edges, direction, commitGraph, scheduleFitView],
+  );
+
+  const handleInsertAfterNode = useCallback(
+    (sourceNodeId: string, nodeType: WorkflowNodeType = "role_step") => {
+      if (!isDraft) return;
+      const primaryForward = edges.find(
+        (e) =>
+          e.sourceNodeId === sourceNodeId &&
+          e.edgeType !== "return_for_revision" &&
+          e.edgeType !== "reject",
+      );
+      if (primaryForward) {
+        handleInsertOnEdge(primaryForward.id, nodeType);
+        return;
+      }
+
+      const src = nodes.find((n) => n.id === sourceNodeId);
+      const newNode = buildNewNode(
+        nodeType,
+        (src?.positionX ?? 220) + (direction === "LR" ? 280 : 0),
+        (src?.positionY ?? 80) + (direction === "LR" ? 0 : 140),
+      );
+      const newEdge: WorkflowEdgeRecord = {
+        id: crypto.randomUUID(),
+        versionId: selectedVersionId,
+        sourceNodeId,
+        targetNodeId: newNode.id,
+        edgeType: src?.nodeType === "condition_gateway" ? "default" : "approve",
+        label:
+          src?.nodeType === "condition_gateway"
+            ? "Otherwise"
+            : defaultEdgeLabel("approve", src?.nodeType),
+        priority: src?.nodeType === "condition_gateway" ? 20 : 10,
+        conditionJson: null,
+      };
+      const nextNodes = [...nodes, newNode];
+      const nextEdges = [...edges, newEdge];
+      const arranged = autoLayoutWorkflowNodes(nextNodes, nextEdges, direction);
+      commitGraph(arranged, nextEdges, direction);
+      setSelectedNodeId(newNode.id);
+      setSelectedEdgeId(null);
+      scheduleFitView(220);
+    },
+    [isDraft, edges, handleInsertOnEdge, nodes, buildNewNode, direction, selectedVersionId, commitGraph, scheduleFitView],
+  );
+
+  const handleAddStageFromDock = useCallback(
+    (nodeType: WorkflowNodeType) => {
+      if (!isDraft) return;
+      setAddMenuOpen(false);
+      // Smart auto-wire: insert after selected non-terminal node, OR splice before Final Approval
+      if (
+        selectedNode &&
+        selectedNode.nodeType !== "terminal_approved" &&
+        selectedNode.nodeType !== "terminal_rejected" &&
+        nodeType !== "terminal_approved" &&
+        nodeType !== "terminal_rejected"
+      ) {
+        handleInsertAfterNode(selectedNode.id, nodeType);
+        return;
+      }
+
+      if (nodeType === "role_step" || nodeType === "condition_gateway") {
+        const approvedNode = nodes.find((n) => n.nodeType === "terminal_approved");
+        const incomingToApproved = approvedNode
+          ? edges.find(
+              (e) =>
+                e.targetNodeId === approvedNode.id &&
+                e.edgeType !== "return_for_revision" &&
+                e.edgeType !== "reject",
+            )
+          : null;
+        if (incomingToApproved) {
+          handleInsertOnEdge(incomingToApproved.id, nodeType);
+          return;
+        }
+      }
+
+      // Terminal or fallback add: attach cleanly from selected stage (if non-terminal) or rightmost stage
+      const anchor =
+        (selectedNode &&
+        selectedNode.nodeType !== "terminal_approved" &&
+        selectedNode.nodeType !== "terminal_rejected"
+          ? selectedNode
+          : nodes.find((n) => n.nodeType === "role_step") || nodes.find((n) => n.nodeType === "start")) ||
+        null;
+
+      const newNode = buildNewNode(nodeType);
+      const nextNodes = [...nodes, newNode];
+      const nextEdges = [...edges];
+      if (anchor) {
+        const edgeType: WorkflowEdgeType =
+          nodeType === "terminal_rejected" ? "reject" : "approve";
+        nextEdges.push({
+          id: crypto.randomUUID(),
+          versionId: selectedVersionId,
+          sourceNodeId: anchor.id,
+          targetNodeId: newNode.id,
+          edgeType,
+          label: defaultEdgeLabel(edgeType, anchor.nodeType),
+          priority: 10,
+          conditionJson: null,
+        });
+      }
+      const arranged = autoLayoutWorkflowNodes(nextNodes, nextEdges, direction);
+      commitGraph(arranged, nextEdges, direction);
+      setSelectedNodeId(newNode.id);
+      setSelectedEdgeId(null);
+      scheduleFitView(220);
+    },
+    [
+      isDraft,
+      selectedNode,
+      handleInsertAfterNode,
+      nodes,
+      edges,
+      handleInsertOnEdge,
+      buildNewNode,
+      selectedVersionId,
+      direction,
+      commitGraph,
+      scheduleFitView,
+    ],
+  );
+
+  const handleDuplicateNode = useCallback(
+    (nodeId: string) => {
+      if (!isDraft) return;
+      const source = nodes.find((n) => n.id === nodeId);
+      if (!source || source.nodeType === "start") return;
+      const copy: WorkflowNodeRecord = {
+        ...source,
+        id: crypto.randomUUID(),
+        nodeKey: `${source.nodeType}_${Date.now().toString(36).slice(-4)}`,
+        label: `${source.label.slice(0, 72)} (Copy)`,
+        positionX: source.positionX + 48,
+        positionY: source.positionY + 92,
+      };
+      // Splice right after the source stage if it has an outgoing forward edge
+      const outgoing = edges.find(
+        (e) =>
+          e.sourceNodeId === source.id &&
+          e.edgeType !== "return_for_revision" &&
+          e.edgeType !== "reject",
+      );
+      if (outgoing && source.nodeType === "role_step") {
+        const spliced = insertNodeOnEdge(nodes, edges, outgoing.id, copy);
+        const arranged = autoLayoutWorkflowNodes(spliced.nodes, spliced.edges, direction);
+        commitGraph(arranged, spliced.edges, direction);
+      } else {
+        commitGraph([...nodes, copy], edges, direction);
+      }
+      setSelectedNodeId(copy.id);
+      setSelectedEdgeId(null);
+      scheduleFitView(200);
+    },
+    [isDraft, nodes, edges, direction, commitGraph, scheduleFitView],
+  );
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      if (!isDraft) return;
+      const target = nodes.find((n) => n.id === nodeId);
+      if (!target || target.nodeType === "start") return;
+      const result = removeNodeWithBridge(nodes, edges, nodeId);
+      const arranged = autoLayoutWorkflowNodes(result.nodes, result.edges, direction);
+      commitGraph(arranged, result.edges, direction);
+      if (selectedNodeId === nodeId) setSelectedNodeId(null);
+      if (result.bridged) {
+        toast("Stage removed and surrounding transition reconnected.", "info");
+      }
+      scheduleFitView(200);
+    },
+    [isDraft, nodes, edges, direction, commitGraph, selectedNodeId, toast, scheduleFitView],
+  );
+
+  const handleDeleteEdge = useCallback(
+    (edgeId: string) => {
+      if (!isDraft) return;
+      const nextEdges = edges.filter((e) => e.id !== edgeId);
+      commitGraph(nodes, nextEdges, direction);
+      if (selectedEdgeId === edgeId) setSelectedEdgeId(null);
+    },
+    [isDraft, edges, nodes, direction, commitGraph, selectedEdgeId],
+  );
+
+  const handleSaveDraft = useCallback(async (): Promise<boolean> => {
+    if (!isDraft || !selectedVersionId || busyAction) return false;
+    setBusyAction("save");
+    try {
+      const saved = await saveDraftWorkflowGraph(selectedVersionId, direction, nodes, edges);
+      setNodes(saved.nodes);
+      setEdges(saved.edges);
+      setDirty(false);
+      toast("Draft saved.", "success");
+      return true;
+    } catch (error) {
+      toast(readableUiError(error, "Could not save draft.", "write"), "error");
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [isDraft, selectedVersionId, busyAction, direction, nodes, edges, toast]);
+
+  // Global keyboard shortcuts (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl+S, Delete, 0 Fit, Space Pan, Esc)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+
+      if (event.key === "Escape") {
+        setAddMenuOpen(false);
+        setFlowMenuOpen(false);
+        setValidationOpen(false);
+        setShortcutsOpen(false);
+        if (!newFlowOpen && !renameOpen && !duplicateOpen && !publishModalOpen) {
+          setSelectedNodeId(null);
+          setSelectedEdgeId(null);
+        }
+        return;
+      }
+
+      if (mod && event.key.toLowerCase() === "s") {
+        if (isDraft && dirty) {
+          event.preventDefault();
+          void handleSaveDraft();
+        }
+        return;
+      }
+
+      if (isEditableFormElement(event.target)) return;
+
+      if (mod && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
+      if (mod && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (event.key === " " && viewMode === "canvas") {
+        event.preventDefault();
+        setSpacePanning(true);
+        return;
+      }
+
+      if (event.key === "0" && viewMode === "canvas") {
+        event.preventDefault();
+        scheduleFitView(200);
+        return;
+      }
+
+      if ((event.key === "Delete" || event.key === "Backspace") && isDraft) {
+        if (selectedNodeId) {
+          const target = nodes.find((n) => n.id === selectedNodeId);
+          if (target && target.nodeType !== "start") {
+            event.preventDefault();
+            handleDeleteNode(selectedNodeId);
+          }
+        } else if (selectedEdgeId) {
+          event.preventDefault();
+          handleDeleteEdge(selectedEdgeId);
+        }
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") setSpacePanning(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    isDraft,
+    dirty,
+    handleSaveDraft,
+    handleUndo,
+    handleRedo,
+    viewMode,
+    scheduleFitView,
+    selectedNodeId,
+    selectedEdgeId,
+    nodes,
+    handleDeleteNode,
+    handleDeleteEdge,
+    newFlowOpen,
+    renameOpen,
+    duplicateOpen,
+    publishModalOpen,
+  ]);
+
+  const rfNodes = useMemo<Node<WorkflowCanvasNodeData>[]>(() => {
+    const simIndexMap = new Map<string, number>();
+    if (simulation) {
+      simulation.steps.forEach((step, idx) => simIndexMap.set(step.nodeId, idx + 1));
+    }
+
+    return nodes.map((node) => {
+      const staffCount =
+        node.nodeType === "role_step"
+          ? resolveStaffForNode(node, staff, simOpen ? simOfficeId || null : null).length
+          : undefined;
+      const cond = node.nodeType === "condition_gateway" ? getConditionAmount(node) : null;
+      const nodeErrors = errorsByNodeId.get(node.id) ?? [];
+      const nodeWarnings = warningsByNodeId.get(node.id) ?? [];
+      const issueTooltip = [...nodeErrors, ...nodeWarnings].map((i) => i.message).join(" • ");
+
+      return {
+        id: node.id,
+        type: "workflowStep",
+        position: { x: node.positionX, y: node.positionY },
+        initialWidth: WORKFLOW_NODE_WIDTH,
+        initialHeight: WORKFLOW_NODE_HEIGHT,
+        measured: nodeDimensions[node.id],
+        selected: node.id === selectedNodeId,
+        draggable: isDraft && toolMode === "select" && !spacePanning,
+        data: {
+          label: node.label,
+          nodeType: node.nodeType,
+          roleLabel: node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : undefined,
+          staffCount,
+          scopeLabel: formatScopeLabel(node, officeNameMap),
+          showScopeBadge: node.scopeResolution !== "same_office_as_requester",
+          approvalPolicy: node.approvalPolicy,
+          slaLabel: formatSlaCompact(node.slaHours),
+          joinPolicy: node.joinPolicy,
+          incomingCount: incomingCountMap.get(node.id) ?? 0,
+          thresholdAmount: cond?.amount ?? null,
+          thresholdOp: cond?.op,
+          actionHookLabel: getActionHookShortLabel(node.actionHook),
+          direction,
+          editable: isDraft,
+          simState: simulation ? (simIndexMap.has(node.id) ? "hit" : "dim") : "none",
+          simOrder: simIndexMap.get(node.id) ?? null,
+          runtimeState: "none",
+          hasError: nodeErrors.length > 0,
+          hasWarning: nodeErrors.length === 0 && nodeWarnings.length > 0,
+          issueTooltip: issueTooltip || undefined,
+          onQuickAddAfter: isDraft ? (nodeId) => handleInsertAfterNode(nodeId, "role_step") : undefined,
+          onDuplicateNode: isDraft ? handleDuplicateNode : undefined,
+          onDeleteNode: isDraft ? handleDeleteNode : undefined,
+        },
+      };
+    });
+  }, [
+    nodes,
+    nodeDimensions,
+    staff,
+    simOpen,
+    simOfficeId,
+    selectedNodeId,
+    isDraft,
+    toolMode,
+    spacePanning,
+    roleLabelMap,
+    officeNameMap,
+    incomingCountMap,
+    direction,
+    simulation,
+    errorsByNodeId,
+    warningsByNodeId,
+    handleInsertAfterNode,
+    handleDuplicateNode,
+    handleDeleteNode,
+  ]);
+
+  const rfEdges = useMemo<Edge<WorkflowTransitionEdgeData>[]>(() => {
+    const hitEdges = simulation ? new Set(simulation.visitedEdgeIds) : null;
+    return edges.map((edge) => {
+      const isReturn = edge.edgeType === "return_for_revision";
+      const isReject = edge.edgeType === "reject";
+      const isSimHit = hitEdges ? hitEdges.has(edge.id) : false;
+      const isSimDim = Boolean(hitEdges && !isSimHit);
+      const hasError = errorEdgeIds.has(edge.id);
+      const stroke = hasError
+        ? "var(--eflow-negative-text)"
+        : isSimHit
+          ? "var(--eflow-positive-text)"
+          : isReturn || edge.edgeType === "conditional"
+            ? "var(--eflow-warning-text)"
+            : isReject
+              ? "var(--eflow-negative-text)"
+              : edge.edgeType === "default"
+                ? "var(--eflow-text-muted)"
+                : "var(--eflow-primary)";
+
+      return {
+        id: edge.id,
+        source: edge.sourceNodeId,
+        target: edge.targetNodeId,
+        type: "workflowTransition",
+        selected: edge.id === selectedEdgeId,
+        animated: isSimHit || isReturn,
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 15, height: 15 },
+        data: {
+          edgeType: edge.edgeType,
+          label: edge.label || "",
+          editable: isDraft,
+          simHit: isSimHit,
+          simDim: isSimDim,
+          hasError,
+          onSelectEdge: (edgeId) => {
+            setSelectedEdgeId(edgeId);
+            setSelectedNodeId(null);
+          },
+          onInsertOnEdge: isDraft ? handleInsertOnEdge : undefined,
+          onDeleteEdge: isDraft ? handleDeleteEdge : undefined,
+        },
+      };
+    });
+  }, [edges, selectedEdgeId, simulation, errorEdgeIds, isDraft, handleInsertOnEdge, handleDeleteEdge]);
+
+  // Node/Edge mutations (with Undo history)
+  const updateNodeById = useCallback(
+    (nodeId: string, patch: Partial<WorkflowNodeRecord>) => {
+      if (!isDraft) return;
+      const nextNodes = nodes.map((node) => (node.id === nodeId ? { ...node, ...patch } : node));
+      commitGraph(nextNodes, edges, direction);
+    },
+    [isDraft, nodes, edges, direction, commitGraph],
+  );
+
+  const updateSelectedNode = (patch: Partial<WorkflowNodeRecord>) => {
+    if (!selectedNodeId) return;
+    updateNodeById(selectedNodeId, patch);
+  };
+
+  const updateConditionThreshold = (amount: number, op: "gte" | "lt") => {
+    if (!isDraft || !selectedNodeId) return;
+    const safeAmount = Number.isFinite(amount) && amount >= 0 ? amount : 0;
+    const condObj = { field: "amount", op, value: safeAmount };
+    const autoLabel = `${op === "lt" ? "Under" : "At least"} ${formatPeso(safeAmount)}`;
+    const nextNodes = nodes.map((node) =>
+      node.id === selectedNodeId ? { ...node, configJson: condObj } : node,
+    );
+    const nextEdges = edges.map((edge) =>
+      edge.sourceNodeId === selectedNodeId && edge.edgeType === "conditional"
+        ? { ...edge, conditionJson: condObj, label: autoLabel }
+        : edge,
+    );
+    commitGraph(nextNodes, nextEdges, direction);
+  };
+
+  // Point-and-click Transition Helpers (Zero wire-dragging needed!)
+  const setSingleTransitionTarget = useCallback(
+    (
+      sourceNodeId: string,
+      edgeType: WorkflowEdgeType,
+      targetNodeId: string,
+      customLabel?: string,
+      conditionJson: Record<string, unknown> | null = null,
+    ) => {
+      if (!isDraft) return;
+      const src = nodes.find((n) => n.id === sourceNodeId);
+      const filtered = edges.filter(
+        (e) => !(e.sourceNodeId === sourceNodeId && e.edgeType === edgeType),
+      );
+      if (!targetNodeId) {
+        commitGraph(nodes, filtered, direction);
+        return;
+      }
+      const existing = edges.find(
+        (e) => e.sourceNodeId === sourceNodeId && e.edgeType === edgeType,
+      );
+      const nextEdge: WorkflowEdgeRecord = {
+        id: existing?.id || crypto.randomUUID(),
+        versionId: selectedVersionId,
+        sourceNodeId,
+        targetNodeId,
+        edgeType,
+        label: customLabel ?? (existing?.label || defaultEdgeLabel(edgeType, src?.nodeType)),
+        priority: edgeType === "default" ? 20 : 10,
+        conditionJson: conditionJson ?? existing?.conditionJson ?? null,
+      };
+      commitGraph(nodes, [...filtered, nextEdge], direction);
+    },
+    [isDraft, nodes, edges, direction, selectedVersionId, commitGraph],
+  );
+
+  const addParallelBranch = (sourceNodeId: string, targetNodeId: string) => {
+    if (!isDraft || !targetNodeId) return;
+    if (
+      edges.some(
+        (e) =>
+          e.sourceNodeId === sourceNodeId &&
+          e.targetNodeId === targetNodeId &&
+          e.edgeType === "approve",
+      )
+    ) {
+      toast("That branch transition already exists.", "info");
+      return;
+    }
+    const nextEdge: WorkflowEdgeRecord = {
+      id: crypto.randomUUID(),
+      versionId: selectedVersionId,
+      sourceNodeId,
+      targetNodeId,
+      edgeType: "approve",
+      label: "Approve",
+      priority: 10,
+      conditionJson: null,
+    };
+    const nextEdges = [...edges, nextEdge];
+    const arranged = autoLayoutWorkflowNodes(nodes, nextEdges, direction);
+    commitGraph(arranged, nextEdges, direction);
+    scheduleFitView(220);
+  };
+
+  const updateSelectedEdge = (patch: Partial<WorkflowEdgeRecord>) => {
+    if (!isDraft || !selectedEdgeId) return;
+    const nextEdges = edges.map((edge) =>
+      edge.id === selectedEdgeId ? { ...edge, ...patch } : edge,
+    );
+    commitGraph(nodes, nextEdges, direction);
+  };
+
+  // Blueprint / Version lifecycle handlers
+  const handleBlueprintSwitch = async (nextBlueprintId: string) => {
+    if (dirty) {
+      const ok = await confirm({
+        title: "Discard unsaved changes?",
+        description: "You have unsaved edits on this draft. Switch flows anyway?",
+        actionLabel: "Discard changes",
+        cancelLabel: "Stay here",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const targetBp = blueprints.find((item) => item.id === nextBlueprintId);
+    if (!targetBp) return;
+    setSelectedBlueprintId(targetBp.id);
+    const nextVersion =
+      targetBp.versions.find((v) => v.status === "draft") ||
+      targetBp.versions.find((v) => v.status === "published") ||
+      targetBp.versions[0];
+    if (nextVersion) {
+      setSelectedVersionId(nextVersion.id);
+      await loadGraph(nextVersion.id);
+    }
+  };
+
+  const handleVersionSwitch = async (nextVersionId: string) => {
+    if (nextVersionId === selectedVersionId) return;
+    if (dirty) {
+      const ok = await confirm({
+        title: "Discard unsaved draft changes?",
+        description: "Switch versions without saving your current draft edits?",
+        actionLabel: "Discard",
+        cancelLabel: "Stay here",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setSelectedVersionId(nextVersionId);
+    await loadGraph(nextVersionId);
+  };
+
+  const handleOpenOrCreateDraft = async () => {
+    if (!selectedBlueprintId || busyAction) return;
+    if (existingDraftVersion) {
+      await handleVersionSwitch(existingDraftVersion.id);
+      return;
+    }
+    setBusyAction("clone");
+    try {
+      const draftId = await cloneWorkflowToDraft(selectedBlueprintId);
+      await loadWorkspace(selectedBlueprintId, draftId);
+      toast("Draft version created.", "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not create a draft version.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleExecutePublish = async () => {
+    if (!isDraft || !selectedVersionId || busyAction) return;
+    if (!validation.valid) {
+      toast(validation.errors[0]?.message || "Fix flow errors before publishing.", "error");
+      return;
+    }
+
+    setBusyAction("publish");
+    try {
+      if (dirty) {
+        const saved = await saveDraftWorkflowGraph(selectedVersionId, direction, nodes, edges);
+        setNodes(saved.nodes);
+        setEdges(saved.edges);
+        setDirty(false);
+      }
+
+      // User already reviewed warnings in Pre-Publish Readiness Modal -> allowUnstaffed = true
+      await publishWorkflowVersion(selectedVersionId, true);
+      setPublishModalOpen(false);
+      await loadWorkspace(selectedBlueprintId, selectedVersionId);
+      toast("Approval flow published for new submissions.", "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not publish approval flow.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const canDiscardDraft = isDraft && (selectedBlueprint?.versions.length ?? 0) > 1;
+  const canDeleteFlow = Boolean(
+    selectedBlueprint && !BUILTIN_WORKFLOW_KEYS.has(selectedBlueprint.workflowKey),
+  );
+
+  const handleDiscardDraft = async () => {
+    setFlowMenuOpen(false);
+    if (!canDiscardDraft || !selectedVersionId || !selectedBlueprint || busyAction) return;
+    const confirmed = await confirm({
+      title: `Discard v${versionMeta?.versionNumber ?? ""} draft?`,
+      description:
+        "Permanently removes this draft version and switches back to the active published version.",
+      actionLabel: "Discard draft",
+      cancelLabel: "Keep draft",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    setBusyAction("discard");
+    try {
+      await discardDraftWorkflowVersion(selectedVersionId);
+      const fallbackVersion =
+        selectedBlueprint.versions.find(
+          (v) => v.id !== selectedVersionId && v.status === "published",
+        ) || selectedBlueprint.versions.find((v) => v.id !== selectedVersionId);
+      setDirty(false);
+      await loadWorkspace(selectedBlueprint.id, fallbackVersion?.id);
+      toast("Draft discarded.", "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not discard draft.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteFlow = async () => {
+    setFlowMenuOpen(false);
+    if (!canDeleteFlow || !selectedBlueprint || busyAction) return;
+    const confirmed = await confirm({
+      title: `Delete "${selectedBlueprint.name}"?`,
+      description:
+        "Removes this custom approval flow from active use. Historical records stay preserved.",
+      actionLabel: "Delete flow",
+      cancelLabel: "Cancel",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    setBusyAction("deleteFlow");
+    try {
+      const deletedId = selectedBlueprint.id;
+      const nextBp = blueprints.find((item) => item.id !== deletedId);
+      await deleteWorkflowBlueprint(deletedId);
+      setDirty(false);
+      await loadWorkspace(nextBp?.id);
+      toast(`Deleted "${selectedBlueprint.name}".`, "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not delete approval flow.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRenameFlow = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedBlueprint || renameName.trim().length < 2 || busyAction) return;
+    setBusyAction("rename");
+    try {
+      await renameWorkflowBlueprint(selectedBlueprint.id, renameName.trim(), renameDesc.trim());
+      setRenameOpen(false);
+      await loadWorkspace(selectedBlueprint.id, selectedVersionId);
+      toast("Approval flow updated.", "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not rename approval flow.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDuplicateFlow = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedBlueprint || duplicateName.trim().length < 2 || busyAction) return;
+    setBusyAction("duplicate");
+    try {
+      const created = await duplicateWorkflowBlueprint({
+        name: duplicateName.trim(),
+        entityType: selectedBlueprint.entityType,
+        description: selectedBlueprint.description,
+        layoutDirection: direction,
+        nodes,
+        edges,
+      });
+      setDuplicateOpen(false);
+      await loadWorkspace(created.blueprintId, created.versionId);
+      toast(`Duplicated as "${duplicateName.trim()}".`, "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not duplicate approval flow.", "write"), "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAutoArrange = (nextDir: WorkflowLayoutDirection = direction) => {
+    const arranged = autoLayoutWorkflowNodes(nodes, edges, nextDir);
+    if (isDraft) {
+      commitGraph(arranged, edges, nextDir);
+    } else {
+      setDirection(nextDir);
+      setNodes(arranged);
+    }
+    scheduleFitView(220);
+  };
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<Node<WorkflowCanvasNodeData>>[]) => {
+      // Always capture React Flow v12 dimensions so nodes never disappear on controlled re-renders
+      const dimChanges = changes.filter(
+        (change): change is Extract<NodeChange<Node<WorkflowCanvasNodeData>>, { type: "dimensions" }> =>
+          change.type === "dimensions" &&
+          Boolean(change.dimensions?.width && change.dimensions?.height),
+      );
+      if (dimChanges.length > 0) {
+        setNodeDimensions((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const item of dimChanges) {
+            const w = Math.round(item.dimensions!.width);
+            const h = Math.round(item.dimensions!.height);
+            const cur = prev[item.id];
+            if (!cur || cur.width !== w || cur.height !== h) {
+              next[item.id] = { width: w, height: h };
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+
+      if (!isDraft) return;
+      const moved = changes.filter(
+        (change): change is Extract<NodeChange<Node<WorkflowCanvasNodeData>>, { type: "position" }> =>
+          change.type === "position" && Boolean(change.position),
+      );
+      if (moved.length === 0) return;
+      setNodes((current) =>
+        current.map((node) => {
+          const hit = moved.find((item) => item.id === node.id);
+          if (!hit?.position) return node;
+          return {
+            ...node,
+            positionX: Math.round(hit.position.x),
+            positionY: Math.round(hit.position.y),
+          };
+        }),
+      );
+      setDirty(true);
+    },
+    [isDraft],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (!isDraft || !connection.source || !connection.target) return;
+      if (connection.source === connection.target) return;
+      const srcNode = nodes.find((n) => n.id === connection.source);
+      const tgtNode = nodes.find((n) => n.id === connection.target);
+      if (!srcNode || !tgtNode) return;
+
+      let edgeType: WorkflowEdgeType = "approve";
+      let conditionJson: Record<string, unknown> | null = null;
+      if (tgtNode.nodeType === "start") {
+        edgeType = "return_for_revision";
+      } else if (tgtNode.nodeType === "terminal_rejected") {
+        edgeType = "reject";
+      } else if (srcNode.nodeType === "condition_gateway") {
+        const hasConditional = edges.some(
+          (e) => e.sourceNodeId === srcNode.id && e.edgeType === "conditional",
+        );
+        if (!hasConditional) {
+          const cond = getConditionAmount(srcNode);
+          edgeType = "conditional";
+          conditionJson = { field: "amount", op: cond.op, value: cond.amount };
+        } else {
+          edgeType = "default";
+        }
+      }
+
+      if (
+        edges.some(
+          (e) =>
+            e.sourceNodeId === connection.source &&
+            e.targetNodeId === connection.target &&
+            e.edgeType === edgeType,
+        )
+      ) {
+        toast("That transition already exists.", "info");
+        return;
+      }
+
+      const label =
+        edgeType === "conditional" && srcNode.nodeType === "condition_gateway"
+          ? `${getConditionAmount(srcNode).op === "lt" ? "Under" : "At least"} ${formatPeso(getConditionAmount(srcNode).amount)}`
+          : defaultEdgeLabel(edgeType, srcNode.nodeType);
+
+      const newEdge: WorkflowEdgeRecord = {
+        id: crypto.randomUUID(),
+        versionId: selectedVersionId,
+        sourceNodeId: connection.source,
+        targetNodeId: connection.target,
+        edgeType,
+        label,
+        priority: edgeType === "default" ? 20 : 10,
+        conditionJson,
+      };
+      commitGraph(nodes, [...edges, newEdge], direction);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(newEdge.id);
+    },
+    [isDraft, nodes, edges, selectedVersionId, commitGraph, direction, toast],
+  );
+
+  const openInlineNewRoleModal = async () => {
+    setNewRoleError(null);
+    try {
+      setRolePermissionRows(await fetchRolePermissions());
+    } catch {
+      setRolePermissionRows([]);
+    }
+    setNewRoleModalOpen(true);
+  };
+
+  const handleInlineCreateRole: CustomRoleModalProps["onSubmit"] = async (values) => {
+    setNewRoleSaving(true);
+    setNewRoleError(null);
+    try {
+      const created = await createCustomRole({
+        ...values,
+        existingKeys: customRoles.map((r) => r.key),
+        existingRoles: roleCatalog,
+      });
+      await reloadRoleCatalog();
+      if (isDraft && selectedNode?.nodeType === "role_step") {
+        updateSelectedNode({ targetRoleKey: created.key });
+      }
+      setNewRoleModalOpen(false);
+      toast(`Created role "${created.label}".`, "success");
+    } catch (error) {
+      setNewRoleError(readableUiError(error, "Could not create role.", "write"));
+    } finally {
+      setNewRoleSaving(false);
+    }
+  };
+
+  const handleCreateFlow = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!newFlowName.trim() || newFlowSaving) return;
+    setNewFlowSaving(true);
+    try {
+      const created = await createWorkflowBlueprint({
+        name: newFlowName.trim(),
+        entityType: newFlowEntity,
+        description: newFlowDesc.trim(),
+      });
+      setNewFlowOpen(false);
+      setNewFlowName("");
+      setNewFlowDesc("");
+      await loadWorkspace(created.blueprintId, created.versionId);
+      toast(`Created "${newFlowName.trim()}".`, "success");
+    } catch (error) {
+      toast(readableUiError(error, "Could not create approval flow.", "write"), "error");
+    } finally {
+      setNewFlowSaving(false);
+    }
+  };
+
+  const handleSlaInput = (raw: string) => {
+    if (!isDraft || !selectedNode) return;
+    if (raw === "") {
+      setSlaRaw("");
+      setSlaTip(null);
+      updateSelectedNode({ slaHours: null });
+      return;
+    }
+    if (/[^\d]/.test(raw)) {
+      setSlaTip("Whole hours only (1–2,160)");
+      if (slaTipTimerRef.current) window.clearTimeout(slaTipTimerRef.current);
+      slaTipTimerRef.current = window.setTimeout(() => setSlaTip(null), 2200);
+      return;
+    }
+    const sliced = raw.slice(0, 4);
+    setSlaRaw(sliced);
+    const num = Number(sliced);
+    if (num < WORKFLOW_SLA_MIN_HOURS || num > WORKFLOW_SLA_MAX_HOURS) {
+      setSlaTip(`Allowed range: ${WORKFLOW_SLA_MIN_HOURS}–${WORKFLOW_SLA_MAX_HOURS.toLocaleString("en-US")} hours`);
+      return;
+    }
+    setSlaTip(null);
+    updateSelectedNode({ slaHours: num });
+  };
+
+  const totalMaxSlaHours = useMemo(
+    () =>
+      nodes.reduce(
+        (sum, n) => sum + (n.nodeType === "role_step" && typeof n.slaHours === "number" ? n.slaHours : 0),
+        0,
+      ),
+    [nodes],
+  );
+
+  const inspectorOpen = Boolean(selectedNode || selectedEdge);
+
+  // Derived inspector routing data
+  const inspectorForwardTargets = useMemo(() => {
+    if (!selectedNode) return [];
+    return nodes.filter((n) => n.id !== selectedNode.id && n.nodeType !== "start");
+  }, [nodes, selectedNode]);
+
+  const inspectorReturnTargets = useMemo(() => {
+    if (!selectedNode) return [];
+    return getValidReturnTargets(selectedNode.id, nodes, edges);
+  }, [nodes, edges, selectedNode]);
+
+  const inspectorRejectTargets = useMemo(
+    () => nodes.filter((n) => n.nodeType === "terminal_rejected"),
+    [nodes],
+  );
+
+  const selectedNodeAssignees = useMemo(() => {
+    if (!selectedNode || selectedNode.nodeType !== "role_step") return [];
+    return resolveStaffForNode(selectedNode, staff, null).map((p) => ({
+      id: p.id,
+      fullName: p.fullName,
+      orgId: p.orgId,
+      orgName: p.orgId ? officeNameMap[p.orgId] || null : null,
+    }));
+  }, [selectedNode, staff, officeNameMap]);
+
+  return (
+    <div className="eflow-wf" aria-label="Approval Flows Studio">
+      {/* ── CLEAN PRODUCTION HEADER BAR ── */}
+      <div className="eflow-wf-bar">
+        <div className="eflow-wf-bar__group">
+          <select
+            aria-label="Approval flow"
+            className="eflow-wf-select"
+            value={selectedBlueprintId}
+            disabled={loading || blueprints.length === 0}
+            onChange={(e) => void handleBlueprintSwitch(e.target.value)}
+          >
+            {blueprints.map((bp) => (
+              <option key={bp.id} value={bp.id}>
+                {bp.name}
+              </option>
+            ))}
+          </select>
+
+          {selectedBlueprint && (
+            <span className="eflow-wf-pill eflow-wf-pill--neutral hidden sm:inline-flex">
+              {getEntityShortLabel(selectedBlueprint.entityType)}
+            </span>
+          )}
+
+          {selectedBlueprint && selectedBlueprint.versions.length > 1 ? (
+            <select
+              aria-label="Flow version"
+              className="eflow-wf-select"
+              style={{ minWidth: 132, maxWidth: 170 }}
+              value={selectedVersionId}
+              onChange={(e) => void handleVersionSwitch(e.target.value)}
+            >
+              {selectedBlueprint.versions.map((ver) => (
+                <option key={ver.id} value={ver.id}>
+                  v{ver.versionNumber} · {formatVersionStatus(ver.status)}
+                </option>
+              ))}
+            </select>
+          ) : versionMeta ? (
+            <span
+              className={`eflow-wf-pill ${
+                versionMeta.status === "published"
+                  ? "eflow-wf-pill--positive"
+                  : versionMeta.status === "draft"
+                    ? "eflow-wf-pill--warning"
+                    : "eflow-wf-pill--neutral"
+              }`}
+            >
+              v{versionMeta.versionNumber} · {formatVersionStatus(versionMeta.status)}
+            </span>
+          ) : null}
+
+          {/* Consolidated Flow Actions Menu */}
+          <div className="eflow-wf-menu" ref={flowMenuRef}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Flow actions"
+              aria-expanded={flowMenuOpen}
+              onClick={() => setFlowMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">Flow Actions</span>
+              <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
+            </Button>
+
+            {flowMenuOpen && (
+              <div className="eflow-wf-menu__pop eflow-wf-menu__pop--left" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="eflow-wf-menu__item"
+                  onClick={() => {
+                    setFlowMenuOpen(false);
+                    setNewFlowOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5 text-[var(--eflow-primary)]" />
+                  New Approval Flow
+                </button>
+                {selectedBlueprint && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="eflow-wf-menu__item"
+                      onClick={() => {
+                        setFlowMenuOpen(false);
+                        setRenameName(selectedBlueprint.name);
+                        setRenameDesc(selectedBlueprint.description || "");
+                        setRenameOpen(true);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-[var(--eflow-text-secondary)]" />
+                      Rename &amp; Details
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="eflow-wf-menu__item"
+                      onClick={() => {
+                        setFlowMenuOpen(false);
+                        setDuplicateName(`${selectedBlueprint.name} (Copy)`);
+                        setDuplicateOpen(true);
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[var(--eflow-text-secondary)]" />
+                      Duplicate Flow
+                    </button>
+                  </>
+                )}
+                {(canDiscardDraft || canDeleteFlow) && <hr className="eflow-wf-divider my-1" />}
+                {canDiscardDraft && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="eflow-wf-menu__item text-[var(--eflow-negative-text)]"
+                    onClick={() => void handleDiscardDraft()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Discard Draft
+                  </button>
+                )}
+                {canDeleteFlow && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="eflow-wf-menu__item text-[var(--eflow-negative-text)]"
+                    onClick={() => void handleDeleteFlow()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Flow
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="eflow-wf-bar__group">
+          {/* Canvas | Table Dual-View Switcher */}
+          <div className="eflow-wf-seg" role="group" aria-label="Studio view mode">
+            <button
+              type="button"
+              aria-pressed={viewMode === "canvas"}
+              onClick={() => {
+                setViewMode("canvas");
+                scheduleFitView(160);
+              }}
+            >
+              <WorkflowIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              Canvas
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "table"}
+              onClick={() => setViewMode("table")}
+            >
+              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Table
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            variant={simOpen ? "default" : "outline"}
+            size="sm"
+            onClick={() => setSimOpen((open) => !open)}
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            Simulate Route
+          </Button>
+
+          {/* Clickable Validation Checklist Pill */}
+          <div className="eflow-wf-menu" ref={validationRef}>
+            <button
+              type="button"
+              aria-expanded={validationOpen}
+              className={`eflow-wf-val-btn eflow-wf-pill ${
+                !validation.valid
+                  ? "eflow-wf-pill--negative"
+                  : validation.warnings.length > 0
+                    ? "eflow-wf-pill--warning"
+                    : "eflow-wf-pill--positive"
+              }`}
+              onClick={() => setValidationOpen((open) => !open)}
+            >
+              {!validation.valid ? (
+                <>
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {validation.errors.length}{" "}
+                  {validation.errors.length === 1 ? "issue" : "issues"}
+                </>
+              ) : validation.warnings.length > 0 ? (
+                <>
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {validation.warnings.length}{" "}
+                  {validation.warnings.length === 1 ? "warning" : "warnings"}
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  Ready
+                </>
+              )}
+              <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
+            </button>
+
+            {validationOpen && (
+              <div className="eflow-wf-val-pop" role="dialog" aria-label="Flow validation checklist">
+                <div className="eflow-wf-val-pop__head">
+                  <strong>Validation Checklist</strong>
+                  <span className="text-[11px] text-[var(--eflow-text-muted)] tabular-nums">
+                    {validation.errors.length} errors · {validation.warnings.length} warnings
+                  </span>
+                </div>
+                {validation.errors.length === 0 && validation.warnings.length === 0 ? (
+                  <div className="flex items-center gap-2 py-3 text-[12px] text-[var(--eflow-positive-text)]">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    All structural, routing, and staffing checks passed.
+                  </div>
+                ) : (
+                  <div className="eflow-wf-val-pop__list">
+                    {validation.errors.map((err, i) => (
+                      <div key={`err-${i}`} className="eflow-wf-val-item eflow-wf-val-item--error">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="flex-1">{err.message}</span>
+                        {err.nodeId && (
+                          <button
+                            type="button"
+                            className="eflow-wf-link-btn shrink-0"
+                            onClick={() => focusCanvasNode(err.nodeId!)}
+                          >
+                            Focus
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {validation.warnings.map((warn, i) => (
+                      <div key={`warn-${i}`} className="eflow-wf-val-item eflow-wf-val-item--warning">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="flex-1">{warn.message}</span>
+                        {warn.nodeId && (
+                          <button
+                            type="button"
+                            className="eflow-wf-link-btn shrink-0"
+                            onClick={() => focusCanvasNode(warn.nodeId!)}
+                          >
+                            Focus
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isDraft ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                pending={busyAction === "save"}
+                disabled={!dirty || Boolean(busyAction)}
+                onClick={() => void handleSaveDraft()}
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                Save Draft
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                pending={busyAction === "publish"}
+                disabled={!validation.valid || Boolean(busyAction)}
+                onClick={() => setPublishModalOpen(true)}
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                Publish
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              pending={busyAction === "clone"}
+              disabled={!selectedBlueprintId || Boolean(busyAction)}
+              onClick={() => void handleOpenOrCreateDraft()}
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              {existingDraftVersion
+                ? `Open Draft (v${existingDraftVersion.versionNumber})`
+                : "Create Draft"}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* ── COLLAPSIBLE ROUTE SIMULATOR ── */}
+      {simOpen && simulation && (
+        <WorkflowRouteSimulator
+          offices={offices}
+          assignableRoles={assignableRoles}
+          officeId={simOfficeId}
+          onOfficeChange={setSimOfficeId}
+          amountRaw={simAmountRaw}
+          onAmountChange={setSimAmountRaw}
+          requesterRoleKey={simRequesterRole}
+          onRequesterRoleChange={setSimRequesterRole}
+          simulation={simulation}
+          onFocusNode={(nodeId) => focusCanvasNode(nodeId)}
+        />
+      )}
+
+      {/* ── MAIN STAGE: CANVAS OR TABLE + CONTEXTUAL INSPECTOR ── */}
+      <div className={`eflow-wf-stage ${inspectorOpen ? "" : "eflow-wf-stage--full"}`}>
+        {viewMode === "table" ? (
+          <WorkflowTableView
+            nodes={nodes}
+            edges={edges}
+            staff={staff}
+            offices={offices}
+            officeNameMap={officeNameMap}
+            assignableRoles={assignableRoles}
+            roleLabelMap={roleLabelMap}
+            isDraft={isDraft}
+            selectedNodeId={selectedNodeId}
+            errorsByNodeId={errorsByNodeId}
+            warningsByNodeId={warningsByNodeId}
+            onSelectNode={(nodeId) => {
+              setSelectedNodeId(nodeId);
+              setSelectedEdgeId(null);
+            }}
+            onUpdateNode={updateNodeById}
+            onSetPrimaryForwardTarget={(srcId, tgtId) =>
+              setSingleTransitionTarget(srcId, "approve", tgtId)
+            }
+            onInsertAfterNode={handleInsertAfterNode}
+            onDuplicateNode={handleDuplicateNode}
+            onDeleteNode={handleDeleteNode}
+          />
+        ) : (
+          <div className={`eflow-wf-canvas-shell ${toolMode === "pan" || spacePanning ? "is-panning" : ""}`}>
+            {/* Published Read-Only Banner */}
+            {!loading && versionMeta && !isDraft && (
+              <div className="eflow-wf-canvas-banner">
+                <span className="eflow-wf-pill eflow-wf-pill--positive">
+                  v{versionMeta.versionNumber} · {formatVersionStatus(versionMeta.status)} · Read-only
+                </span>
+                <button
+                  type="button"
+                  className="eflow-wf-link-btn"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleOpenOrCreateDraft()}
+                >
+                  {existingDraftVersion
+                    ? `Open Draft (v${existingDraftVersion.versionNumber})`
+                    : "Create Draft to edit"}
+                </button>
+              </div>
+            )}
+
+            {loading ? (
+              <div className="flex h-full items-center justify-center text-[13px] text-[var(--eflow-text-muted)]">
+                Loading approval flow…
+              </div>
+            ) : (
+              <ReactFlow
+                nodes={rfNodes}
+                edges={rfEdges}
+                nodeTypes={WORKFLOW_NODE_TYPES}
+                edgeTypes={WORKFLOW_EDGE_TYPES}
+                onInit={(instance) => {
+                  rfInstanceRef.current = instance;
+                  setZoomPercent(Math.round(instance.getZoom() * 100));
+                }}
+                onMoveEnd={(_event, viewport: Viewport) => {
+                  setZoomPercent(Math.round(viewport.zoom * 100));
+                }}
+                onNodesChange={handleNodesChange}
+                onConnect={handleConnect}
+                onNodeClick={(_event, node) => {
+                  setSelectedNodeId(node.id);
+                  setSelectedEdgeId(null);
+                }}
+                onEdgeClick={(_event, edge) => {
+                  setSelectedEdgeId(edge.id);
+                  setSelectedNodeId(null);
+                }}
+                onPaneClick={() => {
+                  setSelectedNodeId(null);
+                  setSelectedEdgeId(null);
+                }}
+                nodesDraggable={isDraft && toolMode === "select" && !spacePanning}
+                nodesConnectable={isDraft}
+                panOnDrag={toolMode === "pan" || spacePanning ? true : [1, 2]}
+                snapToGrid
+                snapGrid={[16, 16]}
+                deleteKeyCode={null}
+                fitView
+                fitViewOptions={{ padding: 0.22 }}
+                proOptions={{ hideAttribution: true }}
+              >
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={16}
+                  size={1}
+                  color="var(--eflow-border)"
+                />
+                {showMinimap && (
+                  <MiniMap
+                    pannable
+                    zoomable
+                    nodeColor={(node) => {
+                      const d = node.data as WorkflowCanvasNodeData | undefined;
+                      if (d?.hasError) return "var(--eflow-negative-text)";
+                      if (d?.nodeType === "start") return "var(--eflow-info-text)";
+                      if (d?.nodeType === "terminal_approved") return "var(--eflow-positive-text)";
+                      if (d?.nodeType === "terminal_rejected") return "var(--eflow-negative-text)";
+                      if (d?.nodeType === "condition_gateway") return "var(--eflow-warning-text)";
+                      return "var(--eflow-primary)";
+                    }}
+                    className="eflow-wf-minimap"
+                  />
+                )}
+              </ReactFlow>
+            )}
+
+            {/* ── FLOATING BOTTOM CANVAS CONTROL DOCK ── */}
+            {!loading && (
+              <div className="eflow-wf-dock" role="toolbar" aria-label="Canvas controls">
+                {isDraft && (
+                  <>
+                    <div className="eflow-wf-menu" ref={addMenuRef}>
+                      <button
+                        type="button"
+                        className="eflow-wf-dock__primary"
+                        aria-expanded={addMenuOpen}
+                        onClick={() => setAddMenuOpen((open) => !open)}
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        Add Stage
+                      </button>
+                      {addMenuOpen && (
+                        <div className="eflow-wf-menu__pop eflow-wf-menu__pop--up" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="eflow-wf-menu__item"
+                            onClick={() => handleAddStageFromDock("role_step")}
+                          >
+                            <UserCheck className="h-4 w-4 text-[var(--eflow-primary)]" />
+                            Approval Stage
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="eflow-wf-menu__item"
+                            onClick={() => handleAddStageFromDock("condition_gateway")}
+                          >
+                            <GitBranch className="h-4 w-4 text-[var(--eflow-warning-text)]" />
+                            Amount Check
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="eflow-wf-menu__item"
+                            onClick={() => handleAddStageFromDock("terminal_approved")}
+                          >
+                            <CheckCircle2 className="h-4 w-4 text-[var(--eflow-positive-text)]" />
+                            Final Approval
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="eflow-wf-menu__item"
+                            onClick={() => handleAddStageFromDock("terminal_rejected")}
+                          >
+                            <XCircle className="h-4 w-4 text-[var(--eflow-negative-text)]" />
+                            Rejection
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="eflow-wf-dock__sep" aria-hidden="true" />
+
+                    <button
+                      type="button"
+                      className="eflow-wf-dock__btn"
+                      disabled={undoStack.length === 0}
+                      title="Undo (Ctrl+Z)"
+                      aria-label="Undo"
+                      onClick={handleUndo}
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="eflow-wf-dock__btn"
+                      disabled={redoStack.length === 0}
+                      title="Redo (Ctrl+Shift+Z)"
+                      aria-label="Redo"
+                      onClick={handleRedo}
+                    >
+                      <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+
+                    <span className="eflow-wf-dock__sep" aria-hidden="true" />
+                  </>
+                )}
+
+                {/* Select vs Pan mode */}
+                <button
+                  type="button"
+                  className={`eflow-wf-dock__btn ${toolMode === "select" && !spacePanning ? "is-active" : ""}`}
+                  title="Select & Move stages"
+                  aria-label="Select tool"
+                  aria-pressed={toolMode === "select" && !spacePanning}
+                  onClick={() => setToolMode("select")}
+                >
+                  <MousePointer2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`eflow-wf-dock__btn ${toolMode === "pan" || spacePanning ? "is-active" : ""}`}
+                  title="Pan canvas (or hold Space)"
+                  aria-label="Pan tool"
+                  aria-pressed={toolMode === "pan" || spacePanning}
+                  onClick={() => setToolMode("pan")}
+                >
+                  <Hand className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <span className="eflow-wf-dock__sep" aria-hidden="true" />
+
+                {/* Orientation & Auto-Layout */}
+                <button
+                  type="button"
+                  className="eflow-wf-dock__btn eflow-wf-dock__btn--wide"
+                  title={`Switch to ${direction === "TB" ? "Horizontal" : "Vertical"} layout`}
+                  onClick={() => handleAutoArrange(direction === "TB" ? "LR" : "TB")}
+                >
+                  {direction === "TB" ? (
+                    <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{direction === "TB" ? "Vertical" : "Horizontal"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="eflow-wf-dock__btn eflow-wf-dock__btn--wide"
+                  title="Auto-Layout stages cleanly"
+                  onClick={() => handleAutoArrange(direction)}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Auto-Layout</span>
+                </button>
+
+                <span className="eflow-wf-dock__sep" aria-hidden="true" />
+
+                {/* Zoom & Fit */}
+                <button
+                  type="button"
+                  className="eflow-wf-dock__btn"
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                  onClick={() => void rfInstanceRef.current?.zoomOut({ duration: 150 })}
+                >
+                  <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="eflow-wf-dock__zoom"
+                  title="Reset zoom to 100%"
+                  onClick={() => void rfInstanceRef.current?.zoomTo(1, { duration: 180 })}
+                >
+                  {zoomPercent}%
+                </button>
+                <button
+                  type="button"
+                  className="eflow-wf-dock__btn"
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                  onClick={() => void rfInstanceRef.current?.zoomIn({ duration: 150 })}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="eflow-wf-dock__btn"
+                  title="Fit view (0)"
+                  aria-label="Fit view"
+                  onClick={() => scheduleFitView(200)}
+                >
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <span className="eflow-wf-dock__sep" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className={`eflow-wf-dock__btn ${showMinimap ? "is-active" : ""}`}
+                  title="Toggle minimap"
+                  aria-label="Toggle minimap"
+                  aria-pressed={showMinimap}
+                  onClick={() => setShowMinimap((v) => !v)}
+                >
+                  <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <div className="eflow-wf-menu" ref={shortcutsRef}>
+                  <button
+                    type="button"
+                    className={`eflow-wf-dock__btn ${shortcutsOpen ? "is-active" : ""}`}
+                    title="Keyboard shortcuts"
+                    aria-label="Keyboard shortcuts"
+                    aria-expanded={shortcutsOpen}
+                    onClick={() => setShortcutsOpen((v) => !v)}
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  {shortcutsOpen && (
+                    <div className="eflow-wf-menu__pop eflow-wf-menu__pop--up eflow-wf-shortcuts" role="dialog">
+                      <div className="mb-1.5 text-[11.5px] font-semibold text-[var(--eflow-text)]">
+                        Shortcuts
+                      </div>
+                      <dl className="eflow-wf-shortcuts__grid">
+                        <dt>Ctrl + Z</dt><dd>Undo</dd>
+                        <dt>Ctrl + Y</dt><dd>Redo</dd>
+                        <dt>Ctrl + S</dt><dd>Save Draft</dd>
+                        <dt>Space + Drag</dt><dd>Pan canvas</dd>
+                        <dt>0</dt><dd>Fit to screen</dd>
+                        <dt>Delete</dt><dd>Remove selected</dd>
+                      </dl>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── SMART POINT-AND-CLICK CONTEXTUAL INSPECTOR ── */}
+        {inspectorOpen && (
+          <aside className="eflow-wf-inspector" aria-label="Stage inspector">
+            {selectedNode ? (
+              <>
+                <div className="eflow-wf-inspector__head">
+                  <h4>
+                    {selectedNode.nodeType === "start"
+                      ? "Submission Stage"
+                      : selectedNode.nodeType === "condition_gateway"
+                        ? "Amount Check"
+                        : selectedNode.nodeType === "terminal_approved"
+                          ? "Final Approval"
+                          : selectedNode.nodeType === "terminal_rejected"
+                            ? "Rejection Stage"
+                            : "Approval Stage"}
+                  </h4>
+                  <button
+                    type="button"
+                    aria-label="Close inspector"
+                    className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+                    onClick={() => setSelectedNodeId(null)}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Inline stage validation issues */}
+                {(errorsByNodeId.get(selectedNode.id)?.length ?? 0) > 0 && (
+                  <div className="eflow-wf-alert eflow-wf-alert--error" role="alert">
+                    <span className="inline-flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      {errorsByNodeId.get(selectedNode.id)![0].message}
+                    </span>
+                  </div>
+                )}
+
+                <div className="eflow-wf-field">
+                  <label htmlFor="wf-node-label">Stage Name</label>
+                  <BoundedTextInput
+                    id="wf-node-label"
+                    value={selectedNode.label}
+                    maxLength={80}
+                    disabled={!isDraft}
+                    onChange={(e) => updateSelectedNode({ label: e.target.value })}
+                  />
+                </div>
+
+                {/* Submission Stage Routing */}
+                {selectedNode.nodeType === "start" && (
+                  <div className="eflow-wf-field">
+                    <label htmlFor="wf-start-next">First Stage After Submission</label>
+                    <select
+                      id="wf-start-next"
+                      disabled={!isDraft}
+                      value={
+                        edges.find(
+                          (e) =>
+                            e.sourceNodeId === selectedNode.id &&
+                            e.edgeType !== "return_for_revision",
+                        )?.targetNodeId || ""
+                      }
+                      onChange={(e) =>
+                        setSingleTransitionTarget(selectedNode.id, "approve", e.target.value, "Submit")
+                      }
+                    >
+                      <option value="">Select next stage…</option>
+                      {inspectorForwardTargets.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Approval Stage Controls */}
+                {selectedNode.nodeType === "role_step" && (
+                  <>
+                    <div className="eflow-wf-field">
+                      <label htmlFor="wf-node-role">Approver Role</label>
+                      <div className="eflow-wf-inline-row">
+                        <select
+                          id="wf-node-role"
+                          value={selectedNode.targetRoleKey || ""}
+                          disabled={!isDraft}
+                          onChange={(e) =>
+                            updateSelectedNode({ targetRoleKey: e.target.value || null })
+                          }
+                        >
+                          <option value="">Select role…</option>
+                          {assignableRoles.map((role) => (
+                            <option key={role.key} value={role.key}>
+                              {role.label}
+                            </option>
+                          ))}
+                        </select>
+                        {isDraft && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            title="Create new role"
+                            aria-label="Create new role"
+                            onClick={() => void openInlineNewRoleModal()}
+                          >
+                            <UserPlus className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="eflow-wf-field">
+                      <label>Approver Scope</label>
+                      <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approver scope">
+                        {(
+                          [
+                            { key: "same_office_as_requester", label: "Requester's" },
+                            { key: "specific_office", label: "Specific" },
+                            { key: "any_office_global", label: "All Offices" },
+                          ] as const
+                        ).map((opt) => {
+                          const active =
+                            (selectedNode.scopeResolution === "specific_office" ||
+                            selectedNode.scopeResolution === "any_office_global"
+                              ? selectedNode.scopeResolution
+                              : "same_office_as_requester") === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              disabled={!isDraft}
+                              aria-pressed={active}
+                              onClick={() =>
+                                updateSelectedNode({
+                                  scopeResolution: opt.key as WorkflowScopeResolution,
+                                  specificOfficeId:
+                                    opt.key === "specific_office"
+                                      ? selectedNode.specificOfficeId || offices[0]?.id || null
+                                      : null,
+                                })
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {selectedNode.scopeResolution === "specific_office" && (
+                      <div className="eflow-wf-field">
+                        <label htmlFor="wf-node-office">Target Office</label>
+                        <select
+                          id="wf-node-office"
+                          disabled={!isDraft}
+                          aria-invalid={!selectedNode.specificOfficeId || undefined}
+                          value={selectedNode.specificOfficeId || ""}
+                          onChange={(e) =>
+                            updateSelectedNode({ specificOfficeId: e.target.value || null })
+                          }
+                        >
+                          <option value="">Choose office…</option>
+                          {offices.map((office) => (
+                            <option key={office.id} value={office.id}>
+                              {office.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="eflow-wf-field">
+                      <label>Approval Policy</label>
+                      <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approval policy">
+                        <button
+                          type="button"
+                          disabled={!isDraft}
+                          aria-pressed={selectedNode.approvalPolicy !== "all_in_scope"}
+                          onClick={() =>
+                            updateSelectedNode({ approvalPolicy: "any_one" as WorkflowApprovalPolicy })
+                          }
+                        >
+                          Any 1 Approver
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isDraft}
+                          aria-pressed={selectedNode.approvalPolicy === "all_in_scope"}
+                          onClick={() =>
+                            updateSelectedNode({ approvalPolicy: "all_in_scope" as WorkflowApprovalPolicy })
+                          }
+                        >
+                          All Required
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="eflow-wf-field">
+                      <div className="flex items-center justify-between">
+                        <label htmlFor="wf-node-sla">Target SLA (hours)</label>
+                        <span className="text-[11px] text-[var(--eflow-text-muted)]">Optional</span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          ref={slaInputRef}
+                          id="wf-node-sla"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          disabled={!isDraft}
+                          placeholder="No SLA limit"
+                          aria-invalid={Boolean(slaTip) || undefined}
+                          value={slaRaw}
+                          onChange={(e) => handleSlaInput(e.target.value)}
+                        />
+                        <FieldValidationTooltip
+                          anchorRef={slaInputRef}
+                          message={slaTip || undefined}
+                          open={Boolean(slaTip)}
+                        />
+                      </div>
+                      {isDraft && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {[24, 48, 72].map((hrs) => (
+                            <button
+                              key={hrs}
+                              type="button"
+                              className={`eflow-wf-chip-btn ${
+                                selectedNode.slaHours === hrs ? "is-active" : ""
+                              }`}
+                              onClick={() => {
+                                setSlaRaw(String(hrs));
+                                setSlaTip(null);
+                                updateSelectedNode({ slaHours: hrs });
+                              }}
+                            >
+                              {hrs}h
+                            </button>
+                          ))}
+                          {selectedNode.slaHours != null && (
+                            <button
+                              type="button"
+                              className="eflow-wf-chip-btn"
+                              onClick={() => {
+                                setSlaRaw("");
+                                setSlaTip(null);
+                                updateSelectedNode({ slaHours: null });
+                              }}
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[var(--eflow-text)]">
+                      <input
+                        type="checkbox"
+                        disabled={!isDraft}
+                        checked={selectedNode.requireRemarksOnReturn}
+                        onChange={(e) =>
+                          updateSelectedNode({ requireRemarksOnReturn: e.target.checked })
+                        }
+                      />
+                      Require reason when returning for revision
+                    </label>
+
+                    {(incomingCountMap.get(selectedNode.id) ?? 0) > 1 && (
+                      <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[var(--eflow-text)]">
+                        <input
+                          type="checkbox"
+                          disabled={!isDraft}
+                          checked={selectedNode.joinPolicy === "all_incoming"}
+                          onChange={(e) =>
+                            updateSelectedNode({
+                              joinPolicy: e.target.checked ? "all_incoming" : "any_incoming",
+                            })
+                          }
+                        />
+                        Wait for all incoming branches before starting
+                      </label>
+                    )}
+
+                    {/* Scalable Searchable Eligible Approvers List */}
+                    <EligibleApproversList
+                      assignees={selectedNodeAssignees}
+                      approvalPolicy={selectedNode.approvalPolicy}
+                    />
+
+                    {/* Point-and-Click Transitions (Zero Wire-Dragging Required) */}
+                    <hr className="eflow-wf-divider" />
+                    <div className="eflow-wf-section-eyebrow">Transitions</div>
+
+                    {(() => {
+                      const approveEdges = edges.filter(
+                        (e) => e.sourceNodeId === selectedNode.id && e.edgeType === "approve",
+                      );
+                      const returnEdge = edges.find(
+                        (e) =>
+                          e.sourceNodeId === selectedNode.id &&
+                          e.edgeType === "return_for_revision",
+                      );
+                      const rejectEdge = edges.find(
+                        (e) => e.sourceNodeId === selectedNode.id && e.edgeType === "reject",
+                      );
+                      return (
+                        <>
+                          <div className="eflow-wf-field">
+                            <label htmlFor="wf-route-approve">On Approve →</label>
+                            {approveEdges.length <= 1 ? (
+                              <select
+                                id="wf-route-approve"
+                                disabled={!isDraft}
+                                value={approveEdges[0]?.targetNodeId || ""}
+                                onChange={(e) =>
+                                  setSingleTransitionTarget(
+                                    selectedNode.id,
+                                    "approve",
+                                    e.target.value,
+                                  )
+                                }
+                              >
+                                <option value="">Select next stage…</option>
+                                {inspectorForwardTargets.map((n) => (
+                                  <option key={n.id} value={n.id}>
+                                    {n.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="flex flex-col gap-1.5">
+                                {approveEdges.map((edge) => (
+                                  <div
+                                    key={edge.id}
+                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-2.5 py-1.5 text-[12px]"
+                                  >
+                                    <span className="truncate font-medium">
+                                      → {nodes.find((n) => n.id === edge.targetNodeId)?.label || "Stage"}
+                                    </span>
+                                    {isDraft && (
+                                      <button
+                                        type="button"
+                                        aria-label="Remove branch"
+                                        className="text-[var(--eflow-text-muted)] hover:text-[var(--eflow-negative-text)]"
+                                        onClick={() => handleDeleteEdge(edge.id)}
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {isDraft && approveEdges.length >= 1 && (
+                            <div className="eflow-wf-field">
+                              <label htmlFor="wf-route-parallel">Add Parallel Branch</label>
+                              <select
+                                id="wf-route-parallel"
+                                value=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    addParallelBranch(selectedNode.id, e.target.value);
+                                  }
+                                }}
+                              >
+                                <option value="">+ Fork to another stage…</option>
+                                {inspectorForwardTargets
+                                  .filter(
+                                    (t) => !approveEdges.some((e) => e.targetNodeId === t.id),
+                                  )
+                                  .map((n) => (
+                                    <option key={n.id} value={n.id}>
+                                      {n.label}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          )}
+
+                          <div className="eflow-wf-field">
+                            <label htmlFor="wf-route-return">On Return for Revision →</label>
+                            <select
+                              id="wf-route-return"
+                              disabled={!isDraft}
+                              value={returnEdge?.targetNodeId || ""}
+                              onChange={(e) =>
+                                setSingleTransitionTarget(
+                                  selectedNode.id,
+                                  "return_for_revision",
+                                  e.target.value,
+                                  "Return",
+                                )
+                              }
+                            >
+                              <option value="">None (disable Return)</option>
+                              {inspectorReturnTargets.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {inspectorRejectTargets.length > 0 && (
+                            <div className="eflow-wf-field">
+                              <label htmlFor="wf-route-reject">On Reject →</label>
+                              <select
+                                id="wf-route-reject"
+                                disabled={!isDraft}
+                                value={rejectEdge?.targetNodeId || ""}
+                                onChange={(e) =>
+                                  setSingleTransitionTarget(
+                                    selectedNode.id,
+                                    "reject",
+                                    e.target.value,
+                                    "Reject",
+                                  )
+                                }
+                              >
+                                <option value="">None (disable Reject)</option>
+                                {inspectorRejectTargets.map((n) => (
+                                  <option key={n.id} value={n.id}>
+                                    {n.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </>
+                )}
+
+                {/* Amount Check Controls + Point-and-Click Branches */}
+                {selectedNode.nodeType === "condition_gateway" &&
+                  (() => {
+                    const cond = getConditionAmount(selectedNode);
+                    const condEdge = edges.find(
+                      (e) =>
+                        e.sourceNodeId === selectedNode.id && e.edgeType === "conditional",
+                    );
+                    const defaultEdge = edges.find(
+                      (e) => e.sourceNodeId === selectedNode.id && e.edgeType === "default",
+                    );
+                    return (
+                      <>
+                        <div className="eflow-wf-field">
+                          <label htmlFor="wf-cond-op">Condition</label>
+                          <select
+                            id="wf-cond-op"
+                            value={cond.op}
+                            disabled={!isDraft}
+                            onChange={(e) =>
+                              updateConditionThreshold(
+                                cond.amount,
+                                e.target.value === "lt" ? "lt" : "gte",
+                              )
+                            }
+                          >
+                            <option value="gte">Amount is at least (≥)</option>
+                            <option value="lt">Amount is under (&lt;)</option>
+                          </select>
+                        </div>
+
+                        <div className="eflow-wf-field">
+                          <label htmlFor="wf-cond-amount">Threshold Amount (₱)</label>
+                          <MoneyInput
+                            id="wf-cond-amount"
+                            value={String(cond.amount)}
+                            disabled={!isDraft}
+                            min={0}
+                            max={INPUT_LIMITS.MONEY_MAX_LINE}
+                            onValueChange={(raw) =>
+                              updateConditionThreshold(Number(raw) || 0, cond.op)
+                            }
+                          />
+                        </div>
+
+                        <hr className="eflow-wf-divider" />
+                        <div className="eflow-wf-section-eyebrow">Branches</div>
+
+                        <div className="eflow-wf-field">
+                          <label htmlFor="wf-cond-match-target">If rule matches →</label>
+                          <select
+                            id="wf-cond-match-target"
+                            disabled={!isDraft}
+                            value={condEdge?.targetNodeId || ""}
+                            onChange={(e) =>
+                              setSingleTransitionTarget(
+                                selectedNode.id,
+                                "conditional",
+                                e.target.value,
+                                `${cond.op === "lt" ? "Under" : "At least"} ${formatPeso(cond.amount)}`,
+                                { field: "amount", op: cond.op, value: cond.amount },
+                              )
+                            }
+                          >
+                            <option value="">Select matching target…</option>
+                            {inspectorForwardTargets.map((n) => (
+                              <option key={n.id} value={n.id}>
+                                {n.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="eflow-wf-field">
+                          <label htmlFor="wf-cond-default-target">Otherwise (Default) →</label>
+                          <select
+                            id="wf-cond-default-target"
+                            disabled={!isDraft}
+                            value={defaultEdge?.targetNodeId || ""}
+                            onChange={(e) =>
+                              setSingleTransitionTarget(
+                                selectedNode.id,
+                                "default",
+                                e.target.value,
+                                "Otherwise",
+                              )
+                            }
+                          >
+                            <option value="">Select fallback target…</option>
+                            {inspectorForwardTargets.map((n) => (
+                              <option key={n.id} value={n.id}>
+                                {n.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                {/* Final Approval / Rejection Controls */}
+                {(selectedNode.nodeType === "terminal_approved" ||
+                  selectedNode.nodeType === "terminal_rejected") && (
+                  <>
+                    <div className="eflow-wf-field">
+                      <label htmlFor="wf-term-outcome">Outcome</label>
+                      <select
+                        id="wf-term-outcome"
+                        value={selectedNode.nodeType}
+                        disabled={!isDraft}
+                        onChange={(e) =>
+                          updateSelectedNode({
+                            nodeType: e.target.value as WorkflowNodeType,
+                            actionHook:
+                              e.target.value === "terminal_approved"
+                                ? selectedNode.actionHook
+                                : null,
+                          })
+                        }
+                      >
+                        <option value="terminal_approved">Final Approval</option>
+                        <option value="terminal_rejected">Rejection</option>
+                      </select>
+                    </div>
+
+                    {selectedNode.nodeType === "terminal_approved" && (
+                      <div className="eflow-wf-field">
+                        <label htmlFor="wf-term-hook">Automatic System Action</label>
+                        <select
+                          id="wf-term-hook"
+                          value={selectedNode.actionHook || ""}
+                          disabled={!isDraft}
+                          onChange={(e) =>
+                            updateSelectedNode({ actionHook: e.target.value || null })
+                          }
+                        >
+                          {WORKFLOW_ACTION_HOOK_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {isDraft && selectedNode.nodeType !== "start" && (
+                  <>
+                    <hr className="eflow-wf-divider" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleDuplicateNode(selectedNode.id)}
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Duplicate
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]"
+                        onClick={() => handleDeleteNode(selectedNode.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </>
+            ) : selectedEdge ? (
+              <>
+                <div className="eflow-wf-inspector__head">
+                  <h4>Transition</h4>
+                  <button
+                    type="button"
+                    aria-label="Close inspector"
+                    className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+                    onClick={() => setSelectedEdgeId(null)}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2 text-[12px]">
+                  <span className="font-semibold text-[var(--eflow-text)]">
+                    {nodes.find((n) => n.id === selectedEdge.sourceNodeId)?.label || "Stage"}
+                  </span>
+                  <span className="mx-1.5 text-[var(--eflow-text-muted)]">→</span>
+                  <span className="font-semibold text-[var(--eflow-text)]">
+                    {nodes.find((n) => n.id === selectedEdge.targetNodeId)?.label || "Stage"}
+                  </span>
+                </div>
+
+                <div className="eflow-wf-field">
+                  <label htmlFor="wf-edge-type">Transition Type</label>
+                  <select
+                    id="wf-edge-type"
+                    value={selectedEdge.edgeType}
+                    disabled={!isDraft}
+                    onChange={(e) => {
+                      const nextType = e.target.value as WorkflowEdgeType;
+                      const src = nodes.find((n) => n.id === selectedEdge.sourceNodeId);
+                      const cond =
+                        nextType === "conditional" && src?.nodeType === "condition_gateway"
+                          ? {
+                              field: "amount",
+                              op: getConditionAmount(src).op,
+                              value: getConditionAmount(src).amount,
+                            }
+                          : null;
+                      updateSelectedEdge({
+                        edgeType: nextType,
+                        label: defaultEdgeLabel(nextType, src?.nodeType),
+                        conditionJson: cond,
+                        priority: nextType === "default" ? 20 : 10,
+                      });
+                    }}
+                  >
+                    <option value="approve">Approve / Next Stage</option>
+                    <option value="return_for_revision">Return for Revision</option>
+                    <option value="reject">Reject</option>
+                    <option value="conditional">Matches Amount Rule</option>
+                    <option value="default">Otherwise (Default)</option>
+                  </select>
+                </div>
+
+                <div className="eflow-wf-field">
+                  <label htmlFor="wf-edge-label">Action Label</label>
+                  <BoundedTextInput
+                    id="wf-edge-label"
+                    value={selectedEdge.label}
+                    maxLength={80}
+                    disabled={!isDraft}
+                    onChange={(e) => updateSelectedEdge({ label: e.target.value })}
+                  />
+                </div>
+
+                {isDraft && (
+                  <>
+                    <hr className="eflow-wf-divider" />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]"
+                      onClick={() => handleDeleteEdge(selectedEdge.id)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Delete Transition
+                    </Button>
+                  </>
+                )}
+              </>
+            ) : null}
+          </aside>
+        )}
+      </div>
+
+      {/* Subtle footer metadata line */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--eflow-text-muted)] tabular-nums">
+        <span>
+          {selectedBlueprint?.description ? selectedBlueprint.description : ""}
+        </span>
+        {versionMeta?.publishedAt && (
+          <span>Published {formatManilaDateTime(versionMeta.publishedAt)}</span>
+        )}
+      </div>
+
+      {/* ── PRE-PUBLISH READINESS MODAL ── */}
+      {publishModalOpen && selectedBlueprint && versionMeta && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wf-publish-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 id="wf-publish-title" className="text-[15px] font-semibold">
+                Publish Approval Flow
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={busyAction === "publish"}
+                onClick={() => setPublishModalOpen(false)}
+                className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5">
+                <div className="text-[10.5px] text-[var(--eflow-text-muted)]">Version</div>
+                <div className="mt-0.5 text-[13px] font-semibold tabular-nums">
+                  {publishedVersion ? `v${publishedVersion.versionNumber} → ` : ""}v
+                  {versionMeta.versionNumber}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5">
+                <div className="text-[10.5px] text-[var(--eflow-text-muted)]">Stages</div>
+                <div className="mt-0.5 text-[13px] font-semibold tabular-nums">
+                  {nodes.filter((n) => n.nodeType === "role_step").length} approval
+                </div>
+              </div>
+              <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5">
+                <div className="text-[10.5px] text-[var(--eflow-text-muted)]">Total SLA</div>
+                <div className="mt-0.5 text-[13px] font-semibold tabular-nums">
+                  {formatSlaCompact(totalMaxSlaHours) || "No limit"}
+                </div>
+              </div>
+            </div>
+
+            {validation.warnings.length > 0 && (
+              <div className="space-y-1.5 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-warning-bg)] p-3 text-[12px] text-[var(--eflow-warning-text)]">
+                <div className="font-semibold">
+                  Advisory warnings ({validation.warnings.length})
+                </div>
+                <ul className="m-0 list-disc pl-4 space-y-1">
+                  {validation.warnings.map((w, idx) => (
+                    <li key={idx}>{w.message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <p className="m-0 text-[12px] text-[var(--eflow-text-muted)]">
+              In-flight requests stay on{" "}
+              {publishedVersion ? `v${publishedVersion.versionNumber}` : "their original version"}.
+              All new submissions for <strong>{selectedBlueprint.name}</strong> will immediately
+              follow <strong>v{versionMeta.versionNumber}</strong>.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busyAction === "publish"}
+                onClick={() => setPublishModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                pending={busyAction === "publish"}
+                disabled={busyAction === "publish"}
+                onClick={() => void handleExecutePublish()}
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {validation.warnings.length > 0 ? "Publish with warnings" : "Publish Now"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── NEW FLOW DIALOG ── */}
+      {newFlowOpen && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wf-new-flow-title"
+        >
+          <form
+            onSubmit={(e) => void handleCreateFlow(e)}
+            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 id="wf-new-flow-title" className="text-[15px] font-semibold">
+                New Approval Flow
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setNewFlowOpen(false)}
+                className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-new-name">Flow Name</label>
+              <BoundedTextInput
+                id="wf-new-name"
+                value={newFlowName}
+                maxLength={INPUT_LIMITS.GROUP_TITLE}
+                placeholder="e.g. Travel Allowance Approval"
+                autoFocus
+                required
+                onChange={(e) => setNewFlowName(e.target.value)}
+              />
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-new-entity">Applies To</label>
+              <select
+                id="wf-new-entity"
+                value={newFlowEntity}
+                onChange={(e) => setNewFlowEntity(e.target.value)}
+              >
+                {WORKFLOW_ENTITY_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-new-desc">Description (optional)</label>
+              <BoundedTextarea
+                id="wf-new-desc"
+                rows={2}
+                maxLength={240}
+                placeholder="Short summary of when offices should use this flow."
+                value={newFlowDesc}
+                onChange={(e) => setNewFlowDesc(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setNewFlowOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                pending={newFlowSaving}
+                disabled={newFlowName.trim().length < 2 || newFlowSaving}
+              >
+                Create Draft
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── RENAME & DETAILS DIALOG ── */}
+      {renameOpen && selectedBlueprint && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wf-rename-title"
+        >
+          <form
+            onSubmit={(e) => void handleRenameFlow(e)}
+            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 id="wf-rename-title" className="text-[15px] font-semibold">
+                Rename &amp; Details
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setRenameOpen(false)}
+                className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-rename-name">Flow Name</label>
+              <BoundedTextInput
+                id="wf-rename-name"
+                value={renameName}
+                maxLength={120}
+                autoFocus
+                required
+                onChange={(e) => setRenameName(e.target.value)}
+              />
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-rename-desc">Description</label>
+              <BoundedTextarea
+                id="wf-rename-desc"
+                rows={2}
+                maxLength={240}
+                value={renameDesc}
+                onChange={(e) => setRenameDesc(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRenameOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                pending={busyAction === "rename"}
+                disabled={renameName.trim().length < 2 || Boolean(busyAction)}
+              >
+                Save Details
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── DUPLICATE FLOW DIALOG ── */}
+      {duplicateOpen && selectedBlueprint && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wf-dup-title"
+        >
+          <form
+            onSubmit={(e) => void handleDuplicateFlow(e)}
+            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 id="wf-dup-title" className="text-[15px] font-semibold">
+                Duplicate Approval Flow
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setDuplicateOpen(false)}
+                className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="eflow-wf-field">
+              <label htmlFor="wf-dup-name">New Flow Name</label>
+              <BoundedTextInput
+                id="wf-dup-name"
+                value={duplicateName}
+                maxLength={120}
+                autoFocus
+                required
+                onChange={(e) => setDuplicateName(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setDuplicateOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                pending={busyAction === "duplicate"}
+                disabled={duplicateName.trim().length < 2 || Boolean(busyAction)}
+              >
+                Create Duplicate Draft
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Inline Create Custom Role Modal */}
+      <CustomRoleModal
+        open={newRoleModalOpen}
+        mode="create"
+        existingRoles={roleCatalog}
+        roleRows={rolePermissionRows}
+        saving={newRoleSaving}
+        error={newRoleError}
+        onClose={() => {
+          if (!newRoleSaving) setNewRoleModalOpen(false);
+        }}
+        onSubmit={handleInlineCreateRole}
+      />
+
+      {confirmDialog}
+    </div>
+  );
+}

@@ -1,0 +1,687 @@
+import { supabase } from "../../../../lib/supabase";
+import type {
+  GraphValidationResult,
+  PendingWorkflowApproval,
+  WorkflowActionLogRecord,
+  WorkflowApprovalPolicy,
+  WorkflowBlueprint,
+  WorkflowEdgeRecord,
+  WorkflowEdgeType,
+  WorkflowInstanceDetail,
+  WorkflowInstanceStatus,
+  WorkflowJoinPolicy,
+  WorkflowLayoutDirection,
+  WorkflowNodeRecord,
+  WorkflowNodeType,
+  WorkflowOfficeOption,
+  WorkflowScopeResolution,
+  WorkflowStaffMember,
+  WorkflowVersionGraph,
+  WorkflowVersionStatus,
+  WorkflowVersionSummary,
+} from "../types";
+
+export const BUILTIN_WORKFLOW_KEYS = new Set<string>([
+  "cash_advance_approval",
+  "task_review_flow",
+  "project_closeout_seal",
+  "office_petty_cash_flow",
+]);
+
+export const WORKFLOWS_CHANGED_EVENT = "eflow:workflows-changed";
+
+export function announceWorkflowsChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(WORKFLOWS_CHANGED_EVENT));
+  }
+}
+
+function mapVersionSummary(row: Record<string, any>): WorkflowVersionSummary {
+  return {
+    id: String(row.id),
+    blueprintId: String(row.blueprint_id),
+    versionNumber: Number(row.version_number) || 1,
+    status: (row.status as WorkflowVersionStatus) || "draft",
+    layoutDirection: row.layout_direction === "LR" ? "LR" : "TB",
+    publishedAt: typeof row.published_at === "string" ? row.published_at : null,
+    updatedAt: String(row.updated_at || row.created_at || ""),
+  };
+}
+
+function mapNodeRow(row: Record<string, any>): WorkflowNodeRecord {
+  return {
+    id: String(row.id),
+    versionId: String(row.version_id),
+    nodeKey: String(row.node_key),
+    label: String(row.label),
+    nodeType: (row.node_type as WorkflowNodeType) || "role_step",
+    targetRoleKey: row.target_role_key ? String(row.target_role_key) : null,
+    scopeResolution:
+      (row.scope_resolution as WorkflowScopeResolution) || "same_office_as_requester",
+    specificOfficeId: row.specific_office_id ? String(row.specific_office_id) : null,
+    approvalPolicy: (row.approval_policy as WorkflowApprovalPolicy) || "any_one",
+    joinPolicy: (row.join_policy as WorkflowJoinPolicy) || "any_incoming",
+    actionHook: row.action_hook ? String(row.action_hook) : null,
+    requireRemarksOnReturn: row.require_remarks_on_return !== false,
+    slaHours: typeof row.sla_hours === "number" ? row.sla_hours : null,
+    configJson:
+      row.config_json && typeof row.config_json === "object"
+        ? (row.config_json as Record<string, unknown>)
+        : {},
+    positionX: Number(row.position_x) || 0,
+    positionY: Number(row.position_y) || 0,
+  };
+}
+
+function mapEdgeRow(row: Record<string, any>): WorkflowEdgeRecord {
+  return {
+    id: String(row.id),
+    versionId: String(row.version_id),
+    sourceNodeId: String(row.source_node_id),
+    targetNodeId: String(row.target_node_id),
+    edgeType: (row.edge_type as WorkflowEdgeType) || "approve",
+    label: String(row.label || ""),
+    priority: Number(row.priority) || 10,
+    conditionJson:
+      row.condition_json && typeof row.condition_json === "object"
+        ? (row.condition_json as Record<string, unknown>)
+        : null,
+  };
+}
+
+export async function fetchWorkflowBlueprints(): Promise<WorkflowBlueprint[]> {
+  const [bpRes, verRes] = await Promise.all([
+    supabase
+      .from("workflow_blueprints")
+      .select("*")
+      .eq("is_active", true)
+      .order("name", { ascending: true }),
+    supabase
+      .from("workflow_versions")
+      .select("id, blueprint_id, version_number, status, layout_direction, published_at, updated_at, created_at")
+      .order("version_number", { ascending: false }),
+  ]);
+
+  if (bpRes.error) throw bpRes.error;
+  if (verRes.error) throw verRes.error;
+
+  const versionsByBp = new Map<string, WorkflowVersionSummary[]>();
+  for (const row of verRes.data || []) {
+    const mapped = mapVersionSummary(row as Record<string, any>);
+    const list = versionsByBp.get(mapped.blueprintId) || [];
+    list.push(mapped);
+    versionsByBp.set(mapped.blueprintId, list);
+  }
+
+  return (bpRes.data || []).map((row: Record<string, any>) => ({
+    id: String(row.id),
+    workflowKey: String(row.workflow_key),
+    name: String(row.name),
+    entityType: String(row.entity_type),
+    description: String(row.description || ""),
+    isActive: row.is_active !== false,
+    versions: versionsByBp.get(String(row.id)) || [],
+  }));
+}
+
+export async function fetchWorkflowVersionGraph(
+  versionId: string,
+): Promise<WorkflowVersionGraph> {
+  const [verRes, nodesRes, edgesRes] = await Promise.all([
+    supabase
+      .from("workflow_versions")
+      .select("id, blueprint_id, version_number, status, layout_direction, published_at, updated_at, created_at")
+      .eq("id", versionId)
+      .single(),
+    supabase
+      .from("workflow_nodes")
+      .select("*")
+      .eq("version_id", versionId)
+      .order("position_y", { ascending: true }),
+    supabase
+      .from("workflow_edges")
+      .select("*")
+      .eq("version_id", versionId)
+      .order("priority", { ascending: true }),
+  ]);
+
+  if (verRes.error) throw verRes.error;
+  if (nodesRes.error) throw nodesRes.error;
+  if (edgesRes.error) throw edgesRes.error;
+
+  return {
+    version: mapVersionSummary(verRes.data as Record<string, any>),
+    nodes: (nodesRes.data || []).map((r: Record<string, any>) => mapNodeRow(r)),
+    edges: (edgesRes.data || []).map((r: Record<string, any>) => mapEdgeRow(r)),
+  };
+}
+
+export async function fetchWorkflowStaffAndOffices(): Promise<{
+  staff: WorkflowStaffMember[];
+  offices: WorkflowOfficeOption[];
+}> {
+  const [profilesRes, orgsRes] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, full_name, role, custom_role_key, org_id, is_active")
+      .eq("is_active", true)
+      .order("full_name", { ascending: true }),
+    supabase
+      .from("organizations")
+      .select("id, name")
+      .eq("is_active", true)
+      .order("name", { ascending: true }),
+  ]);
+
+  if (profilesRes.error) throw profilesRes.error;
+  if (orgsRes.error) throw orgsRes.error;
+
+  const staff: WorkflowStaffMember[] = (profilesRes.data || []).map((row: Record<string, any>) => {
+    const customRoleKey = row.custom_role_key ? String(row.custom_role_key).trim() || null : null;
+    const role = String(row.role || "member");
+    return {
+      id: String(row.id),
+      fullName: String(row.full_name || "Staff"),
+      role,
+      customRoleKey,
+      effectiveRoleKey: customRoleKey || role,
+      orgId: row.org_id ? String(row.org_id) : null,
+      isActive: row.is_active !== false,
+    };
+  });
+
+  const offices: WorkflowOfficeOption[] = (orgsRes.data || []).map((row: Record<string, any>) => ({
+    id: String(row.id),
+    name: String(row.name || "Office"),
+  }));
+
+  return { staff, offices };
+}
+
+export async function createWorkflowBlueprint(input: {
+  name: string;
+  entityType: string;
+  description?: string;
+}): Promise<{ blueprintId: string; workflowKey: string; versionId: string }> {
+  const { data, error } = await supabase.rpc("wf_create_blueprint", {
+    p_name: input.name.trim(),
+    p_entity_type: input.entityType,
+    p_description: (input.description || "").trim(),
+  });
+  if (error) throw error;
+  const payload = (data || {}) as Record<string, any>;
+  announceWorkflowsChanged();
+  return {
+    blueprintId: String(payload.blueprint_id),
+    workflowKey: String(payload.workflow_key),
+    versionId: String(payload.version_id),
+  };
+}
+
+export async function cloneWorkflowToDraft(blueprintId: string): Promise<string> {
+  const { data, error } = await supabase.rpc("wf_clone_to_draft", {
+    p_blueprint_id: blueprintId,
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+  return String(data);
+}
+
+export async function discardDraftWorkflowVersion(versionId: string): Promise<void> {
+  const { error } = await supabase
+    .from("workflow_versions")
+    .delete()
+    .eq("id", versionId)
+    .eq("status", "draft");
+  if (error) throw error;
+  announceWorkflowsChanged();
+}
+
+export async function deleteWorkflowBlueprint(
+  blueprintId: string,
+): Promise<{ archived: boolean; blueprintId: string; name: string }> {
+  const { data, error } = await supabase.rpc("wf_archive_blueprint", {
+    p_blueprint_id: blueprintId,
+  });
+  if (error) throw error;
+  const payload = (data || {}) as Record<string, any>;
+  announceWorkflowsChanged();
+  return {
+    archived: Boolean(payload.archived),
+    blueprintId: String(payload.blueprint_id || blueprintId),
+    name: String(payload.name || ""),
+  };
+}
+
+export async function renameWorkflowBlueprint(
+  blueprintId: string,
+  name: string,
+  description = "",
+): Promise<{ id: string; name: string; description: string }> {
+  const { data, error } = await supabase.rpc("wf_rename_blueprint", {
+    p_blueprint_id: blueprintId,
+    p_name: name.trim(),
+    p_description: description.trim(),
+  });
+  if (error) throw error;
+  const payload = (data || {}) as Record<string, any>;
+  announceWorkflowsChanged();
+  return {
+    id: String(payload.id || blueprintId),
+    name: String(payload.name || name.trim()),
+    description: String(payload.description || description.trim()),
+  };
+}
+
+export async function duplicateWorkflowBlueprint(input: {
+  name: string;
+  entityType: string;
+  description?: string;
+  layoutDirection: WorkflowLayoutDirection;
+  nodes: readonly WorkflowNodeRecord[];
+  edges: readonly WorkflowEdgeRecord[];
+}): Promise<{ blueprintId: string; workflowKey: string; versionId: string }> {
+  const created = await createWorkflowBlueprint({
+    name: input.name,
+    entityType: input.entityType,
+    description: input.description,
+  });
+  const idMap = new Map<string, string>();
+  const clonedNodes: WorkflowNodeRecord[] = input.nodes.map((node) => {
+    const newId = crypto.randomUUID();
+    idMap.set(node.id, newId);
+    return {
+      ...node,
+      id: newId,
+      versionId: created.versionId,
+    };
+  });
+  const clonedEdges: WorkflowEdgeRecord[] = input.edges
+    .map((edge): WorkflowEdgeRecord | null => {
+      const sourceNodeId = idMap.get(edge.sourceNodeId);
+      const targetNodeId = idMap.get(edge.targetNodeId);
+      if (!sourceNodeId || !targetNodeId) return null;
+      return {
+        ...edge,
+        id: String(crypto.randomUUID()),
+        versionId: created.versionId,
+        sourceNodeId,
+        targetNodeId,
+      };
+    })
+    .filter((item): item is WorkflowEdgeRecord => item !== null);
+
+  await saveDraftWorkflowGraph(
+    created.versionId,
+    input.layoutDirection,
+    clonedNodes,
+    clonedEdges,
+  );
+  return created;
+}
+
+/**
+ * Saves an editable draft graph safely under draft-only Admin RLS:
+ * upserts nodes, replaces edges, deletes removed draft nodes, updates layout,
+ * and returns fresh server-side validation.
+ */
+export async function saveDraftWorkflowGraph(
+  versionId: string,
+  layoutDirection: WorkflowLayoutDirection,
+  nodes: readonly WorkflowNodeRecord[],
+  edges: readonly WorkflowEdgeRecord[],
+): Promise<{ nodes: WorkflowNodeRecord[]; edges: WorkflowEdgeRecord[]; validation: GraphValidationResult }> {
+  // 1. Ensure each node has a valid UUID & unique nodeKey within this draft
+  const idMap = new Map<string, string>();
+  const usedKeys = new Set<string>();
+  const preparedNodes = nodes.map((node, index) => {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(node.id);
+    const dbId = isUuid ? node.id : crypto.randomUUID();
+    idMap.set(node.id, dbId);
+
+    let key = (node.nodeKey || `step_${index + 1}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .slice(0, 56);
+    if (!key) key = `step_${index + 1}`;
+    let candidate = key;
+    let suffix = 2;
+    while (usedKeys.has(candidate)) {
+      candidate = `${key.slice(0, 50)}_${suffix++}`;
+    }
+    usedKeys.add(candidate);
+
+    return {
+      id: dbId,
+      version_id: versionId,
+      node_key: candidate,
+      label: node.label.trim().slice(0, 80) || "Approval Step",
+      node_type: node.nodeType,
+      target_role_key: node.nodeType === "role_step" ? node.targetRoleKey : null,
+      scope_resolution: node.scopeResolution || "same_office_as_requester",
+      specific_office_id: node.specificOfficeId || null,
+      approval_policy: node.approvalPolicy || "any_one",
+      join_policy: node.joinPolicy || "any_incoming",
+      action_hook: node.actionHook || null,
+      require_remarks_on_return: node.requireRemarksOnReturn !== false,
+      sla_hours: node.slaHours ?? null,
+      config_json: node.configJson || {},
+      position_x: Math.round(node.positionX),
+      position_y: Math.round(node.positionY),
+    };
+  });
+
+  // Fetch existing draft node IDs so we can clean up removed nodes AFTER upserting new ones
+  const existingNodesRes = await supabase
+    .from("workflow_nodes")
+    .select("id")
+    .eq("version_id", versionId);
+  if (existingNodesRes.error) throw existingNodesRes.error;
+  const keepNodeIds = new Set(preparedNodes.map((n) => n.id));
+  const staleNodeIds = (existingNodesRes.data || [])
+    .map((r: { id: string }) => String(r.id))
+    .filter((id) => !keepNodeIds.has(id));
+
+  // Clear draft edges first (safe under draft-only RLS) so node key updates never conflict
+  const clearEdgesRes = await supabase
+    .from("workflow_edges")
+    .delete()
+    .eq("version_id", versionId);
+  if (clearEdgesRes.error) throw clearEdgesRes.error;
+
+  if (staleNodeIds.length > 0) {
+    const deleteNodesRes = await supabase
+      .from("workflow_nodes")
+      .delete()
+      .in("id", staleNodeIds);
+    if (deleteNodesRes.error) throw deleteNodesRes.error;
+  }
+
+  if (preparedNodes.length > 0) {
+    const upsertNodesRes = await supabase
+      .from("workflow_nodes")
+      .upsert(preparedNodes, { onConflict: "id" });
+    if (upsertNodesRes.error) throw upsertNodesRes.error;
+  }
+
+  const preparedEdges = edges
+    .map((edge) => {
+      const sourceId = idMap.get(edge.sourceNodeId) || edge.sourceNodeId;
+      const targetId = idMap.get(edge.targetNodeId) || edge.targetNodeId;
+      if (!keepNodeIds.has(sourceId) || !keepNodeIds.has(targetId) || sourceId === targetId) {
+        return null;
+      }
+      return {
+        version_id: versionId,
+        source_node_id: sourceId,
+        target_node_id: targetId,
+        edge_type: edge.edgeType,
+        label: (edge.label || "").trim().slice(0, 80),
+        priority: Number.isFinite(edge.priority) ? edge.priority : 10,
+        condition_json: edge.conditionJson ?? null,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  if (preparedEdges.length > 0) {
+    const insertEdgesRes = await supabase.from("workflow_edges").insert(preparedEdges);
+    if (insertEdgesRes.error) throw insertEdgesRes.error;
+  }
+
+  const updateVerRes = await supabase
+    .from("workflow_versions")
+    .update({
+      layout_direction: layoutDirection,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", versionId);
+  if (updateVerRes.error) throw updateVerRes.error;
+
+  const [fresh, valRes] = await Promise.all([
+    fetchWorkflowVersionGraph(versionId),
+    supabase.rpc("wf_validate_version", { p_version_id: versionId }),
+  ]);
+  if (valRes.error) throw valRes.error;
+
+  announceWorkflowsChanged();
+  return {
+    nodes: fresh.nodes,
+    edges: fresh.edges,
+    validation: (valRes.data as GraphValidationResult) || { valid: true, errors: [], warnings: [] },
+  };
+}
+
+export async function publishWorkflowVersion(
+  versionId: string,
+  allowUnstaffed = false,
+): Promise<{
+  published: boolean;
+  requiresConfirmation?: boolean;
+  warnings: Array<{ code: string; message: string }>;
+}> {
+  const { data, error } = await supabase.rpc("wf_publish_version", {
+    p_version_id: versionId,
+    p_allow_unstaffed: allowUnstaffed,
+  });
+  if (error) throw error;
+  const payload = (data || {}) as Record<string, any>;
+  if (payload.published) announceWorkflowsChanged();
+  return {
+    published: Boolean(payload.published),
+    requiresConfirmation: Boolean(payload.requires_confirmation),
+    warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+  };
+}
+
+export async function fetchMyPendingWorkflowApprovals(): Promise<PendingWorkflowApproval[]> {
+  const { data, error } = await supabase.rpc("wf_list_my_pending_approvals");
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") return [];
+    throw error;
+  }
+  const rows = Array.isArray(data) ? data : [];
+  return rows.map((item: Record<string, any>) => ({
+    tokenId: String(item.token_id),
+    instanceId: String(item.instance_id),
+    blueprintId: String(item.blueprint_id),
+    workflowKey: String(item.workflow_key),
+    workflowName: String(item.workflow_name),
+    versionId: String(item.version_id),
+    versionNumber: Number(item.version_number) || 1,
+    entityType: String(item.entity_type),
+    entityId: String(item.entity_id),
+    entityTitle: String(item.entity_title || item.workflow_name),
+    originOfficeId: item.origin_office_id ? String(item.origin_office_id) : null,
+    officeName: item.office_name ? String(item.office_name) : null,
+    requesterId: String(item.requester_id),
+    requesterName: item.requester_name ? String(item.requester_name) : null,
+    nodeId: String(item.node_id),
+    nodeLabel: String(item.node_label),
+    targetRoleKey: item.target_role_key ? String(item.target_role_key) : null,
+    targetRoleLabel: String(item.target_role_label || ""),
+    contextSnapshot:
+      item.context_snapshot && typeof item.context_snapshot === "object"
+        ? (item.context_snapshot as Record<string, unknown>)
+        : {},
+    enteredAt: String(item.entered_at),
+    dueAt: item.due_at ? String(item.due_at) : null,
+    canReturn: Boolean(item.can_return),
+    canReject: Boolean(item.can_reject),
+  }));
+}
+
+export async function fetchMySubmittedWorkflowInstances(
+  userId: string,
+): Promise<
+  Array<{
+    id: string;
+    workflowName: string;
+    entityTitle: string;
+    status: WorkflowInstanceStatus;
+    startedAt: string;
+    completedAt: string | null;
+    contextSnapshot: Record<string, unknown>;
+  }>
+> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from("workflow_instances")
+    .select("id, entity_title, status, started_at, completed_at, context_snapshot, workflow_blueprints(name)")
+    .eq("requester_id", userId)
+    .in("status", ["in_progress", "returned"])
+    .order("started_at", { ascending: false })
+    .limit(12);
+  if (error) return [];
+  return (data || []).map((row: Record<string, any>) => ({
+    id: String(row.id),
+    workflowName: String(row.workflow_blueprints?.name || "Approval Request"),
+    entityTitle: String(row.entity_title || "Request"),
+    status: (row.status as WorkflowInstanceStatus) || "in_progress",
+    startedAt: String(row.started_at),
+    completedAt: row.completed_at ? String(row.completed_at) : null,
+    contextSnapshot:
+      row.context_snapshot && typeof row.context_snapshot === "object"
+        ? (row.context_snapshot as Record<string, unknown>)
+        : {},
+  }));
+}
+
+export async function fetchWorkflowInstanceDetail(
+  instanceId: string,
+): Promise<WorkflowInstanceDetail | null> {
+  const { data: inst, error } = await supabase
+    .from("workflow_instances")
+    .select(
+      "*, workflow_blueprints(name, workflow_key), workflow_versions(version_number), requester:profiles!workflow_instances_requester_id_fkey(full_name)",
+    )
+    .eq("id", instanceId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!inst) return null;
+
+  const [graph, tokensRes, logsRes] = await Promise.all([
+    fetchWorkflowVersionGraph(String(inst.version_id)),
+    supabase
+      .from("workflow_active_tokens")
+      .select("id, node_id, token_status, entered_at, due_at, completed_at")
+      .eq("instance_id", instanceId)
+      .order("entered_at", { ascending: true }),
+    supabase
+      .from("workflow_action_logs")
+      .select("*, actor:profiles!workflow_action_logs_actor_user_id_fkey(full_name)")
+      .eq("instance_id", instanceId)
+      .order("acted_at", { ascending: true }),
+  ]);
+
+  if (tokensRes.error) throw tokensRes.error;
+  if (logsRes.error) throw logsRes.error;
+
+  const logs: WorkflowActionLogRecord[] = (logsRes.data || []).map((row: Record<string, any>) => ({
+    id: String(row.id),
+    instanceId: String(row.instance_id),
+    tokenId: row.token_id ? String(row.token_id) : null,
+    nodeId: String(row.node_id),
+    edgeTakenId: row.edge_taken_id ? String(row.edge_taken_id) : null,
+    actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
+    actorName: row.actor?.full_name ? String(row.actor.full_name) : null,
+    actorRoleKey: row.actor_role_key ? String(row.actor_role_key) : null,
+    actorRoleNameSnapshot: String(row.actor_role_name_snapshot || ""),
+    nodeLabelSnapshot: String(row.node_label_snapshot || ""),
+    action: row.action,
+    remarks: String(row.remarks || ""),
+    actedAt: String(row.acted_at),
+  }));
+
+  return {
+    id: String(inst.id),
+    blueprintId: String(inst.blueprint_id),
+    workflowName: String((inst as any).workflow_blueprints?.name || "Approval Flow"),
+    workflowKey: String((inst as any).workflow_blueprints?.workflow_key || ""),
+    versionId: String(inst.version_id),
+    versionNumber: Number((inst as any).workflow_versions?.version_number) || 1,
+    entityType: String(inst.entity_type),
+    entityId: String(inst.entity_id),
+    entityTitle: String(inst.entity_title || ""),
+    originOfficeId: inst.origin_office_id ? String(inst.origin_office_id) : null,
+    requesterId: String(inst.requester_id),
+    requesterName: (inst as any).requester?.full_name
+      ? String((inst as any).requester.full_name)
+      : null,
+    status: (inst.status as WorkflowInstanceStatus) || "in_progress",
+    contextSnapshot:
+      inst.context_snapshot && typeof inst.context_snapshot === "object"
+        ? (inst.context_snapshot as Record<string, unknown>)
+        : {},
+    startedAt: String(inst.started_at),
+    completedAt: inst.completed_at ? String(inst.completed_at) : null,
+    nodes: graph.nodes,
+    edges: graph.edges,
+    activeTokens: (tokensRes.data || []).map((t: Record<string, any>) => ({
+      id: String(t.id),
+      nodeId: String(t.node_id),
+      tokenStatus: t.token_status,
+      enteredAt: String(t.entered_at),
+      dueAt: t.due_at ? String(t.due_at) : null,
+      completedAt: t.completed_at ? String(t.completed_at) : null,
+    })),
+    logs,
+  };
+}
+
+export async function startWorkflowInstance(input: {
+  workflowKey: string;
+  entityType: string;
+  entityId: string;
+  entityTitle: string;
+  originOfficeId?: string | null;
+  projectId?: string | null;
+  context?: Record<string, unknown>;
+}): Promise<string> {
+  const { data, error } = await supabase.rpc("wf_start_instance", {
+    p_workflow_key: input.workflowKey,
+    p_entity_type: input.entityType,
+    p_entity_id: input.entityId,
+    p_entity_title: input.entityTitle.trim(),
+    p_origin_office_id: input.originOfficeId ?? null,
+    p_project_id: input.projectId ?? null,
+    p_context: input.context ?? {},
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+  return String(data);
+}
+
+export async function advanceWorkflowToken(
+  tokenId: string,
+  action: "approve" | "return" | "reject",
+  remarks = "",
+): Promise<{ instanceId: string; status: WorkflowInstanceStatus }> {
+  const { data, error } = await supabase.rpc("wf_advance_token", {
+    p_token_id: tokenId,
+    p_action: action,
+    p_remarks: remarks.trim(),
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+  const payload = (data || {}) as Record<string, any>;
+  return {
+    instanceId: String(payload.instance_id),
+    status: (payload.status as WorkflowInstanceStatus) || "in_progress",
+  };
+}
+
+export async function resubmitWorkflowInstance(
+  instanceId: string,
+  remarks = "",
+  context?: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await supabase.rpc("wf_resubmit_instance", {
+    p_instance_id: instanceId,
+    p_context: context ?? null,
+    p_remarks: remarks.trim(),
+  });
+  if (error) throw error;
+  announceWorkflowsChanged();
+}

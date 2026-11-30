@@ -31,6 +31,7 @@ const destinationIcons: Record<string, LucideIcon> = {
   'Locked out accounts': LockKeyhole,
   'Role Defaults': SlidersHorizontal,
   'User Access': UserCog,
+  'Approval Flows': Workflow,
   'Office Structure': Network,
   'Account Audit': Logs,
   'System Settings': Cog,

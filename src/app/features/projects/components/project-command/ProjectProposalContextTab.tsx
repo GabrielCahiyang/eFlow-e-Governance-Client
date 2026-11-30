@@ -145,7 +145,7 @@ export function ProjectProposalContextTab({
     () =>
       new Set(
         [
-          ...(["head", "head"].includes(
+          ...(["head"].includes(
             userProfile?.role || "",
           )
             ? [homeOrgId]

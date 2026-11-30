@@ -121,7 +121,7 @@ export function UserManagement({
     ? {
         title: "Roles & Access",
         description:
-          "Choose what each role can open by default, or customize permissions for one specific person.",
+          "Manage role permission defaults and individual user access.",
       }
     : {
         title: "People & Accounts",
@@ -238,10 +238,7 @@ export function UserManagement({
     void requestNavigation(() => {
       const nextTab = next as UserManagementTab;
       setTab(nextTab);
-      writeNavigationLocation(
-        "users",
-        nextTab === "user-access" ? "User Access" : "Role Defaults",
-      );
+      writeNavigationLocation("users", nextTab === "user-access" ? "User Access" : "Role Defaults");
     });
   };
 

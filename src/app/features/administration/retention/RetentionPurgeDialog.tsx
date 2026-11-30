@@ -272,7 +272,7 @@ export function RetentionPurgeDialog({
             )}
 
             {needsEarlyOverride && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+              <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-warning-bg)] p-3 text-xs text-[var(--eflow-warning-text)] space-y-2">
                 <p className="m-0 font-semibold flex items-center gap-1.5">
                   <AlertTriangle size={14} aria-hidden="true" />
                   Retention period has not expired yet (expires{" "}

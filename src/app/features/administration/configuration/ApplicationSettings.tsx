@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, CalendarClock, Clock3, Globe, Info, MailCheck, RotateCcw } from "lucide-react";
+import { Building2, Clock3, Globe, Info, MailCheck, RotateCcw } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { Button } from "../../../components/ui/button";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
@@ -23,22 +23,18 @@ import { requestNavigation } from "../../../shared/navigationGuard";
 function ApplicationSettingsFormSkeleton() {
   return (
     <div
-      className="eflow-admin-settings-form"
+      className="eflow-admin-bento"
       role="status"
       aria-label="Loading application settings"
     >
       <span className="sr-only">Loading application settings</span>
-      <div aria-hidden="true" className="eflow-admin-card space-y-4">
-        <div className="space-y-2">
-          <div className="h-4 w-36 animate-pulse rounded bg-neutral-200/80" />
-          <div className="h-10 w-full max-w-md animate-pulse rounded-lg border border-neutral-200 bg-neutral-100" />
-          <div className="h-3 w-72 animate-pulse rounded bg-neutral-100" />
+      {[0, 1, 2, 3].map((slot) => (
+        <div key={slot} aria-hidden="true" className="eflow-admin-bento-card eflow-admin-span-6">
+          <div className="h-4 w-36 animate-pulse rounded bg-[var(--eflow-subtle)]" />
+          <div className="h-9 w-full animate-pulse rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)]" />
+          <div className="h-9 w-full animate-pulse rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)]" />
         </div>
-        <div className="eflow-admin-actions">
-          <div className="h-9 w-28 animate-pulse rounded-lg bg-neutral-200/80" />
-          <div className="h-9 w-28 animate-pulse rounded-lg bg-neutral-100" />
-        </div>
-      </div>
+      ))}
     </div>
   );
 }
@@ -50,6 +46,12 @@ type ValidatedFieldKey =
   | "login_portal_subtitle"
   | "session_idle_timeout_minutes"
   | "session_warning_lead_minutes";
+
+function counterLevel(length: number, max: number): "max" | "warn" | undefined {
+  if (length >= max) return "max";
+  if (length >= Math.floor(max * 0.85)) return "warn";
+  return undefined;
+}
 
 export function ApplicationSettings({ embedded = false }: { embedded?: boolean }) {
   const { user, can } = useAuth();
@@ -99,6 +101,24 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
   const [focusedField, setFocusedField] = useState<ValidatedFieldKey | null>(null);
   const [touched, setTouched] = useState<Partial<Record<ValidatedFieldKey, boolean>>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [transientTip, setTransientTip] = useState<{
+    field: ValidatedFieldKey;
+    message: string;
+  } | null>(null);
+  const tipTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
+    },
+    [],
+  );
+
+  const flashFieldTip = (field: ValidatedFieldKey, message: string) => {
+    setTransientTip({ field, message });
+    if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
+    tipTimerRef.current = window.setTimeout(() => setTransientTip(null), 2200);
+  };
 
   const orgNameRef = useRef<HTMLInputElement | null>(null);
   const orgSubRef = useRef<HTMLInputElement | null>(null);
@@ -113,7 +133,6 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   };
 
-  // Live field validations
   const orgNameError = !form.organization_name.trim()
     ? "Organization name is required."
     : form.organization_name.length > 120
@@ -164,6 +183,14 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
   const shouldShowError = (field: ValidatedFieldKey) =>
     Boolean(fieldErrors[field] && (submitAttempted || touched[field] || focusedField === field));
 
+  const tooltipFor = (field: ValidatedFieldKey): { open: boolean; message?: string } => {
+    if (transientTip?.field === field) {
+      return { open: true, message: transientTip.message };
+    }
+    const err = fieldErrors[field];
+    return { open: focusedField === field && Boolean(err), message: err };
+  };
+
   const parsedTimeoutMinutes =
     !sessionTimeoutError && /^\d+$/.test(form.session_idle_timeout_minutes.trim())
       ? Number(form.session_idle_timeout_minutes.trim())
@@ -198,12 +225,17 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     void save();
   };
 
+  const timeoutBadge =
+    parsedTimeoutMinutes !== null && parsedWarningMinutes !== null
+      ? `${formatMinutesDuration(parsedTimeoutMinutes)} · ${parsedWarningMinutes}m warn`
+      : "Invalid";
+
   return (
     <div className="eflow-admin-configuration">
       {!embedded && (
         <WorkspaceHeader
           title="General settings"
-          description="Manage organization branding, invitation defaults, deadline rules, and session inactivity timeouts."
+          description="Organization branding, sign-in label, invitation defaults, deadlines, and session timeout."
         />
       )}
       {loading ? (
@@ -221,265 +253,282 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
             </FeedbackState>
           )}
           {!saved ? (
-            <div className="eflow-admin-card space-y-3">
+            <div className="eflow-admin-bento-card space-y-3">
               <p className="text-sm text-[var(--eflow-text-muted)]">
                 Organization settings could not be loaded.
               </p>
-              <Button variant="outline" onClick={() => void load()}>
-                Retry settings
-              </Button>
+              <div>
+                <Button variant="outline" onClick={() => void load()}>
+                  Retry settings
+                </Button>
+              </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-card__title-row">
-                  <span className="eflow-admin-icon-chip" aria-hidden="true">
-                    <Building2 size={16} />
-                  </span>
-                  <div>
-                    <h2>System branding &amp; export header</h2>
-                    <p className="eflow-admin-copy">
-                      Shown in the top navigation bar, exported CSV/PDF report headers, and invitation emails.
-                    </p>
-                  </div>
+            <form onSubmit={handleSubmit} noValidate className="eflow-admin-bento">
+              {/* Row 1, Card 1 (6 cols): System Branding */}
+              <section className="eflow-admin-bento-card eflow-admin-span-6">
+                <div className="eflow-admin-bento-card__head">
+                  <h2 className="eflow-admin-bento-card__title">
+                    <Building2 size={15} aria-hidden="true" />
+                    System Branding
+                  </h2>
+                  <span className="eflow-admin-bento-pill">Nav &amp; Exports</span>
                 </div>
 
-                <label>
-                  Organization Name
-                  <input
-                    ref={orgNameRef}
-                    maxLength={120}
-                    required
-                    disabled={locked}
-                    aria-invalid={shouldShowError("organization_name") || undefined}
-                    className={shouldShowError("organization_name") ? "eflow-field-invalid" : undefined}
-                    value={form.organization_name}
-                    onFocus={() => setFocusedField("organization_name")}
-                    onBlur={() => {
-                      markTouched("organization_name");
-                      setFocusedField((cur) => (cur === "organization_name" ? null : cur));
-                    }}
-                    onChange={(e) => {
-                      markTouched("organization_name");
-                      setForm({ ...form, organization_name: e.target.value });
-                    }}
-                  />
-                  <FieldValidationTooltip
-                    anchorRef={orgNameRef}
-                    message={fieldErrors.organization_name}
-                    open={focusedField === "organization_name" && Boolean(fieldErrors.organization_name)}
-                  />
-                  <div className="eflow-bounded-meta">
-                    <span
-                      className="eflow-bounded-meta__hint"
-                      data-tone={shouldShowError("organization_name") ? "error" : undefined}
-                    >
-                      {shouldShowError("organization_name")
-                        ? fieldErrors.organization_name
-                        : "Shown in the top navigation bar, exported CSV/PDF report headers, and invitation emails."}
-                    </span>
-                    <span
-                      className="eflow-bounded-counter"
-                      data-level={
-                        form.organization_name.length >= 120
-                          ? "max"
-                          : form.organization_name.length >= 100
-                            ? "warn"
-                            : undefined
+                <div className="eflow-admin-bento-fields">
+                  <label className="eflow-admin-bento-field">
+                    Organization Name
+                    <input
+                      ref={orgNameRef}
+                      maxLength={120}
+                      required
+                      disabled={locked}
+                      aria-invalid={shouldShowError("organization_name") || undefined}
+                      className={
+                        shouldShowError("organization_name") ? "eflow-field-invalid" : undefined
+                      }
+                      value={form.organization_name}
+                      onFocus={() => setFocusedField("organization_name")}
+                      onBlur={() => {
+                        markTouched("organization_name");
+                        setFocusedField((cur) => (cur === "organization_name" ? null : cur));
+                      }}
+                      onChange={(e) => {
+                        markTouched("organization_name");
+                        setForm({ ...form, organization_name: e.target.value });
+                      }}
+                    />
+                    <FieldValidationTooltip
+                      anchorRef={orgNameRef}
+                      message={tooltipFor("organization_name").message}
+                      open={tooltipFor("organization_name").open}
+                    />
+                    <div className="eflow-bounded-meta">
+                      <span
+                        className="eflow-bounded-meta__hint"
+                        data-tone={shouldShowError("organization_name") ? "error" : undefined}
+                      >
+                        {shouldShowError("organization_name")
+                          ? fieldErrors.organization_name
+                          : "Top bar, CSV/PDF headers & emails"}
+                      </span>
+                      <span
+                        className="eflow-bounded-counter"
+                        data-level={counterLevel(form.organization_name.length, 120)}
+                      >
+                        {form.organization_name.length} / 120
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="eflow-admin-bento-field">
+                    Header Subtitle
+                    <input
+                      ref={orgSubRef}
+                      maxLength={160}
+                      disabled={locked}
+                      aria-invalid={shouldShowError("organization_subtitle") || undefined}
+                      className={
+                        shouldShowError("organization_subtitle") ? "eflow-field-invalid" : undefined
+                      }
+                      placeholder="e.g., Investment Promotion & Economic Development Office"
+                      value={form.organization_subtitle}
+                      onFocus={() => setFocusedField("organization_subtitle")}
+                      onBlur={() => {
+                        markTouched("organization_subtitle");
+                        setFocusedField((cur) => (cur === "organization_subtitle" ? null : cur));
+                      }}
+                      onChange={(e) => {
+                        markTouched("organization_subtitle");
+                        setForm({ ...form, organization_subtitle: e.target.value });
+                      }}
+                    />
+                    <FieldValidationTooltip
+                      anchorRef={orgSubRef}
+                      message={tooltipFor("organization_subtitle").message}
+                      open={tooltipFor("organization_subtitle").open}
+                    />
+                    <div className="eflow-bounded-meta">
+                      <span
+                        className="eflow-bounded-meta__hint"
+                        data-tone={shouldShowError("organization_subtitle") ? "error" : undefined}
+                      >
+                        {shouldShowError("organization_subtitle")
+                          ? fieldErrors.organization_subtitle
+                          : "Optional export & email subtitle"}
+                      </span>
+                      <span
+                        className="eflow-bounded-counter"
+                        data-level={counterLevel(form.organization_subtitle.length, 160)}
+                      >
+                        {form.organization_subtitle.length} / 160
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              </section>
+
+              {/* Row 1, Card 2 (6 cols): Sign-In Screen */}
+              <section className="eflow-admin-bento-card eflow-admin-span-6">
+                <div className="eflow-admin-bento-card__head">
+                  <h2 className="eflow-admin-bento-card__title">
+                    <Globe size={15} aria-hidden="true" />
+                    Sign-In Screen
+                  </h2>
+                  <span className="eflow-admin-bento-pill">Public Portal</span>
+                </div>
+
+                <div className="eflow-admin-bento-fields">
+                  <label className="eflow-admin-bento-field">
+                    Sign-in Organization Label
+                    <input
+                      ref={portalTitleRef}
+                      maxLength={120}
+                      required
+                      disabled={locked}
+                      aria-invalid={shouldShowError("login_portal_title") || undefined}
+                      className={
+                        shouldShowError("login_portal_title") ? "eflow-field-invalid" : undefined
+                      }
+                      placeholder="LEDIPO"
+                      value={loginBranding.login_portal_title}
+                      onFocus={() => setFocusedField("login_portal_title")}
+                      onBlur={() => {
+                        markTouched("login_portal_title");
+                        setFocusedField((cur) => (cur === "login_portal_title" ? null : cur));
+                      }}
+                      onChange={(e) => {
+                        markTouched("login_portal_title");
+                        setLoginBranding({
+                          ...loginBranding,
+                          login_portal_title: e.target.value,
+                        });
+                      }}
+                    />
+                    <FieldValidationTooltip
+                      anchorRef={portalTitleRef}
+                      message={tooltipFor("login_portal_title").message}
+                      open={tooltipFor("login_portal_title").open}
+                    />
+                    <div className="eflow-bounded-meta">
+                      <span
+                        className="eflow-bounded-meta__hint"
+                        data-tone={shouldShowError("login_portal_title") ? "error" : undefined}
+                      >
+                        {shouldShowError("login_portal_title")
+                          ? fieldErrors.login_portal_title
+                          : "Shown next to the eFlow logo"}
+                      </span>
+                      <span
+                        className="eflow-bounded-counter"
+                        data-level={counterLevel(loginBranding.login_portal_title.length, 120)}
+                      >
+                        {loginBranding.login_portal_title.length} / 120
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="eflow-admin-bento-field">
+                    Sign-in Prompt Text
+                    <input
+                      ref={portalSubRef}
+                      maxLength={160}
+                      required
+                      disabled={locked}
+                      aria-invalid={shouldShowError("login_portal_subtitle") || undefined}
+                      className={
+                        shouldShowError("login_portal_subtitle") ? "eflow-field-invalid" : undefined
+                      }
+                      placeholder="Use your official LEDIPO account."
+                      value={loginBranding.login_portal_subtitle}
+                      onFocus={() => setFocusedField("login_portal_subtitle")}
+                      onBlur={() => {
+                        markTouched("login_portal_subtitle");
+                        setFocusedField((cur) => (cur === "login_portal_subtitle" ? null : cur));
+                      }}
+                      onChange={(e) => {
+                        markTouched("login_portal_subtitle");
+                        setLoginBranding({
+                          ...loginBranding,
+                          login_portal_subtitle: e.target.value,
+                        });
+                      }}
+                    />
+                    <FieldValidationTooltip
+                      anchorRef={portalSubRef}
+                      message={tooltipFor("login_portal_subtitle").message}
+                      open={tooltipFor("login_portal_subtitle").open}
+                    />
+                    <div className="eflow-bounded-meta">
+                      <span
+                        className="eflow-bounded-meta__hint"
+                        data-tone={shouldShowError("login_portal_subtitle") ? "error" : undefined}
+                      >
+                        {shouldShowError("login_portal_subtitle")
+                          ? fieldErrors.login_portal_subtitle
+                          : "Shown below Sign in heading"}
+                      </span>
+                      <span
+                        className="eflow-bounded-counter"
+                        data-level={counterLevel(loginBranding.login_portal_subtitle.length, 160)}
+                      >
+                        {loginBranding.login_portal_subtitle.length} / 160
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              </section>
+
+              {/* Row 2, Card 3 (6 cols): Accounts & Deadlines */}
+              <section className="eflow-admin-bento-card eflow-admin-span-6">
+                <div className="eflow-admin-bento-card__head">
+                  <h2 className="eflow-admin-bento-card__title">
+                    <MailCheck size={15} aria-hidden="true" />
+                    Accounts &amp; Deadlines
+                  </h2>
+                </div>
+
+                <div className="eflow-admin-bento-2col">
+                  <label className="eflow-admin-bento-field">
+                    Activation Link Expiry
+                    <select
+                      disabled={locked}
+                      value={form.activation_expiry_hours}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          activation_expiry_hours: e.target.value as "24" | "72" | "168",
+                        })
                       }
                     >
-                      {form.organization_name.length} / 120
-                    </span>
-                  </div>
-                </label>
+                      <option value="24">24 hours</option>
+                      <option value="72">3 days (72 hours)</option>
+                      <option value="168">7 days (168 hours)</option>
+                    </select>
+                  </label>
 
-                <label>
-                  Header Subtitle
-                  <input
-                    ref={orgSubRef}
-                    maxLength={160}
-                    disabled={locked}
-                    aria-invalid={shouldShowError("organization_subtitle") || undefined}
-                    className={shouldShowError("organization_subtitle") ? "eflow-field-invalid" : undefined}
-                    placeholder="e.g., Investment Promotion & Economic Development Office"
-                    value={form.organization_subtitle}
-                    onFocus={() => setFocusedField("organization_subtitle")}
-                    onBlur={() => {
-                      markTouched("organization_subtitle");
-                      setFocusedField((cur) => (cur === "organization_subtitle" ? null : cur));
-                    }}
-                    onChange={(e) => {
-                      markTouched("organization_subtitle");
-                      setForm({ ...form, organization_subtitle: e.target.value });
-                    }}
-                  />
-                  <FieldValidationTooltip
-                    anchorRef={orgSubRef}
-                    message={fieldErrors.organization_subtitle}
-                    open={focusedField === "organization_subtitle" && Boolean(fieldErrors.organization_subtitle)}
-                  />
-                  <div className="eflow-bounded-meta">
-                    <span
-                      className="eflow-bounded-meta__hint"
-                      data-tone={shouldShowError("organization_subtitle") ? "error" : undefined}
-                    >
-                      {shouldShowError("organization_subtitle")
-                        ? fieldErrors.organization_subtitle
-                        : "Optional subtitle shown in exported report headers and emails."}
-                    </span>
-                    <span
-                      className="eflow-bounded-counter"
-                      data-level={
-                        form.organization_subtitle.length >= 160
-                          ? "max"
-                          : form.organization_subtitle.length >= 136
-                            ? "warn"
-                            : undefined
+                  <label className="eflow-admin-bento-field">
+                    “Due soon” Warning Window
+                    <select
+                      disabled={locked}
+                      value={form.due_soon_days}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          due_soon_days: e.target.value as "1" | "2" | "3" | "5" | "7",
+                        })
                       }
                     >
-                      {form.organization_subtitle.length} / 160
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-card__title-row">
-                  <span className="eflow-admin-icon-chip" aria-hidden="true">
-                    <Globe size={16} />
-                  </span>
-                  <div>
-                    <h2>Sign-in screen branding</h2>
-                    <p className="eflow-admin-copy">
-                      Customize the organization title beside the eFlow logo and the prompt text displayed on the public sign-in page.
-                    </p>
-                  </div>
+                      <option value="1">1 day before due date</option>
+                      <option value="2">2 days before due date</option>
+                      <option value="3">3 days before due date</option>
+                      <option value="5">5 days before due date</option>
+                      <option value="7">7 days before due date</option>
+                    </select>
+                  </label>
                 </div>
 
-                <label>
-                  Sign-in Organization Label
-                  <input
-                    ref={portalTitleRef}
-                    maxLength={120}
-                    required
-                    disabled={locked}
-                    aria-invalid={shouldShowError("login_portal_title") || undefined}
-                    className={shouldShowError("login_portal_title") ? "eflow-field-invalid" : undefined}
-                    placeholder="LEDIPO"
-                    value={loginBranding.login_portal_title}
-                    onFocus={() => setFocusedField("login_portal_title")}
-                    onBlur={() => {
-                      markTouched("login_portal_title");
-                      setFocusedField((cur) => (cur === "login_portal_title" ? null : cur));
-                    }}
-                    onChange={(e) => {
-                      markTouched("login_portal_title");
-                      setLoginBranding({
-                        ...loginBranding,
-                        login_portal_title: e.target.value,
-                      });
-                    }}
-                  />
-                  <FieldValidationTooltip
-                    anchorRef={portalTitleRef}
-                    message={fieldErrors.login_portal_title}
-                    open={focusedField === "login_portal_title" && Boolean(fieldErrors.login_portal_title)}
-                  />
-                  <div className="eflow-bounded-meta">
-                    <span
-                      className="eflow-bounded-meta__hint"
-                      data-tone={shouldShowError("login_portal_title") ? "error" : undefined}
-                    >
-                      {shouldShowError("login_portal_title")
-                        ? fieldErrors.login_portal_title
-                        : "Displayed next to the eFlow logo on the sign-in screen."}
-                    </span>
-                    <span className="eflow-bounded-counter">
-                      {loginBranding.login_portal_title.length} / 120
-                    </span>
-                  </div>
-                </label>
-
-                <label>
-                  Sign-in Prompt Text
-                  <input
-                    ref={portalSubRef}
-                    maxLength={160}
-                    required
-                    disabled={locked}
-                    aria-invalid={shouldShowError("login_portal_subtitle") || undefined}
-                    className={shouldShowError("login_portal_subtitle") ? "eflow-field-invalid" : undefined}
-                    placeholder="Use your official LEDIPO account."
-                    value={loginBranding.login_portal_subtitle}
-                    onFocus={() => setFocusedField("login_portal_subtitle")}
-                    onBlur={() => {
-                      markTouched("login_portal_subtitle");
-                      setFocusedField((cur) => (cur === "login_portal_subtitle" ? null : cur));
-                    }}
-                    onChange={(e) => {
-                      markTouched("login_portal_subtitle");
-                      setLoginBranding({
-                        ...loginBranding,
-                        login_portal_subtitle: e.target.value,
-                      });
-                    }}
-                  />
-                  <FieldValidationTooltip
-                    anchorRef={portalSubRef}
-                    message={fieldErrors.login_portal_subtitle}
-                    open={focusedField === "login_portal_subtitle" && Boolean(fieldErrors.login_portal_subtitle)}
-                  />
-                  <div className="eflow-bounded-meta">
-                    <span
-                      className="eflow-bounded-meta__hint"
-                      data-tone={shouldShowError("login_portal_subtitle") ? "error" : undefined}
-                    >
-                      {shouldShowError("login_portal_subtitle")
-                        ? fieldErrors.login_portal_subtitle
-                        : "Displayed below “Sign in to eFlow” on the sign-in screen."}
-                    </span>
-                    <span className="eflow-bounded-counter">
-                      {loginBranding.login_portal_subtitle.length} / 160
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-card__title-row">
-                  <span className="eflow-admin-icon-chip" aria-hidden="true">
-                    <MailCheck size={16} />
-                  </span>
-                  <div>
-                    <h2>Account &amp; invitation defaults</h2>
-                    <p className="eflow-admin-copy">
-                      Configure activation link lifetime and starting notification preferences for new accounts.
-                    </p>
-                  </div>
-                </div>
-
-                <label>
-                  Activation Link Expiry
-                  <select
-                    disabled={locked}
-                    value={form.activation_expiry_hours}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        activation_expiry_hours: e.target.value as "24" | "72" | "168",
-                      })
-                    }
-                  >
-                    <option value="24">24 hours</option>
-                    <option value="72">3 days (72 hours)</option>
-                    <option value="168">7 days (168 hours)</option>
-                  </select>
-                  <small>
-                    Controls how long new email activation links stay valid before needing a resend.
-                  </small>
-                </label>
-
-                <label className="eflow-admin-checkbox-row">
+                <label className="eflow-admin-bento-toggle">
                   <input
                     type="checkbox"
                     disabled={locked}
@@ -487,73 +536,34 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                     onChange={(e) =>
                       setForm({
                         ...form,
-                        default_email_notifications_enabled: e.target.checked
-                          ? "true"
-                          : "false",
+                        default_email_notifications_enabled: e.target.checked ? "true" : "false",
                       })
                     }
                   />
-                  <span>
-                    <span className="block text-[13px] font-medium text-[var(--eflow-text)]">
-                      Enable email notifications for newly activated accounts
-                    </span>
-                    <small>
-                      Users can still change their own notification preferences in Account settings afterward.
-                    </small>
-                  </span>
+                  <span>Enable email notifications for newly activated accounts</span>
                 </label>
-              </div>
+              </section>
 
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-card__title-row">
-                  <span className="eflow-admin-icon-chip" aria-hidden="true">
-                    <CalendarClock size={16} />
-                  </span>
-                  <div>
-                    <h2>Work &amp; deadline rules</h2>
-                    <p className="eflow-admin-copy">
-                      Controls when upcoming project, task, and subtask deadlines switch to “Due soon”.
-                    </p>
-                  </div>
-                </div>
-
-                <label>
-                  “Due soon” Warning Window
-                  <select
-                    disabled={locked}
-                    value={form.due_soon_days}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        due_soon_days: e.target.value as "1" | "2" | "3" | "5" | "7",
-                      })
-                    }
+              {/* Row 2, Card 4 (6 cols): Session Timeout */}
+              <section className="eflow-admin-bento-card eflow-admin-span-6">
+                <div className="eflow-admin-bento-card__head">
+                  <h2 className="eflow-admin-bento-card__title">
+                    <Clock3 size={15} aria-hidden="true" />
+                    Session Timeout
+                  </h2>
+                  <span
+                    className={`eflow-admin-bento-pill ${
+                      parsedTimeoutMinutes === null || parsedWarningMinutes === null
+                        ? "eflow-admin-bento-pill--warning"
+                        : "eflow-admin-bento-pill--info"
+                    }`}
                   >
-                    <option value="1">1 day before due date</option>
-                    <option value="2">2 days before due date</option>
-                    <option value="3">3 days before due date</option>
-                    <option value="5">5 days before due date</option>
-                    <option value="7">7 days before due date</option>
-                  </select>
-                </label>
-              </div>
-
-              {/* Session Inactivity Timeout Maintenance */}
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-card__title-row">
-                  <span className="eflow-admin-icon-chip" aria-hidden="true">
-                    <Clock3 size={16} />
+                    {timeoutBadge}
                   </span>
-                  <div>
-                    <h2>Session inactivity timeout</h2>
-                    <p className="eflow-admin-copy">
-                      Automatically sign out inactive accounts to protect LGU data. Changes apply across active sessions automatically.
-                    </p>
-                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <label>
+                <div className="eflow-admin-bento-2col">
+                  <label className="eflow-admin-bento-field">
                     Auto Sign-out After (minutes)
                     <input
                       ref={sessionTimeoutRef}
@@ -566,7 +576,9 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       placeholder="60"
                       aria-invalid={shouldShowError("session_idle_timeout_minutes") || undefined}
                       className={`eflow-tabular ${
-                        shouldShowError("session_idle_timeout_minutes") ? "eflow-field-invalid" : ""
+                        shouldShowError("session_idle_timeout_minutes")
+                          ? "eflow-field-invalid"
+                          : ""
                       }`.trim()}
                       value={form.session_idle_timeout_minutes}
                       onFocus={() => setFocusedField("session_idle_timeout_minutes")}
@@ -578,17 +590,17 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       }}
                       onChange={(e) => {
                         markTouched("session_idle_timeout_minutes");
+                        if (/[^\d]/.test(e.target.value)) {
+                          flashFieldTip("session_idle_timeout_minutes", "Numbers only");
+                        }
                         const digitsOnly = e.target.value.replace(/[^\d]/g, "").slice(0, 3);
                         setForm({ ...form, session_idle_timeout_minutes: digitsOnly });
                       }}
                     />
                     <FieldValidationTooltip
                       anchorRef={sessionTimeoutRef}
-                      message={fieldErrors.session_idle_timeout_minutes}
-                      open={
-                        focusedField === "session_idle_timeout_minutes" &&
-                        Boolean(fieldErrors.session_idle_timeout_minutes)
-                      }
+                      message={tooltipFor("session_idle_timeout_minutes").message}
+                      open={tooltipFor("session_idle_timeout_minutes").open}
                     />
                     <div className="eflow-bounded-meta">
                       <span
@@ -599,14 +611,12 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       >
                         {shouldShowError("session_idle_timeout_minutes")
                           ? fieldErrors.session_idle_timeout_minutes
-                          : parsedTimeoutMinutes !== null
-                            ? `Signs out after ${formatMinutesDuration(parsedTimeoutMinutes)} (${SESSION_IDLE_TIMEOUT_MIN_MINUTES}–${SESSION_IDLE_TIMEOUT_MAX_MINUTES} min).`
-                            : `Allowed range: ${SESSION_IDLE_TIMEOUT_MIN_MINUTES}–${SESSION_IDLE_TIMEOUT_MAX_MINUTES} minutes.`}
+                          : `${SESSION_IDLE_TIMEOUT_MIN_MINUTES}–${SESSION_IDLE_TIMEOUT_MAX_MINUTES} min`}
                       </span>
                     </div>
                   </label>
 
-                  <label>
+                  <label className="eflow-admin-bento-field">
                     Warning Countdown (minutes)
                     <input
                       ref={sessionWarningRef}
@@ -619,7 +629,9 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       placeholder="5"
                       aria-invalid={shouldShowError("session_warning_lead_minutes") || undefined}
                       className={`eflow-tabular ${
-                        shouldShowError("session_warning_lead_minutes") ? "eflow-field-invalid" : ""
+                        shouldShowError("session_warning_lead_minutes")
+                          ? "eflow-field-invalid"
+                          : ""
                       }`.trim()}
                       value={form.session_warning_lead_minutes}
                       onFocus={() => setFocusedField("session_warning_lead_minutes")}
@@ -631,17 +643,17 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       }}
                       onChange={(e) => {
                         markTouched("session_warning_lead_minutes");
+                        if (/[^\d]/.test(e.target.value)) {
+                          flashFieldTip("session_warning_lead_minutes", "Numbers only");
+                        }
                         const digitsOnly = e.target.value.replace(/[^\d]/g, "").slice(0, 2);
                         setForm({ ...form, session_warning_lead_minutes: digitsOnly });
                       }}
                     />
                     <FieldValidationTooltip
                       anchorRef={sessionWarningRef}
-                      message={fieldErrors.session_warning_lead_minutes}
-                      open={
-                        focusedField === "session_warning_lead_minutes" &&
-                        Boolean(fieldErrors.session_warning_lead_minutes)
-                      }
+                      message={tooltipFor("session_warning_lead_minutes").message}
+                      open={tooltipFor("session_warning_lead_minutes").open}
                     />
                     <div className="eflow-bounded-meta">
                       <span
@@ -652,17 +664,16 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       >
                         {shouldShowError("session_warning_lead_minutes")
                           ? fieldErrors.session_warning_lead_minutes
-                          : parsedWarningMinutes !== null
-                            ? `Warns ${formatMinutesDuration(parsedWarningMinutes)} before sign-out (${SESSION_WARNING_LEAD_MIN_MINUTES}–${SESSION_WARNING_LEAD_MAX_MINUTES} min).`
-                            : `Allowed range: ${SESSION_WARNING_LEAD_MIN_MINUTES}–${SESSION_WARNING_LEAD_MAX_MINUTES} minutes.`}
+                          : `${SESSION_WARNING_LEAD_MIN_MINUTES}–${SESSION_WARNING_LEAD_MAX_MINUTES} min`}
                       </span>
                     </div>
                   </label>
                 </div>
-              </div>
+              </section>
 
-              <div className="eflow-admin-card eflow-admin-settings-form">
-                <div className="eflow-admin-actions pt-1">
+              {/* Row 3 (12 cols): Compact Action Bar */}
+              <div className="eflow-admin-bento-footer eflow-admin-span-12">
+                <div className="eflow-admin-actions">
                   <Button
                     type="submit"
                     disabled={
@@ -703,18 +714,31 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                     </Button>
                   )}
                 </div>
-                {uncertain && (
-                  <FeedbackState tone="warning" title="Confirming save">
-                    Connection was interrupted while saving. Use Verify settings save to confirm whether the change succeeded.
-                  </FeedbackState>
-                )}
-                {!canManage && (
-                  <p className="eflow-admin-note">
+
+                {!canManage ? (
+                  <span className="eflow-admin-note">
                     <Info size={14} aria-hidden="true" />
-                    <span>Read-only view. Your account needs settings management permission to save changes.</span>
-                  </p>
+                    <span>Read-only view</span>
+                  </span>
+                ) : dirty ? (
+                  <span className="eflow-admin-bento-pill eflow-admin-bento-pill--warning">
+                    Unsaved changes
+                  </span>
+                ) : (
+                  <span className="eflow-admin-bento-pill eflow-admin-bento-pill--positive">
+                    All changes saved
+                  </span>
                 )}
               </div>
+
+              {uncertain && (
+                <div className="eflow-admin-span-12">
+                  <FeedbackState tone="warning" title="Confirming save">
+                    Connection was interrupted while saving. Use Verify settings save to confirm
+                    whether the change succeeded.
+                  </FeedbackState>
+                </div>
+              )}
             </form>
           )}
         </>

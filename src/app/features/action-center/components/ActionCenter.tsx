@@ -22,6 +22,7 @@ import { resolveInboxUpdateDestination } from '../services/updateDestination';
 import { UpdatesFeed } from './UpdatesFeed';
 import { PersonalActionRows, PersonalActionRowsSkeleton } from './PersonalActionRows';
 import { AssignedIndependentReviews } from '../../budget';
+import { WorkflowPendingApprovalsPanel } from '../../workflows';
 import '../inbox.css';
 
 const subscribeSubtaskReviews = (_userId: string, invalidate: () => void) => subscribeWorkChanges(invalidate);
@@ -33,6 +34,7 @@ export function ActionCenter({role,hasLeadingWork=false,page='Inbox',onNavigate}
   const setCategory=(next:'actions'|'updates')=>{const destination=next==='updates'?'Notifications':'Needs action';if(onNavigate)onNavigate('inbox',destination);else void requestNavigation(()=>writeNavigationLocation('inbox',destination));};
   const [notice,setNotice] = useState('');
   const [pendingFinancial,setPendingFinancial] = useState(0);
+  const [pendingWorkflow,setPendingWorkflow] = useState(0);
   const canReview = role !== 'admin' && (can('navigation.reviews') || hasLeadingWork);
   const subtasks = usePersonalFeed(user?.id,fetchPersonalSubtaskReviews,canReview,subscribeSubtaskReviews);
   const inspector = useTaskInspector(`inbox:${user?.id}`);
@@ -120,8 +122,9 @@ export function ActionCenter({role,hasLeadingWork=false,page='Inbox',onNavigate}
     </div>
     {notice && <FeedbackState tone="warning" title="Update destination unavailable">{notice}</FeedbackState>}
     {category === 'updates' ? <UpdatesFeed onOpen={item => void openUpdate(item)} /> : <>
+      <WorkflowPendingApprovalsPanel onPendingChange={setPendingWorkflow} />
       <AssignedIndependentReviews onPendingChange={setPendingFinancial} />
-      {!canReview ? pendingFinancial === 0 ? <FeedbackState title="No review queue under your current access">Notifications remain available. Account roles do not grant operational approval authority.</FeedbackState> : null : <>
+      {!canReview ? pendingFinancial === 0 && pendingWorkflow === 0 ? <FeedbackState title="No review queue under your current access">Notifications remain available. Account roles do not grant operational approval authority.</FeedbackState> : null : <>
         <div id="inbox-action-summary" tabIndex={-1} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-4 py-3">
             <span className="block text-[12px] font-medium text-[var(--eflow-text-muted)]">Task reviews</span>
@@ -144,7 +147,7 @@ export function ActionCenter({role,hasLeadingWork=false,page='Inbox',onNavigate}
             {!actions.length && <PersonalActionRowsSkeleton rows={3} />}
           </div>
         ) : null}
-        {!pendingFinancial && !actions.length && !loading && !subtasks.loading && !error && !subtasks.error && <EmptyState fill illustration="complete" title="All caught up" description="No task, subtask, or financial reviews are waiting for your decision."/>}
+        {!pendingFinancial && !pendingWorkflow && !actions.length && !loading && !subtasks.loading && !error && !subtasks.error && <EmptyState fill illustration="complete" title="All caught up" description="No task, subtask, or financial reviews are waiting for your decision."/>}
         <PersonalActionRows items={actions} onOpen={openAction} />
         <div className="inbox-workflow-fallback"><Button variant="outline" onClick={() => navigate('reviews', role === 'head' ? 'For Review' : 'Leader Reviews')}>Open all review queues</Button></div>
       </>}

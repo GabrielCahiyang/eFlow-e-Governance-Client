@@ -1,9 +1,9 @@
-import { Archive, Eye, Lock, ShieldAlert, Trash2, Unlock } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Archive, Eye, Lock, Search, ShieldAlert, Trash2, Unlock } from "lucide-react";
 import { Button } from "../../../components/ui/button";
-import { EmptyState } from "../../../components/ui/EmptyState";
 import { StatusPill } from "../../../components/ui/workspace/StatusPill";
-import { formatStorageBytes } from "./retentionService";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
+import { formatStorageBytes } from "./retentionService";
 import type { RetentionArchivedProject, RetentionProjectStatus } from "./types";
 
 const STATUS_META: Record<
@@ -11,9 +11,9 @@ const STATUS_META: Record<
   { label: string; tone: "neutral" | "info" | "positive" | "warning" | "negative" }
 > = {
   on_hold: { label: "Legal Hold", tone: "warning" },
-  blocked_unsealed: { label: "Unsealed — Blocked", tone: "negative" },
-  ready_for_purge: { label: "Ready for purge", tone: "info" },
-  expiring_soon: { label: "Expiring soon", tone: "warning" },
+  blocked_unsealed: { label: "Unsealed", tone: "negative" },
+  ready_for_purge: { label: "Ready", tone: "info" },
+  expiring_soon: { label: "Expiring", tone: "warning" },
   retained: { label: "Retained", tone: "positive" },
 };
 
@@ -32,55 +32,86 @@ export function RetentionQueueTable({
   onToggleHold: (project: RetentionArchivedProject) => void;
   onPreviewPurge: (project: RetentionArchivedProject) => void;
 }) {
+  const [query, setQuery] = useState("");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.orgName.toLowerCase().includes(q),
+    );
+  }, [projects, query]);
+
   return (
-    <section className="eflow-admin-card space-y-3" aria-label="Archived projects retention queue">
-      <div className="eflow-admin-card__title-row">
-        <span className="eflow-admin-icon-chip" aria-hidden="true">
-          <Archive size={16} />
-        </span>
-        <div>
-          <h2>Archived Projects Retention Queue ({projects.length})</h2>
-          <p className="eflow-admin-copy">
-            Monitor retention countdowns, blockchain seal verification, storage footprint, and legal holds for
-            all archived projects.
-          </p>
+    <section
+      className="eflow-ret-card eflow-ret-span-12"
+      aria-label="Archived projects retention queue"
+    >
+      <div className="eflow-ret-card__head">
+        <div className="flex items-center gap-2">
+          <h3 className="eflow-ret-card__title">
+            <Archive size={15} aria-hidden="true" />
+            Archived Projects Queue
+          </h3>
+          <span className="eflow-ret-pill">{filtered.length}</span>
         </div>
+
+        {projects.length > 0 && (
+          <div className="eflow-ret-search">
+            <Search size={13} aria-hidden="true" />
+            <input
+              type="search"
+              maxLength={120}
+              aria-label="Search archived projects"
+              placeholder="Search project or office…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+        )}
       </div>
 
-      {!projects.length ? (
-        <EmptyState
-          size="compact"
-          illustration="budget"
-          title="No archived projects currently in retention."
-          description="Archived projects appear here automatically once completed projects are archived."
-        />
+      {!filtered.length ? (
+        <div className="eflow-ret-empty">
+          {projects.length === 0
+            ? "No archived projects in retention."
+            : "No matching archived projects."}
+        </div>
       ) : (
-        <div className="eflow-retention-table-wrap" role="region" aria-label="Archived projects retention records" tabIndex={0}>
+        <div
+          className="eflow-retention-table-wrap"
+          role="region"
+          aria-label="Archived projects retention records"
+          tabIndex={0}
+        >
           <table className="eflow-retention-table">
             <thead>
               <tr>
-                <th scope="col">Project &amp; Office</th>
-                <th scope="col">Blockchain Seal</th>
-                <th scope="col">Retention Schedule</th>
+                <th scope="col">Project</th>
+                <th scope="col">Seal</th>
+                <th scope="col">Schedule (PH)</th>
                 <th scope="col">Status</th>
                 <th scope="col">Footprint</th>
                 <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {projects.map((project) => {
+              {filtered.map((project) => {
                 const meta = STATUS_META[project.status] ?? STATUS_META.retained;
-                const canOpenPurge = project.status !== "on_hold" && project.status !== "blocked_unsealed";
+                const canOpenPurge =
+                  project.status !== "on_hold" && project.status !== "blocked_unsealed";
                 return (
                   <tr key={project.id}>
                     <td>
-                      <strong>{project.title}</strong>
+                      <strong className="text-[var(--eflow-text)]">{project.title}</strong>
                       <span className="eflow-retention-sub">
-                        {project.orgName} · Archived {formatDate(project.archivedAt)}
+                        {project.orgName} · {formatDate(project.archivedAt)}
                       </span>
                       {project.legalHold.active && project.legalHold.reason && (
                         <span className="eflow-retention-sub">
-                          Hold reason: {project.legalHold.reason}
+                          Hold: {project.legalHold.reason}
                         </span>
                       )}
                     </td>
@@ -88,12 +119,14 @@ export function RetentionQueueTable({
                       {project.isSealed ? (
                         <>
                           <StatusPill
-                            label={`Sealed v${project.latestSealVersion ?? 1}`}
+                            label={`v${project.latestSealVersion ?? 1}`}
                             tone="positive"
                           />
-                          <span className="eflow-retention-sub">
+                          <span className="eflow-retention-sub tabular-nums">
                             {formatDate(project.sealedAt)}
-                            {project.blockNumber ? ` · Block #${project.blockNumber.toLocaleString()}` : ""}
+                            {project.blockNumber
+                              ? ` · #${project.blockNumber.toLocaleString()}`
+                              : ""}
                           </span>
                         </>
                       ) : (
@@ -101,35 +134,35 @@ export function RetentionQueueTable({
                           <StatusPill label="Not sealed" tone="negative" />
                           <span className="eflow-retention-sub">
                             <ShieldAlert size={11} className="inline mr-1" aria-hidden="true" />
-                            Seal on Polygon Amoy first
+                            Seal first
                           </span>
                         </>
                       )}
                     </td>
-                    <td>
+                    <td className="tabular-nums">
                       {project.expiresAt ? (
                         <>
                           <strong>{formatDate(project.expiresAt)}</strong>
                           <span className="eflow-retention-sub">
                             {project.isExpired
-                              ? `Expired (${Math.abs(project.daysRemaining ?? 0)}d past due)`
-                              : `${project.daysRemaining ?? 0} days remaining`}
+                              ? `${Math.abs(project.daysRemaining ?? 0)}d past due`
+                              : `${project.daysRemaining ?? 0}d left`}
                           </span>
                         </>
                       ) : (
-                        <span className="eflow-retention-sub">Waiting for blockchain seal</span>
+                        <span className="eflow-retention-sub">Awaiting seal</span>
                       )}
                     </td>
                     <td>
                       <StatusPill label={meta.label} tone={meta.tone} />
                     </td>
-                    <td>
+                    <td className="tabular-nums">
                       <span>
-                        {project.taskCount} {project.taskCount === 1 ? "task" : "tasks"} ·{" "}
-                        {project.receiptCount} {project.receiptCount === 1 ? "receipt" : "receipts"}
+                        {project.taskCount}t · {project.receiptCount}r
                       </span>
                       <span className="eflow-retention-sub">
-                        {project.storageObjectCount} files · {formatStorageBytes(project.storageBytes)}
+                        {project.storageObjectCount} files ·{" "}
+                        {formatStorageBytes(project.storageBytes)}
                       </span>
                     </td>
                     <td>

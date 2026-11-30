@@ -36,7 +36,14 @@ vi.mock("../../src/app/components/ui/Toast", () => ({
   useToast: () => ({ toast: toastMock }),
 }));
 
-import { BlockchainProcessMiningMaintenance } from "../../src/app/features/administration/blockchain-telemetry";
+import {
+  BlockchainMaintenance,
+  ProcessMiningMaintenanceSection,
+} from "../../src/app/features/administration/blockchain-telemetry";
+import {
+  resolveSupportPage,
+  resolveSupportSubTab,
+} from "../../src/app/features/navigation/administrativePages";
 
 function makeSealOverview(overrides: Partial<NonNullable<AdminSealOverview["configuration"]["wallet"]>> = {}): AdminSealOverview {
   return {
@@ -164,7 +171,7 @@ function makePmData(): ProcessMiningMaintenanceData {
   };
 }
 
-describe("BlockchainProcessMiningMaintenance Bento Grid", () => {
+describe("Standalone BlockchainMaintenance & ProcessMiningMaintenanceSection Bento Grids", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     telemetryMocks.fetchAdminSealOverview.mockResolvedValue(makeSealOverview());
@@ -179,8 +186,19 @@ describe("BlockchainProcessMiningMaintenance Bento Grid", () => {
     cleanup();
   });
 
-  it("renders POL insufficient balance warning, seal ledger, process mining telemetry, and PH timestamps", async () => {
-    render(<BlockchainProcessMiningMaintenance embedded />);
+  it("routes Blockchain, Workload & Process Mining, and legacy deep links to System & Maintenance", () => {
+    expect(resolveSupportPage("administration", "Blockchain")).toBe("System & Maintenance");
+    expect(resolveSupportSubTab("administration", "Blockchain")).toBe("blockchain");
+    expect(resolveSupportSubTab("administration", "Blockchain & Process Mining")).toBe("blockchain");
+    expect(resolveSupportPage("administration", "Workload & Process Mining")).toBe(
+      "System & Maintenance",
+    );
+    expect(resolveSupportSubTab("administration", "Workload & Process Mining")).toBe("workload");
+    expect(resolveSupportSubTab("administration", "Workload & Overload")).toBe("workload");
+  });
+
+  it("renders standalone Blockchain POL warning, seal ledger, PH timestamps, and Process queue trigger", async () => {
+    render(<BlockchainMaintenance embedded />);
 
     await waitFor(() => {
       expect(screen.getAllByText(/0\.0012 POL/).length).toBeGreaterThan(0);
@@ -188,12 +206,8 @@ describe("BlockchainProcessMiningMaintenance Bento Grid", () => {
 
     expect(screen.getByRole("alert").textContent).toMatch(/Insufficient Polygon Amoy POL/i);
     expect(screen.getByText("Smart Drainage Phase 1")).toBeTruthy();
-    expect(screen.getByText("James Adrian Denoy")).toBeTruthy();
-    expect(screen.getByText("Maria Santos")).toBeTruthy();
-    // 2026-11-28T21:45:00Z -> 11/29/2026, 05:45 AM in Asia/Manila
     expect(screen.getAllByText(/11\/29\/2026, 05:45 AM/).length).toBeGreaterThan(0);
 
-    // Trigger Process Queue step button when pending > 0
     fireEvent.click(screen.getByRole("button", { name: /Process queue/i }));
     await waitFor(() => {
       expect(telemetryMocks.triggerAdminSealStep).toHaveBeenCalledTimes(1);
@@ -201,7 +215,7 @@ describe("BlockchainProcessMiningMaintenance Bento Grid", () => {
   });
 
   it("validates Process Mining thresholds (p90 >= median) and saves valid maintenance config", async () => {
-    render(<BlockchainProcessMiningMaintenance embedded />);
+    render(<ProcessMiningMaintenanceSection />);
 
     const medianInput = (await screen.findByLabelText(/Bottleneck Median/i)) as HTMLInputElement;
     const p90Input = screen.getByLabelText(/Bottleneck P90/i) as HTMLInputElement;
@@ -229,10 +243,11 @@ describe("BlockchainProcessMiningMaintenance Bento Grid", () => {
   });
 
   it("filters Process Mining audit log by status and search query", async () => {
-    render(<BlockchainProcessMiningMaintenance embedded />);
+    render(<ProcessMiningMaintenanceSection />);
 
     await screen.findByText("James Adrian Denoy");
     expect(screen.getByText("Maria Santos")).toBeTruthy();
+    expect(screen.getAllByText(/11\/29\/2026, 05:45 AM/).length).toBeGreaterThan(0);
 
     const statusGroup = screen.getByRole("group", { name: /Filter runs by status/i });
     const failedBtn = Array.from(statusGroup.querySelectorAll("button")).find(

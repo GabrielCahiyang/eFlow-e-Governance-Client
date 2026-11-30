@@ -128,13 +128,21 @@ export function readSealEnv(getter: (k: string) => string | undefined): SealEnvC
   const rpcUrl = (getter("PROJECT_SEAL_RPC_URL") || DEFAULT_RPC_URL).trim();
   const contractAddress = (getter("PROJECT_SEAL_CONTRACT") || DEFAULT_CONTRACT).trim();
   const codeHash = (getter("PROJECT_SEAL_CODE_HASH") || DEFAULT_CODE_HASH).trim();
-  const privateKey = (getter("PROJECT_SEAL_PRIVATE_KEY") || "").trim();
+  const privateKey = (
+    getter("PROJECT_SEAL_PRIVATE_KEY") ||
+    getter("POLYGON_PRIVATE_KEY") ||
+    ""
+  ).trim();
   const maxFeePol = (getter("PROJECT_SEAL_MAX_FEE_POL") || DEFAULT_MAX_FEE_POL).trim();
   return { mode, rpcUrl, contractAddress, codeHash, privateKey, maxFeePol };
 }
 
 export function normalizePrivateKey(raw: string): Hex | null {
-  const clean = raw.trim().replace(/^0x/i, "");
+  const clean = raw
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim()
+    .replace(/^0x/i, "");
   if (!/^[0-9a-fA-F]{64}$/.test(clean)) return null;
   return `0x${clean}` as Hex;
 }

@@ -147,6 +147,49 @@ it("renders retention policy presets, blocks purging unsealed archives, and save
   );
 });
 
+it("allows clearing and typing custom day counts without snapping back and toggles safeguards", async () => {
+  render(<ArchiveRetentionMaintenance embedded />);
+  const autoInput = (await screen.findByLabelText(/Auto-Archive After Completion/i)) as HTMLInputElement;
+  const retentionInput = screen.getByLabelText(/Sealed Archive Retention/i) as HTMLInputElement;
+  const saveBtn = screen.getByRole("button", { name: "Save Retention Policy" });
+
+  // Clearing input must stay empty (not snap back to 30 / 1825) and disable Save
+  fireEvent.change(autoInput, { target: { value: "" } });
+  expect(autoInput.value).toBe("");
+  expect(saveBtn).toBeDisabled();
+
+  fireEvent.change(retentionInput, { target: { value: "" } });
+  expect(retentionInput.value).toBe("");
+  expect(saveBtn).toBeDisabled();
+
+  // Typing custom values (45d & 730d) shows Custom badges and saves exact custom integers
+  fireEvent.change(autoInput, { target: { value: "45" } });
+  fireEvent.change(retentionInput, { target: { value: "730" } });
+  expect(autoInput.value).toBe("45");
+  expect(retentionInput.value).toBe("730");
+  expect(screen.getAllByText("Custom").length).toBeGreaterThanOrEqual(2);
+
+  // Toggle Auto-Purge switch
+  const autoPurgeSwitch = screen.getByRole("switch", {
+    name: /Enable automatic scheduled purge/i,
+  });
+  expect(autoPurgeSwitch).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(autoPurgeSwitch);
+  expect(autoPurgeSwitch).toHaveAttribute("aria-checked", "true");
+
+  expect(saveBtn).toBeEnabled();
+  fireEvent.click(saveBtn);
+  await waitFor(() =>
+    expect(mocks.savePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project_auto_archive_days: 45,
+        archive_retention_days: 730,
+        archive_retention_auto_purge: true,
+      }),
+    ),
+  );
+});
+
 it("opens dry-run purge preview, shows preserved trails, and requires exact title confirmation", async () => {
   render(<ArchiveRetentionMaintenance embedded />);
   const sealedRow = (await screen.findByText("Public Market Drainage Upgrade")).closest("tr")!;
