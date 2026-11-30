@@ -1,15 +1,19 @@
-import { AlertTriangle, CheckCircle2, Clock3, ShieldAlert, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { formatSlaCompact } from "../engine/graphValidator";
-import type { RouteSimulationResult, WorkflowOfficeOption } from "../types";
+import { WORKFLOW_PROJECT_SUBROLES, type RouteSimulationResult } from "../types";
 import { EligibleApproversPopover } from "./EligibleApproversPopover";
 
 export interface WorkflowRouteSimulatorProps {
-  offices: readonly WorkflowOfficeOption[];
   assignableRoles: ReadonlyArray<{ key: string; label: string }>;
-  officeId: string;
-  onOfficeChange: (officeId: string) => void;
   amountRaw: string;
   onAmountChange: (raw: string) => void;
   requesterRoleKey: string;
@@ -19,15 +23,12 @@ export interface WorkflowRouteSimulatorProps {
 }
 
 /**
- * Production-grade Route Simulator panel.
- * Displays compact numbered stages with scalable "N eligible" approver popovers
- * and live Separation-of-Duties (SoD) & total SLA diagnostics.
+ * LEDIPO-native Route Simulator panel.
+ * Simulates amount branches, dynamic Project/Task/Subtask sub-role escalation,
+ * LEDIPO officer counts, and Separation-of-Duties (SoD) self-approval clashes.
  */
 export function WorkflowRouteSimulator({
-  offices,
   assignableRoles,
-  officeId,
-  onOfficeChange,
   amountRaw,
   onAmountChange,
   requesterRoleKey,
@@ -42,24 +43,8 @@ export function WorkflowRouteSimulator({
     <section className="eflow-wf-sim-panel" aria-label="Route simulator">
       <div className="eflow-wf-sim-panel__controls">
         <div className="eflow-wf-sim__field">
-          <label htmlFor="wf-sim-office">Submitting Office</label>
-          <select
-            id="wf-sim-office"
-            value={officeId}
-            onChange={(e) => onOfficeChange(e.target.value)}
-          >
-            <option value="">All Offices</option>
-            {offices.map((office) => (
-              <option key={office.id} value={office.id}>
-                {office.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="eflow-wf-sim__field">
           <label htmlFor="wf-sim-amount">Request Amount (₱)</label>
-          <div style={{ width: 156 }}>
+          <div style={{ width: 164 }}>
             <MoneyInput
               id="wf-sim-amount"
               value={amountRaw}
@@ -72,18 +57,27 @@ export function WorkflowRouteSimulator({
         </div>
 
         <div className="eflow-wf-sim__field">
-          <label htmlFor="wf-sim-role">Submitting Role (SoD Check)</label>
+          <label htmlFor="wf-sim-role">Submitted By (SoD Check)</label>
           <select
             id="wf-sim-role"
             value={requesterRoleKey}
             onChange={(e) => onRequesterRoleChange(e.target.value)}
           >
-            <option value="">Standard Staff (no clash)</option>
-            {assignableRoles.map((role) => (
-              <option key={role.key} value={role.key}>
-                {role.label}
-              </option>
-            ))}
+            <option value="">Standard LEDIPO Staff (no clash)</option>
+            <optgroup label="Project & Work Sub-Roles">
+              {WORKFLOW_PROJECT_SUBROLES.filter((sr) => sr.key !== "nearest_lead").map((sr) => (
+                <option key={sr.key} value={sr.key}>
+                  {sr.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="LEDIPO Office Roles">
+              {assignableRoles.map((role) => (
+                <option key={role.key} value={role.key}>
+                  {role.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
 
@@ -131,7 +125,7 @@ export function WorkflowRouteSimulator({
             Separation of Duties leaves 0 eligible approvers on{" "}
             {simulation.sodBlockedNodeIds.length}{" "}
             {simulation.sodBlockedNodeIds.length === 1 ? "stage" : "stages"} when submitted by this
-            role. Assign a backup officer or adjust scope.
+            role. Switch to Nearest Work Lead or assign a backup officer.
           </span>
         </div>
       )}
@@ -152,7 +146,9 @@ export function WorkflowRouteSimulator({
                     ? "eflow-wf-sim-card--error"
                     : step.nodeType === "terminal_approved"
                       ? "eflow-wf-sim-card--positive"
-                      : step.nodeType === "role_step" && step.assignees.length === 0
+                      : step.nodeType === "role_step" &&
+                          !step.isDynamicSubRole &&
+                          step.assignees.length === 0
                         ? "eflow-wf-sim-card--warning"
                         : ""
                 }`}
@@ -161,7 +157,7 @@ export function WorkflowRouteSimulator({
                   type="button"
                   className="eflow-wf-sim-card__main"
                   onClick={() => onFocusNode(step.nodeId)}
-                  title={`Focus ${step.label}`}
+                  title={step.note || `Focus ${step.label}`}
                 >
                   <span className="eflow-wf-sim-num">{idx + 1}</span>
                   <span className="eflow-wf-sim-card__label">{step.label}</span>
@@ -175,14 +171,34 @@ export function WorkflowRouteSimulator({
                   )}
                 </button>
 
-                {step.nodeType === "role_step" && (
-                  <EligibleApproversPopover
-                    roleLabel={step.roleLabel || step.roleKey || "Approver"}
-                    assignees={step.assignees}
-                    approvalPolicy={step.approvalPolicy}
-                    excludedRequesterCount={step.excludedRequesterCount}
-                  />
-                )}
+                {step.nodeType === "role_step" &&
+                  (step.isDynamicSubRole ? (
+                    <span
+                      className={`eflow-wf-pill ${
+                        isSodBlocked ? "eflow-wf-pill--negative" : "eflow-wf-pill--neutral"
+                      }`}
+                      title={step.note}
+                    >
+                      {isSodBlocked ? (
+                        <>
+                          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                          SoD clash
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          {step.escalatedToLabel || step.dynamicBadge || "Dynamic"}
+                        </>
+                      )}
+                    </span>
+                  ) : (
+                    <EligibleApproversPopover
+                      roleLabel={step.roleLabel || step.roleKey || "Approver"}
+                      assignees={step.assignees}
+                      approvalPolicy={step.approvalPolicy}
+                      excludedRequesterCount={step.excludedRequesterCount}
+                    />
+                  ))}
               </div>
             </div>
           );

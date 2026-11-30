@@ -15,16 +15,22 @@ import {
 import type {
   WorkflowEdgeRecord,
   WorkflowNodeRecord,
-  WorkflowOfficeOption,
   WorkflowStaffMember,
 } from "../../src/app/features/workflows/types";
 
 const serviceMocks = vi.hoisted(() => ({
   advanceWorkflowToken: vi.fn(),
   resubmitWorkflowInstance: vi.fn(),
+  supabaseRpc: vi.fn(),
 }));
 
 const toastMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../../src/lib/supabase", () => ({
+  supabase: {
+    rpc: serviceMocks.supabaseRpc,
+  },
+}));
 
 vi.mock("../../src/app/features/workflows/services/workflowService", async (importOriginal) => {
   const actual = await importOriginal<
@@ -49,6 +55,9 @@ import {
 import { WorkflowActionBar } from "../../src/app/features/workflows/components/WorkflowActionBar";
 import { WorkflowRouteSimulator } from "../../src/app/features/workflows/components/WorkflowRouteSimulator";
 import { WorkflowTableView } from "../../src/app/features/workflows/components/WorkflowTableView";
+import { analyzeWorkflowHealth } from "../../src/app/features/workflows/engine/workflowFlowAdvisor";
+import { answerWorkflowQuestion } from "../../src/app/features/workflows/engine/workflowHelperBrain";
+import { fetchWorkflowPublishLock } from "../../src/app/features/workflows/services/workflowService";
 
 function makeNode(
   id: string,
@@ -317,18 +326,14 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(onCompleted).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces production validations: Specific Office, distinct Amount Check targets, SLA bounds, duplicates, and high-quorum warning", () => {
-    const offices: WorkflowOfficeOption[] = [
-      { id: "org-ledipo", name: "LEDIPO" },
-      { id: "org-acct", name: "City Accounting Office" },
-    ];
+  it("enforces LEDIPO production validations: distinct Amount Check targets, SLA bounds, duplicates, and high-quorum warning", () => {
     const manyAccountants: WorkflowStaffMember[] = Array.from({ length: 8 }, (_, idx) => ({
       id: `acct-${idx + 1}`,
       fullName: `Accounting Officer ${idx + 1}`,
       role: "accounting_staff",
       customRoleKey: null,
       effectiveRoleKey: "accounting_staff",
-      orgId: "org-acct",
+      orgId: "org-ledipo",
       isActive: true,
     }));
 
@@ -338,18 +343,14 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
         label: "Amount ≥ ₱50,000",
         configJson: { field: "amount", op: "gte", value: 50000 },
       }),
-      makeNode("missingOffice", "role_step", {
-        label: "Specific Office Review",
+      makeNode("badSla", "role_step", {
+        label: "Initial Verification",
         targetRoleKey: "accounting_staff",
-        scopeResolution: "specific_office",
-        specificOfficeId: null,
         slaHours: 5000, // exceeds 2,160h max
       }),
       makeNode("quorumStage", "role_step", {
         label: "Unanimous Accounting Panel",
         targetRoleKey: "accounting_staff",
-        scopeResolution: "specific_office",
-        specificOfficeId: "org-acct",
         approvalPolicy: "all_in_scope",
         slaHours: 24,
       }),
@@ -359,19 +360,18 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     const badEdges: WorkflowEdgeRecord[] = [
       makeEdge("e1", "start", "check", "approve"),
       // Both branches go to the exact same target -> gateway_same_target error
-      makeEdge("e2", "check", "missingOffice", "conditional", {
+      makeEdge("e2", "check", "badSla", "conditional", {
         conditionJson: { field: "amount", op: "gte", value: 50000 },
       }),
-      makeEdge("e3", "check", "missingOffice", "default"),
+      makeEdge("e3", "check", "badSla", "default"),
       // Duplicate transition
-      makeEdge("e4", "missingOffice", "quorumStage", "approve"),
-      makeEdge("e5", "missingOffice", "quorumStage", "approve"),
+      makeEdge("e4", "badSla", "quorumStage", "approve"),
+      makeEdge("e5", "badSla", "quorumStage", "approve"),
       makeEdge("e6", "quorumStage", "done", "approve"),
     ];
 
-    const res = validateWorkflowGraph(badNodes, badEdges, manyAccountants, {}, offices);
+    const res = validateWorkflowGraph(badNodes, badEdges, manyAccountants, {}, [], "petty_cash_request");
     expect(res.valid).toBe(false);
-    expect(res.errors.some((e) => e.code === "missing_office")).toBe(true);
     expect(res.errors.some((e) => e.code === "invalid_sla")).toBe(true);
     expect(res.errors.some((e) => e.code === "gateway_same_target")).toBe(true);
     expect(res.errors.some((e) => e.code === "duplicate_transition")).toBe(true);
@@ -419,12 +419,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(bridged.edges.some((e) => e.sourceNodeId === "head" && e.targetNodeId === "acct")).toBe(true);
   });
 
-  it("scales cleanly with 15 Accounting Officers in Route Simulator & Step Table (no name overflow + searchable popover + SoD check)", () => {
-    const offices: WorkflowOfficeOption[] = [
-      { id: "org-ledipo", name: "LEDIPO" },
-      { id: "org-acct", name: "City Accounting Office" },
-    ];
-    const officeNameMap = { "org-ledipo": "LEDIPO", "org-acct": "City Accounting Office" };
+  it("scales cleanly with 15 LEDIPO Accounting Officers in Route Simulator & Step Table (no multi-office chrome + searchable popover + SoD check)", () => {
     const largeStaff: WorkflowStaffMember[] = [
       SAMPLE_STAFF[0], // 1 Head in LEDIPO
       ...Array.from({ length: 15 }, (_, idx) => ({
@@ -433,7 +428,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
         role: "accounting_staff",
         customRoleKey: null,
         effectiveRoleKey: "accounting_staff",
-        orgId: "org-acct",
+        orgId: "org-ledipo",
         isActive: true,
       })),
     ];
@@ -443,14 +438,11 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       makeNode("head", "role_step", {
         label: "Office Head Approval",
         targetRoleKey: "head",
-        scopeResolution: "same_office_as_requester",
         slaHours: 24,
       }),
       makeNode("acct", "role_step", {
         label: "Accounting Verification",
         targetRoleKey: "accounting_staff",
-        scopeResolution: "specific_office",
-        specificOfficeId: "org-acct",
         slaHours: 24,
       }),
       makeNode("done", "terminal_approved", { label: "Final Approval" }),
@@ -464,10 +456,9 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     // Simulate as Head (triggers SoD block on Office Head Approval since only 1 Head exists in LEDIPO)
     const sim = simulateWorkflowRoute(nodes, edges, largeStaff, {
       amount: 65000,
-      officeId: "org-ledipo",
+      officeId: null,
       requesterRoleKey: "head",
       roleLabels: { head: "Head", accounting_staff: "Accounting Staff" },
-      officeNameMap,
     });
     expect(sim.totalSlaHours).toBe(48);
     expect(sim.sodBlockedNodeIds).toEqual(["head"]);
@@ -475,13 +466,10 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
 
     render(
       <WorkflowRouteSimulator
-        offices={offices}
         assignableRoles={[
           { key: "head", label: "Head" },
           { key: "accounting_staff", label: "Accounting Staff" },
         ]}
-        officeId="org-ledipo"
-        onOfficeChange={vi.fn()}
         amountRaw="65000"
         onAmountChange={vi.fn()}
         requesterRoleKey="head"
@@ -491,6 +479,8 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       />,
     );
 
+    // Must NOT render Submitting Office dropdown (LEDIPO-only)
+    expect(screen.queryByLabelText(/Submitting Office/i)).toBeNull();
     // Must render compact "15 eligible" button — NOT raw comma-separated list of 15 officers
     expect(screen.queryByText(/Accounting Officer 01, Accounting Officer 02/)).toBeNull();
     expect(screen.getByText(/0 eligible \(SoD\)/i)).toBeTruthy();
@@ -503,7 +493,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(screen.getByText("Accounting Officer 14")).toBeTruthy();
     expect(screen.queryByText("Accounting Officer 01")).toBeNull();
 
-    // Table view also updates inline role cleanly
+    // Table view also updates inline role cleanly with zero multi-office selector
     cleanup();
     const onUpdateNode = vi.fn();
     render(
@@ -511,8 +501,6 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
         nodes={nodes}
         edges={edges}
         staff={largeStaff}
-        offices={offices}
-        officeNameMap={officeNameMap}
         assignableRoles={[
           { key: "head", label: "Head" },
           { key: "accounting_staff", label: "Accounting Staff" },
@@ -531,10 +519,196 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       />,
     );
 
+    expect(screen.queryByLabelText(/Approver scope/i)).toBeNull();
     expect(screen.getByRole("button", { name: /15 eligible/i })).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Approval policy for Accounting Verification/i), {
       target: { value: "all_in_scope" },
     });
     expect(onUpdateNode).toHaveBeenCalledWith("acct", { approvalPolicy: "all_in_scope" });
+  });
+
+  it("maps Strict Active-Project Publish Lock payload cleanly for blocked and clear states", async () => {
+    serviceMocks.supabaseRpc.mockResolvedValueOnce({
+      data: {
+        can_publish: false,
+        active_project_count: 2,
+        active_projects: [
+          { id: "p1", title: "Public Market Upgrade", status: "active", org_name: "LEDIPO" },
+          { id: "p2", title: "Drainage Phase 2", status: "planning", org_name: "Engineering" },
+        ],
+        open_instance_count: 1,
+        open_instances: [
+          { id: "i1", entity_title: "CA-2026-01", status: "in_progress", workflow_name: "Cash Advance" },
+        ],
+      },
+      error: null,
+    });
+
+    const locked = await fetchWorkflowPublishLock();
+    expect(locked.canPublish).toBe(false);
+    expect(locked.activeProjectCount).toBe(2);
+    expect(locked.activeProjects.map((p) => p.title)).toEqual([
+      "Public Market Upgrade",
+      "Drainage Phase 2",
+    ]);
+    expect(locked.openInstanceCount).toBe(1);
+
+    serviceMocks.supabaseRpc.mockResolvedValueOnce({
+      data: {
+        can_publish: true,
+        active_project_count: 0,
+        active_projects: [],
+        open_instance_count: 0,
+        open_instances: [],
+      },
+      error: null,
+    });
+
+    const unlocked = await fetchWorkflowPublishLock();
+    expect(unlocked.canPublish).toBe(true);
+    expect(unlocked.activeProjectCount).toBe(0);
+    expect(unlocked.openInstanceCount).toBe(0);
+  });
+
+  it("supports dynamic Project/Task/Subtask/Nearest Lead sub-roles without false unstaffed warnings and simulates SoD auto-climb", () => {
+    const nodes = [
+      makeNode("start", "start", { label: "Subtask Submitted" }),
+      makeNode("near", "role_step", {
+        label: "Nearest Work Lead Review",
+        targetRoleKey: "nearest_lead",
+        slaHours: 24,
+      }),
+      makeNode("pl", "role_step", {
+        label: "Project Lead Sign-off",
+        targetRoleKey: "project_lead",
+        slaHours: 24,
+      }),
+      makeNode("done", "terminal_approved", {
+        label: "Subtask Verified",
+        actionHook: "approve_subtask_output",
+      }),
+    ];
+    const edges = [
+      makeEdge("e1", "start", "near", "approve"),
+      makeEdge("e2", "near", "pl", "approve"),
+      makeEdge("e3", "pl", "done", "approve"),
+      makeEdge("e4", "near", "start", "return_for_revision"),
+    ];
+
+    const check = validateWorkflowGraph(nodes, edges, SAMPLE_STAFF, {}, [], "subtask_submission");
+    expect(check.valid).toBe(true);
+    expect(check.warnings.some((w) => w.code === "unstaffed_role")).toBe(false);
+
+    // If Task Lead submits, Nearest Work Lead auto-climbs to Project Lead (no SoD block)
+    const simTaskLead = simulateWorkflowRoute(nodes, edges, SAMPLE_STAFF, {
+      amount: 0,
+      officeId: null,
+      requesterRoleKey: "task_lead",
+    });
+    expect(simTaskLead.sodBlockedNodeIds).toEqual([]);
+    expect(simTaskLead.steps.find((s) => s.nodeId === "near")?.escalatedToLabel).toMatch(
+      /Project Lead/i,
+    );
+
+    // If Project Lead submits, Project Lead stage flags SoD clash while Nearest Lead climbs to Office Head
+    const simProjectLead = simulateWorkflowRoute(nodes, edges, SAMPLE_STAFF, {
+      amount: 0,
+      officeId: null,
+      requesterRoleKey: "project_lead",
+    });
+    expect(simProjectLead.steps.find((s) => s.nodeId === "near")?.escalatedToLabel).toMatch(
+      /Office Head/i,
+    );
+    expect(simProjectLead.sodBlockedNodeIds).toEqual(["pl"]);
+  });
+
+  it("detects useless blocks, inverted hierarchy, missing Accounting SoD, and answers live Helper Q&A", () => {
+    const weirdNodes = [
+      makeNode("start", "start", { label: "Subtask Submitted" }),
+      makeNode("gw", "condition_gateway", {
+        label: "Pointless Peso Check",
+        configJson: { field: "amount", op: "gte", value: 50000 },
+      }),
+      makeNode("head1", "role_step", {
+        label: "Office Head Review",
+        targetRoleKey: "head",
+      }),
+      makeNode("head2", "role_step", {
+        label: "Second Head Check",
+        targetRoleKey: "head",
+      }),
+      makeNode("pl", "role_step", {
+        label: "Project Lead Review",
+        targetRoleKey: "project_lead",
+        approvalPolicy: "all_in_scope",
+      }),
+      makeNode("done", "terminal_approved", { label: "Completed" }),
+    ];
+    const weirdEdges = [
+      makeEdge("e1", "start", "gw", "approve"),
+      makeEdge("e2", "gw", "head1", "conditional", {
+        conditionJson: { field: "amount", op: "gte", value: 50000 },
+      }),
+      makeEdge("e3", "gw", "pl", "default"),
+      makeEdge("e4", "head1", "head2", "approve"),
+      makeEdge("e5", "head2", "pl", "approve"),
+      makeEdge("e6", "pl", "done", "approve"),
+    ];
+
+    const validation = validateWorkflowGraph(
+      weirdNodes,
+      weirdEdges,
+      SAMPLE_STAFF,
+      { head: "Office Head", project_lead: "Project Lead" },
+      [],
+      "subtask_submission",
+    );
+    const report = analyzeWorkflowHealth({
+      nodes: weirdNodes,
+      edges: weirdEdges,
+      staff: SAMPLE_STAFF,
+      entityType: "subtask_submission",
+      roleLabels: { head: "Office Head", project_lead: "Project Lead" },
+      validation,
+    });
+
+    expect(report.verdict).toBe("issues_found");
+    expect(report.findings.some((f) => f.id.startsWith("dup-role-"))).toBe(true);
+    expect(report.findings.some((f) => f.id.startsWith("useless-gw-"))).toBe(true);
+    expect(report.findings.some((f) => f.id.startsWith("inverted-order-"))).toBe(true);
+    expect(report.findings.some((f) => f.id === "missing-return-loop")).toBe(true);
+    expect(report.findings.some((f) => f.id.startsWith("quorum-subrole-"))).toBe(true);
+
+    // Helper Q&A reads live publish lock and live Flow Audit findings
+    const lockReply = answerWorkflowQuestion("Why can't I publish right now?", {
+      blueprintName: "Subtask Output Review",
+      entityType: "subtask_submission",
+      isDraft: true,
+      nodes: weirdNodes,
+      edges: weirdEdges,
+      validation,
+      health: report,
+      publishLock: {
+        canPublish: false,
+        activeProjectCount: 1,
+        activeProjects: [{ id: "p1", title: "LEDIPO Q4 Trade Fair", status: "active", orgName: "LEDIPO" }],
+        openInstanceCount: 0,
+        openInstances: [],
+      },
+    });
+    expect(lockReply.bullets?.some((b) => b.includes("LEDIPO Q4 Trade Fair"))).toBe(true);
+
+    const weirdReply = answerWorkflowQuestion("Is my flow weird or missing anything?", {
+      blueprintName: "Subtask Output Review",
+      entityType: "subtask_submission",
+      isDraft: true,
+      nodes: weirdNodes,
+      edges: weirdEdges,
+      validation,
+      health: report,
+      publishLock: null,
+    });
+    expect(weirdReply.title).toMatch(/Flow Audit/i);
+    expect(weirdReply.actions?.some((a) => a.kind === "open_audit")).toBe(true);
   });
 });

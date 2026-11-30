@@ -1,6 +1,6 @@
 import "../workflows.css";
 import "@xyflow/react/dist/style.css";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -22,20 +22,22 @@ import {
   ChevronDown,
   Copy,
   GitBranch,
-  Hand,
+  GripVertical,
   HelpCircle,
   LayoutGrid,
+  Lock,
   Map as MapIcon,
   Maximize2,
   Minus,
   MoreHorizontal,
-  MousePointer2,
   Pencil,
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
   Send,
+  Sparkles,
   Table2,
   Trash2,
   Undo2,
@@ -70,8 +72,8 @@ import {
   WORKFLOW_SLA_MAX_HOURS,
   WORKFLOW_SLA_MIN_HOURS,
   autoLayoutWorkflowNodes,
-  formatScopeLabel,
   formatSlaCompact,
+  getTopologicalFlowOrder,
   getValidReturnTargets,
   insertNodeOnEdge,
   removeNodeWithBridge,
@@ -80,6 +82,10 @@ import {
   validateWorkflowGraph,
 } from "../engine/graphValidator";
 import {
+  analyzeWorkflowHealth,
+  type WorkflowAdvisorQuickFix,
+} from "../engine/workflowFlowAdvisor";
+import {
   BUILTIN_WORKFLOW_KEYS,
   cloneWorkflowToDraft,
   createWorkflowBlueprint,
@@ -87,6 +93,7 @@ import {
   discardDraftWorkflowVersion,
   duplicateWorkflowBlueprint,
   fetchWorkflowBlueprints,
+  fetchWorkflowPublishLock,
   fetchWorkflowStaffAndOffices,
   fetchWorkflowVersionGraph,
   publishWorkflowVersion,
@@ -96,6 +103,9 @@ import {
 import {
   WORKFLOW_ACTION_HOOK_OPTIONS,
   WORKFLOW_ENTITY_TYPE_OPTIONS,
+  WORKFLOW_PROJECT_SUBROLES,
+  getProjectSubRoleMeta,
+  isProjectSubRoleKey,
   type GraphValidationIssue,
   type WorkflowApprovalPolicy,
   type WorkflowBlueprint,
@@ -104,15 +114,19 @@ import {
   type WorkflowLayoutDirection,
   type WorkflowNodeRecord,
   type WorkflowNodeType,
-  type WorkflowOfficeOption,
-  type WorkflowScopeResolution,
+  type WorkflowPublishLockStatus,
   type WorkflowStaffMember,
   type WorkflowVersionSummary,
 } from "../types";
 import { EligibleApproversList } from "./EligibleApproversPopover";
 import { WORKFLOW_NODE_TYPES, type WorkflowCanvasNodeData } from "./WorkflowCanvasNodes";
 import { WorkflowRouteSimulator } from "./WorkflowRouteSimulator";
-import { WORKFLOW_EDGE_TYPES, type WorkflowTransitionEdgeData } from "./WorkflowStepEdge";
+import {
+  WORKFLOW_EDGE_TYPES,
+  type WorkflowNodeRect,
+  type WorkflowTransitionEdgeData,
+} from "./WorkflowStepEdge";
+import { WorkflowStudioHelper, type HelperTabId } from "./WorkflowStudioHelper";
 import { WorkflowTableView } from "./WorkflowTableView";
 
 interface GraphSnapshot {
@@ -181,17 +195,14 @@ export function WorkflowFlowBuilder() {
   const [edges, setEdges] = useState<WorkflowEdgeRecord[]>([]);
   const [direction, setDirection] = useState<WorkflowLayoutDirection>("TB");
   const [staff, setStaff] = useState<WorkflowStaffMember[]>([]);
-  const [offices, setOffices] = useState<WorkflowOfficeOption[]>([]);
   const [rolePermissionRows, setRolePermissionRows] = useState<RolePermissionRow[]>([]);
 
   // Undo/Redo history stack (in-memory, up to 30 snapshots)
   const [undoStack, setUndoStack] = useState<GraphSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<GraphSnapshot[]>([]);
 
-  // View & canvas controls
+  // View & canvas controls (always-on drag blocks + pan empty canvas)
   const [viewMode, setViewMode] = useState<"canvas" | "table">("canvas");
-  const [toolMode, setToolMode] = useState<"select" | "pan">("select");
-  const [spacePanning, setSpacePanning] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [loading, setLoading] = useState(true);
@@ -200,18 +211,18 @@ export function WorkflowFlowBuilder() {
   >(null);
   const [dirty, setDirty] = useState(false);
 
-  // Selection & menus
+  // Selection, menus & Interactive Helper
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [flowMenuOpen, setFlowMenuOpen] = useState(false);
   const [validationOpen, setValidationOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helperOpen, setHelperOpen] = useState(false);
+  const [helperTab, setHelperTab] = useState<HelperTabId>("audit");
 
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const flowMenuRef = useRef<HTMLDivElement | null>(null);
   const validationRef = useRef<HTMLDivElement | null>(null);
-  const shortcutsRef = useRef<HTMLDivElement | null>(null);
 
   const rfInstanceRef = useRef<ReactFlowInstance<
     Node<WorkflowCanvasNodeData>,
@@ -227,10 +238,9 @@ export function WorkflowFlowBuilder() {
   const slaInputRef = useRef<HTMLInputElement | null>(null);
   const slaTipTimerRef = useRef<number | null>(null);
 
-  // Route simulator state
+  // Route simulator state (LEDIPO-only)
   const [simOpen, setSimOpen] = useState(false);
   const [simAmountRaw, setSimAmountRaw] = useState("65000");
-  const [simOfficeId, setSimOfficeId] = useState("");
   const [simRequesterRole, setSimRequesterRole] = useState("");
 
   // Inline "+ New role" modal
@@ -253,8 +263,25 @@ export function WorkflowFlowBuilder() {
   const [duplicateName, setDuplicateName] = useState("");
 
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishLock, setPublishLock] = useState<WorkflowPublishLockStatus | null>(null);
+  const [publishLockChecking, setPublishLockChecking] = useState(false);
+  const [publishLockExpanded, setPublishLockExpanded] = useState(false);
 
   const isDraft = versionMeta?.status === "draft";
+  const publishBlockedByActiveWork = Boolean(publishLock && !publishLock.canPublish);
+
+  const refreshPublishLock = useCallback(async () => {
+    setPublishLockChecking(true);
+    try {
+      const status = await fetchWorkflowPublishLock();
+      setPublishLock(status);
+      return status;
+    } catch {
+      return null;
+    } finally {
+      setPublishLockChecking(false);
+    }
+  }, []);
 
   const assignableRoles = useMemo(
     () => roleCatalog.filter((role) => role.key !== "admin" && !role.isLocked),
@@ -263,15 +290,10 @@ export function WorkflowFlowBuilder() {
 
   const roleLabelMap = useMemo(() => {
     const map: Record<string, string> = {};
+    for (const sr of WORKFLOW_PROJECT_SUBROLES) map[sr.key] = sr.label;
     for (const role of roleCatalog) map[role.key] = role.label;
     return map;
   }, [roleCatalog]);
-
-  const officeNameMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const office of offices) map[office.id] = office.name;
-    return map;
-  }, [offices]);
 
   const scheduleFitView = useCallback((duration = 200) => {
     if (typeof window === "undefined") return;
@@ -347,16 +369,14 @@ export function WorkflowFlowBuilder() {
     async (preferBlueprintId?: string, preferVersionId?: string) => {
       setLoading(true);
       try {
-        const [bps, directory] = await Promise.all([
+        const [bps, directory, lockStatus] = await Promise.all([
           fetchWorkflowBlueprints(),
           fetchWorkflowStaffAndOffices(),
+          fetchWorkflowPublishLock().catch(() => null),
         ]);
         setBlueprints(bps);
         setStaff(directory.staff);
-        setOffices(directory.offices);
-        if (!simOfficeId && directory.offices[0]) {
-          setSimOfficeId(directory.offices[0].id);
-        }
+        if (lockStatus) setPublishLock(lockStatus);
 
         const targetBp =
           bps.find((item) => item.id === (preferBlueprintId || selectedBlueprintId)) || bps[0];
@@ -387,7 +407,7 @@ export function WorkflowFlowBuilder() {
         setLoading(false);
       }
     },
-    [loadGraph, selectedBlueprintId, simOfficeId, toast],
+    [loadGraph, selectedBlueprintId, toast],
   );
 
   useEffect(() => {
@@ -407,7 +427,7 @@ export function WorkflowFlowBuilder() {
 
   // Close popovers on outside click
   useEffect(() => {
-    if (!addMenuOpen && !flowMenuOpen && !validationOpen && !shortcutsOpen) return;
+    if (!addMenuOpen && !flowMenuOpen && !validationOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as globalThis.Node;
       if (addMenuOpen && addMenuRef.current && !addMenuRef.current.contains(target)) {
@@ -419,13 +439,10 @@ export function WorkflowFlowBuilder() {
       if (validationOpen && validationRef.current && !validationRef.current.contains(target)) {
         setValidationOpen(false);
       }
-      if (shortcutsOpen && shortcutsRef.current && !shortcutsRef.current.contains(target)) {
-        setShortcutsOpen(false);
-      }
     };
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [addMenuOpen, flowMenuOpen, validationOpen, shortcutsOpen]);
+  }, [addMenuOpen, flowMenuOpen, validationOpen]);
 
   useEffect(
     () => () => {
@@ -466,8 +483,29 @@ export function WorkflowFlowBuilder() {
   }, [selectedNode?.id, selectedNode?.slaHours]);
 
   const validation = useMemo(
-    () => validateWorkflowGraph(nodes, edges, staff, roleLabelMap, offices),
-    [nodes, edges, staff, roleLabelMap, offices],
+    () =>
+      validateWorkflowGraph(
+        nodes,
+        edges,
+        staff,
+        roleLabelMap,
+        [],
+        selectedBlueprint?.entityType,
+      ),
+    [nodes, edges, staff, roleLabelMap, selectedBlueprint?.entityType],
+  );
+
+  const healthReport = useMemo(
+    () =>
+      analyzeWorkflowHealth({
+        nodes,
+        edges,
+        staff,
+        entityType: selectedBlueprint?.entityType,
+        roleLabels: roleLabelMap,
+        validation,
+      }),
+    [nodes, edges, staff, selectedBlueprint?.entityType, roleLabelMap, validation],
   );
 
   const errorsByNodeId = useMemo(() => {
@@ -502,12 +540,11 @@ export function WorkflowFlowBuilder() {
     const parsedAmount = Number(simAmountRaw);
     return simulateWorkflowRoute(nodes, edges, staff, {
       amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
-      officeId: simOfficeId || null,
+      officeId: null,
       requesterRoleKey: simRequesterRole || null,
       roleLabels: roleLabelMap,
-      officeNameMap,
     });
-  }, [simOpen, simAmountRaw, simOfficeId, simRequesterRole, nodes, edges, staff, roleLabelMap, officeNameMap]);
+  }, [simOpen, simAmountRaw, simRequesterRole, nodes, edges, staff, roleLabelMap]);
 
   const incomingCountMap = useMemo(() => {
     const counts = new Map<string, number>();
@@ -668,14 +705,30 @@ export function WorkflowFlowBuilder() {
         }
       }
 
-      // Terminal or fallback add: attach cleanly from selected stage (if non-terminal) or rightmost stage
+      // Terminal or fallback add: attach cleanly from selected non-terminal stage,
+      // any dangling leaf stage (no outgoing forward edge), or last topological approval stage
+      const forwardOutIds = new Set(
+        edges
+          .filter((e) => e.edgeType !== "return_for_revision" && e.edgeType !== "reject")
+          .map((e) => e.sourceNodeId),
+      );
+      const ordered = getTopologicalFlowOrder(nodes, edges);
+      const danglingLeaf = [...ordered]
+        .reverse()
+        .find(
+          (n) =>
+            n.nodeType !== "terminal_approved" &&
+            n.nodeType !== "terminal_rejected" &&
+            !forwardOutIds.has(n.id),
+        );
+      const lastApproval = [...ordered].reverse().find((n) => n.nodeType === "role_step");
+
       const anchor =
         (selectedNode &&
         selectedNode.nodeType !== "terminal_approved" &&
         selectedNode.nodeType !== "terminal_rejected"
           ? selectedNode
-          : nodes.find((n) => n.nodeType === "role_step") || nodes.find((n) => n.nodeType === "start")) ||
-        null;
+          : danglingLeaf || lastApproval || nodes.find((n) => n.nodeType === "start")) || null;
 
       const newNode = buildNewNode(nodeType);
       const nextNodes = [...nodes, newNode];
@@ -713,6 +766,49 @@ export function WorkflowFlowBuilder() {
       commitGraph,
       scheduleFitView,
     ],
+  );
+
+  // Drag-and-drop directly from "+ Add Stage" tray onto any exact spot on the canvas
+  const handleCanvasDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!isDraft) return;
+      if (event.dataTransfer.types.includes("application/eflow-stage-type")) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }
+    },
+    [isDraft],
+  );
+
+  const handleCanvasDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!isDraft) return;
+      const rawType = event.dataTransfer.getData("application/eflow-stage-type");
+      if (
+        rawType !== "role_step" &&
+        rawType !== "condition_gateway" &&
+        rawType !== "terminal_approved" &&
+        rawType !== "terminal_rejected"
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setAddMenuOpen(false);
+      const instance = rfInstanceRef.current;
+      const flowPos = instance
+        ? instance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        : { x: 240, y: 180 };
+      const newNode = buildNewNode(
+        rawType,
+        Math.round(flowPos.x - WORKFLOW_NODE_WIDTH / 2),
+        Math.round(flowPos.y - WORKFLOW_NODE_HEIGHT / 2),
+      );
+      commitGraph([...nodes, newNode], edges, direction);
+      setSelectedNodeId(newNode.id);
+      setSelectedEdgeId(null);
+      toast(`Dropped "${newNode.label}" — drag from a dot to connect it.`, "info");
+    },
+    [isDraft, buildNewNode, commitGraph, nodes, edges, direction, toast],
   );
 
   const handleDuplicateNode = useCallback(
@@ -803,7 +899,6 @@ export function WorkflowFlowBuilder() {
         setAddMenuOpen(false);
         setFlowMenuOpen(false);
         setValidationOpen(false);
-        setShortcutsOpen(false);
         if (!newFlowOpen && !renameOpen && !duplicateOpen && !publishModalOpen) {
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
@@ -834,12 +929,6 @@ export function WorkflowFlowBuilder() {
         return;
       }
 
-      if (event.key === " " && viewMode === "canvas") {
-        event.preventDefault();
-        setSpacePanning(true);
-        return;
-      }
-
       if (event.key === "0" && viewMode === "canvas") {
         event.preventDefault();
         scheduleFitView(200);
@@ -860,15 +949,9 @@ export function WorkflowFlowBuilder() {
       }
     };
 
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === " ") setSpacePanning(false);
-    };
-
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
     };
   }, [
     isDraft,
@@ -896,9 +979,11 @@ export function WorkflowFlowBuilder() {
     }
 
     return nodes.map((node) => {
+      const isSubRole = node.nodeType === "role_step" && isProjectSubRoleKey(node.targetRoleKey);
+      const subMeta = isSubRole ? getProjectSubRoleMeta(node.targetRoleKey) : null;
       const staffCount =
-        node.nodeType === "role_step"
-          ? resolveStaffForNode(node, staff, simOpen ? simOfficeId || null : null).length
+        node.nodeType === "role_step" && !isSubRole
+          ? resolveStaffForNode(node, staff, null).length
           : undefined;
       const cond = node.nodeType === "condition_gateway" ? getConditionAmount(node) : null;
       const nodeErrors = errorsByNodeId.get(node.id) ?? [];
@@ -913,14 +998,16 @@ export function WorkflowFlowBuilder() {
         initialHeight: WORKFLOW_NODE_HEIGHT,
         measured: nodeDimensions[node.id],
         selected: node.id === selectedNodeId,
-        draggable: isDraft && toolMode === "select" && !spacePanning,
+        draggable: isDraft,
         data: {
           label: node.label,
           nodeType: node.nodeType,
-          roleLabel: node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : undefined,
+          roleLabel:
+            subMeta?.label ||
+            (node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : undefined),
+          isDynamicSubRole: isSubRole,
+          dynamicBadge: subMeta?.shortBadge,
           staffCount,
-          scopeLabel: formatScopeLabel(node, officeNameMap),
-          showScopeBadge: node.scopeResolution !== "same_office_as_requester",
           approvalPolicy: node.approvalPolicy,
           slaLabel: formatSlaCompact(node.slaHours),
           joinPolicy: node.joinPolicy,
@@ -946,14 +1033,9 @@ export function WorkflowFlowBuilder() {
     nodes,
     nodeDimensions,
     staff,
-    simOpen,
-    simOfficeId,
     selectedNodeId,
     isDraft,
-    toolMode,
-    spacePanning,
     roleLabelMap,
-    officeNameMap,
     incomingCountMap,
     direction,
     simulation,
@@ -966,12 +1048,52 @@ export function WorkflowFlowBuilder() {
 
   const rfEdges = useMemo<Edge<WorkflowTransitionEdgeData>[]>(() => {
     const hitEdges = simulation ? new Set(simulation.visitedEdgeIds) : null;
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const nodeRects: WorkflowNodeRect[] = nodes.map((n) => ({
+      id: n.id,
+      x: n.positionX,
+      y: n.positionY,
+      w: nodeDimensions[n.id]?.width ?? WORKFLOW_NODE_WIDTH,
+      h: nodeDimensions[n.id]?.height ?? WORKFLOW_NODE_HEIGHT,
+    }));
+    const minNodeX =
+      nodeRects.length > 0 ? Math.min(...nodeRects.map((r) => r.x)) : 0;
+    const minNodeY =
+      nodeRects.length > 0 ? Math.min(...nodeRects.map((r) => r.y)) : 0;
+
+    // Assign stable outer-corridor lane indices for Return-for-Revision ("Send back") arrows
+    const returnEdgesSorted = edges
+      .filter((e) => e.edgeType === "return_for_revision")
+      .sort((a, b) => {
+        const na = nodeById.get(a.sourceNodeId);
+        const nb = nodeById.get(b.sourceNodeId);
+        return direction === "TB"
+          ? (na?.positionY ?? 0) - (nb?.positionY ?? 0)
+          : (na?.positionX ?? 0) - (nb?.positionX ?? 0);
+      });
+    const returnLaneById = new Map<string, number>();
+    returnEdgesSorted.forEach((e, idx) => returnLaneById.set(e.id, idx));
+
+    // Group forward sibling edges sharing the same source handle so pills separate cleanly
+    const forwardBySource = new Map<string, string[]>();
+    for (const edge of edges) {
+      if (edge.edgeType === "return_for_revision") continue;
+      const list = forwardBySource.get(edge.sourceNodeId) ?? [];
+      list.push(edge.id);
+      forwardBySource.set(edge.sourceNodeId, list);
+    }
+
     return edges.map((edge) => {
       const isReturn = edge.edgeType === "return_for_revision";
       const isReject = edge.edgeType === "reject";
       const isSimHit = hitEdges ? hitEdges.has(edge.id) : false;
       const isSimDim = Boolean(hitEdges && !isSimHit);
       const hasError = errorEdgeIds.has(edge.id);
+      const srcNode = nodeById.get(edge.sourceNodeId);
+      const tgtNode = nodeById.get(edge.targetNodeId);
+      const siblings = forwardBySource.get(edge.sourceNodeId) ?? [edge.id];
+      const siblingIndex = Math.max(0, siblings.indexOf(edge.id));
+
       const stroke = hasError
         ? "var(--eflow-negative-text)"
         : isSimHit
@@ -988,6 +1110,11 @@ export function WorkflowFlowBuilder() {
         id: edge.id,
         source: edge.sourceNodeId,
         target: edge.targetNodeId,
+        sourceHandle: isReturn && srcNode?.nodeType === "role_step" ? "return-source" : undefined,
+        targetHandle:
+          isReturn && (tgtNode?.nodeType === "start" || tgtNode?.nodeType === "role_step")
+            ? "return-target"
+            : undefined,
         type: "workflowTransition",
         selected: edge.id === selectedEdgeId,
         animated: isSimHit || isReturn,
@@ -996,19 +1123,38 @@ export function WorkflowFlowBuilder() {
           edgeType: edge.edgeType,
           label: edge.label || "",
           editable: isDraft,
+          direction,
+          returnCorridorX: minNodeX,
+          returnCorridorY: minNodeY,
+          returnLaneIndex: returnLaneById.get(edge.id) ?? 0,
+          siblingIndex,
+          siblingTotal: siblings.length,
+          nodeRects,
           simHit: isSimHit,
           simDim: isSimDim,
           hasError,
           onSelectEdge: (edgeId) => {
             setSelectedEdgeId(edgeId);
             setSelectedNodeId(null);
+            setHelperOpen(false);
           },
           onInsertOnEdge: isDraft ? handleInsertOnEdge : undefined,
           onDeleteEdge: isDraft ? handleDeleteEdge : undefined,
         },
       };
     });
-  }, [edges, selectedEdgeId, simulation, errorEdgeIds, isDraft, handleInsertOnEdge, handleDeleteEdge]);
+  }, [
+    edges,
+    nodes,
+    nodeDimensions,
+    direction,
+    selectedEdgeId,
+    simulation,
+    errorEdgeIds,
+    isDraft,
+    handleInsertOnEdge,
+    handleDeleteEdge,
+  ]);
 
   // Node/Edge mutations (with Undo history)
   const updateNodeById = useCallback(
@@ -1173,10 +1319,23 @@ export function WorkflowFlowBuilder() {
     }
   };
 
+  const handleOpenPublishModal = async () => {
+    const freshLock = await refreshPublishLock();
+    if (freshLock && !freshLock.canPublish) {
+      setPublishLockExpanded(true);
+    }
+    setPublishModalOpen(true);
+  };
+
   const handleExecutePublish = async () => {
     if (!isDraft || !selectedVersionId || busyAction) return;
     if (!validation.valid) {
       toast(validation.errors[0]?.message || "Fix flow errors before publishing.", "error");
+      return;
+    }
+    const freshLock = await refreshPublishLock();
+    if (freshLock && !freshLock.canPublish) {
+      toast("Publish is locked while active projects or open approvals exist.", "error");
       return;
     }
 
@@ -1196,6 +1355,7 @@ export function WorkflowFlowBuilder() {
       toast("Approval flow published for new submissions.", "success");
     } catch (error) {
       toast(readableUiError(error, "Could not publish approval flow.", "write"), "error");
+      void refreshPublishLock();
     } finally {
       setBusyAction(null);
     }
@@ -1510,7 +1670,99 @@ export function WorkflowFlowBuilder() {
     [nodes],
   );
 
+  const handleApplyQuickFix = useCallback(
+    (fix: WorkflowAdvisorQuickFix) => {
+      if (!isDraft) {
+        toast("Open or create a Draft version to apply optimizations.", "info");
+        return;
+      }
+
+      if (fix.type === "remove_node") {
+        handleDeleteNode(fix.nodeId);
+        return;
+      }
+
+      if (fix.type === "switch_any_one") {
+        updateNodeById(fix.nodeId, { approvalPolicy: "any_one" });
+        toast('Switched stage policy to "Any 1 Approver".', "success");
+        return;
+      }
+
+      if (fix.type === "add_return_loop") {
+        const startNode = nodes.find((n) => n.nodeType === "start");
+        if (!startNode) return;
+        setSingleTransitionTarget(fix.nodeId, "return_for_revision", startNode.id, "Send back");
+        toast('Added "Send back" revision path to Submission.', "success");
+        return;
+      }
+
+      if (fix.type === "apply_default_sla") {
+        const targetIds = new Set(fix.nodeIds);
+        const nextNodes = nodes.map((n) =>
+          targetIds.has(n.id) ? { ...n, slaHours: fix.hours } : n,
+        );
+        commitGraph(nextNodes, edges, direction);
+        toast(`Applied ${fix.hours}h Target SLA to ${fix.nodeIds.length} stage(s).`, "success");
+        return;
+      }
+
+      if (fix.type === "add_accounting_stage") {
+        const accNode: WorkflowNodeRecord = {
+          ...buildNewNode("role_step"),
+          label: "Accounting Verification",
+          targetRoleKey: "accounting_staff",
+          scopeResolution: "same_office_as_requester",
+          specificOfficeId: null,
+          approvalPolicy: "any_one",
+          slaHours: 24,
+        };
+        const approvedNode = nodes.find((n) => n.nodeType === "terminal_approved");
+        const incomingToApproved = approvedNode
+          ? edges.find(
+              (e) =>
+                e.targetNodeId === approvedNode.id &&
+                e.edgeType !== "return_for_revision" &&
+                e.edgeType !== "reject",
+            )
+          : null;
+        if (incomingToApproved) {
+          const spliced = insertNodeOnEdge(nodes, edges, incomingToApproved.id, accNode);
+          const arranged = autoLayoutWorkflowNodes(spliced.nodes, spliced.edges, direction);
+          commitGraph(arranged, spliced.edges, direction);
+        } else {
+          const nextNodes = [...nodes, accNode];
+          const arranged = autoLayoutWorkflowNodes(nextNodes, edges, direction);
+          commitGraph(arranged, edges, direction);
+        }
+        setSelectedNodeId(accNode.id);
+        setSelectedEdgeId(null);
+        scheduleFitView(220);
+        toast('Added independent "Accounting Verification" stage.', "success");
+        return;
+      }
+
+      if (fix.type === "set_recommended_hook") {
+        updateNodeById(fix.nodeId, { actionHook: fix.hook });
+        toast("Connected automatic system action on Final Approval.", "success");
+      }
+    },
+    [
+      isDraft,
+      toast,
+      handleDeleteNode,
+      updateNodeById,
+      nodes,
+      setSingleTransitionTarget,
+      commitGraph,
+      edges,
+      direction,
+      buildNewNode,
+      scheduleFitView,
+    ],
+  );
+
   const inspectorOpen = Boolean(selectedNode || selectedEdge);
+  const sidePanelOpen = helperOpen || inspectorOpen;
 
   // Derived inspector routing data
   const inspectorForwardTargets = useMemo(() => {
@@ -1530,13 +1782,16 @@ export function WorkflowFlowBuilder() {
 
   const selectedNodeAssignees = useMemo(() => {
     if (!selectedNode || selectedNode.nodeType !== "role_step") return [];
+    if (isProjectSubRoleKey(selectedNode.targetRoleKey)) return [];
     return resolveStaffForNode(selectedNode, staff, null).map((p) => ({
       id: p.id,
       fullName: p.fullName,
       orgId: p.orgId,
-      orgName: p.orgId ? officeNameMap[p.orgId] || null : null,
+      orgName: "LEDIPO",
     }));
-  }, [selectedNode, staff, officeNameMap]);
+  }, [selectedNode, staff]);
+
+  const helperAlertCount = validation.errors.length + healthReport.findings.length;
 
   return (
     <div className="eflow-wf" aria-label="Approval Flows Studio">
@@ -1713,6 +1968,29 @@ export function WorkflowFlowBuilder() {
             Simulate Route
           </Button>
 
+          <Button
+            type="button"
+            variant={helperOpen ? "default" : "outline"}
+            size="sm"
+            aria-pressed={helperOpen}
+            title="Open Flow Helper: Audit & Optimize, Animated Walkthroughs, and Q&A"
+            onClick={() => {
+              setHelperOpen((open) => {
+                const next = !open;
+                if (next) {
+                  setHelperTab(helperAlertCount > 0 ? "audit" : "watch");
+                }
+                return next;
+              });
+            }}
+          >
+            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Helper</span>
+            {!helperOpen && helperAlertCount > 0 && (
+              <span className="eflow-wf-helper__tab-count tabular-nums">{helperAlertCount}</span>
+            )}
+          </Button>
+
           {/* Clickable Validation Checklist Pill */}
           <div className="eflow-wf-menu" ref={validationRef}>
             <button
@@ -1816,12 +2094,30 @@ export function WorkflowFlowBuilder() {
               <Button
                 type="button"
                 size="sm"
+                variant={publishBlockedByActiveWork ? "outline" : "default"}
                 pending={busyAction === "publish"}
-                disabled={!validation.valid || Boolean(busyAction)}
-                onClick={() => setPublishModalOpen(true)}
+                disabled={!validation.valid || publishBlockedByActiveWork || Boolean(busyAction)}
+                title={
+                  publishBlockedByActiveWork && publishLock
+                    ? `Publish locked: ${publishLock.activeProjectCount} active ${
+                        publishLock.activeProjectCount === 1 ? "project" : "projects"
+                      }${
+                        publishLock.openInstanceCount > 0
+                          ? ` and ${publishLock.openInstanceCount} open ${
+                              publishLock.openInstanceCount === 1 ? "approval" : "approvals"
+                            }`
+                          : ""
+                      } must finish first.`
+                    : "Review and publish this version"
+                }
+                onClick={() => void handleOpenPublishModal()}
               >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                Publish
+                {publishBlockedByActiveWork ? (
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {publishBlockedByActiveWork ? "Publish Locked" : "Publish"}
               </Button>
             </>
           ) : (
@@ -1841,13 +2137,115 @@ export function WorkflowFlowBuilder() {
         </div>
       </div>
 
-      {/* ── COLLAPSIBLE ROUTE SIMULATOR ── */}
+      {/* ── STRICT ACTIVE-PROJECT PUBLISH LOCK BANNER (Draft Mode Only) ── */}
+      {isDraft && publishLock && !publishLock.canPublish && (
+        <div className="eflow-wf-lock-banner" role="alert" aria-label="Publish locked notice">
+          <div className="eflow-wf-lock-banner__top">
+            <div className="flex items-start gap-2 min-w-0">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <span className="font-semibold">
+                  Publish locked —{" "}
+                  {[
+                    publishLock.activeProjectCount > 0
+                      ? `${publishLock.activeProjectCount} active ${
+                          publishLock.activeProjectCount === 1 ? "project" : "projects"
+                        }`
+                      : "",
+                    publishLock.openInstanceCount > 0
+                      ? `${publishLock.openInstanceCount} open approval ${
+                          publishLock.openInstanceCount === 1 ? "request" : "requests"
+                        }`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" and ")}{" "}
+                  must be completed or archived first.
+                </span>{" "}
+                <span className="opacity-85">
+                  You can keep editing and saving this draft.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                className="eflow-wf-lock-banner__btn"
+                aria-expanded={publishLockExpanded}
+                onClick={() => setPublishLockExpanded((open) => !open)}
+              >
+                {publishLockExpanded ? "Hide list" : "View blocking items"}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    publishLockExpanded ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                className="eflow-wf-lock-banner__btn"
+                disabled={publishLockChecking}
+                onClick={() => void refreshPublishLock()}
+                title="Re-check active projects"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${publishLockChecking ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                Re-check
+              </button>
+            </div>
+          </div>
+
+          {publishLockExpanded && (
+            <div className="eflow-wf-lock-banner__list">
+              {publishLock.activeProjects.map((proj) => (
+                <div key={proj.id} className="eflow-wf-lock-item">
+                  <span className="truncate font-semibold text-[var(--eflow-text)]">
+                    {proj.title}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {proj.orgName && (
+                      <span className="eflow-wf-pill eflow-wf-pill--neutral">{proj.orgName}</span>
+                    )}
+                    <span className="eflow-wf-pill eflow-wf-pill--warning capitalize">
+                      {proj.status.replace(/_/g, " ")}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              {publishLock.activeProjectCount > publishLock.activeProjects.length && (
+                <div className="text-[11px] opacity-80">
+                  +{publishLock.activeProjectCount - publishLock.activeProjects.length} more active
+                  projects
+                </div>
+              )}
+              {publishLock.openInstances.map((inst) => (
+                <div key={inst.id} className="eflow-wf-lock-item">
+                  <span className="truncate font-semibold text-[var(--eflow-text)]">
+                    {inst.entityTitle}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="eflow-wf-pill eflow-wf-pill--neutral">
+                      {inst.workflowName}
+                    </span>
+                    <span className="eflow-wf-pill eflow-wf-pill--info capitalize">
+                      {inst.status.replace(/_/g, " ")}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── COLLAPSIBLE ROUTE SIMULATOR (LEDIPO-ONLY) ── */}
       {simOpen && simulation && (
         <WorkflowRouteSimulator
-          offices={offices}
           assignableRoles={assignableRoles}
-          officeId={simOfficeId}
-          onOfficeChange={setSimOfficeId}
           amountRaw={simAmountRaw}
           onAmountChange={setSimAmountRaw}
           requesterRoleKey={simRequesterRole}
@@ -1857,15 +2255,13 @@ export function WorkflowFlowBuilder() {
         />
       )}
 
-      {/* ── MAIN STAGE: CANVAS OR TABLE + CONTEXTUAL INSPECTOR ── */}
-      <div className={`eflow-wf-stage ${inspectorOpen ? "" : "eflow-wf-stage--full"}`}>
+      {/* ── MAIN STAGE: CANVAS OR TABLE + CONTEXTUAL INSPECTOR OR HELPER ── */}
+      <div className={`eflow-wf-stage ${sidePanelOpen ? "" : "eflow-wf-stage--full"}`}>
         {viewMode === "table" ? (
           <WorkflowTableView
             nodes={nodes}
             edges={edges}
             staff={staff}
-            offices={offices}
-            officeNameMap={officeNameMap}
             assignableRoles={assignableRoles}
             roleLabelMap={roleLabelMap}
             isDraft={isDraft}
@@ -1875,6 +2271,7 @@ export function WorkflowFlowBuilder() {
             onSelectNode={(nodeId) => {
               setSelectedNodeId(nodeId);
               setSelectedEdgeId(null);
+              setHelperOpen(false);
             }}
             onUpdateNode={updateNodeById}
             onSetPrimaryForwardTarget={(srcId, tgtId) =>
@@ -1885,7 +2282,11 @@ export function WorkflowFlowBuilder() {
             onDeleteNode={handleDeleteNode}
           />
         ) : (
-          <div className={`eflow-wf-canvas-shell ${toolMode === "pan" || spacePanning ? "is-panning" : ""}`}>
+          <div
+            className="eflow-wf-canvas-shell"
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+          >
             {/* Published Read-Only Banner */}
             {!loading && versionMeta && !isDraft && (
               <div className="eflow-wf-canvas-banner">
@@ -1927,18 +2328,20 @@ export function WorkflowFlowBuilder() {
                 onNodeClick={(_event, node) => {
                   setSelectedNodeId(node.id);
                   setSelectedEdgeId(null);
+                  setHelperOpen(false);
                 }}
                 onEdgeClick={(_event, edge) => {
                   setSelectedEdgeId(edge.id);
                   setSelectedNodeId(null);
+                  setHelperOpen(false);
                 }}
                 onPaneClick={() => {
                   setSelectedNodeId(null);
                   setSelectedEdgeId(null);
                 }}
-                nodesDraggable={isDraft && toolMode === "select" && !spacePanning}
+                nodesDraggable={isDraft}
                 nodesConnectable={isDraft}
-                panOnDrag={toolMode === "pan" || spacePanning ? true : [1, 2]}
+                panOnDrag={true}
                 snapToGrid
                 snapGrid={[16, 16]}
                 deleteKeyCode={null}
@@ -1988,42 +2391,56 @@ export function WorkflowFlowBuilder() {
                       </button>
                       {addMenuOpen && (
                         <div className="eflow-wf-menu__pop eflow-wf-menu__pop--up" role="menu">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="eflow-wf-menu__item"
-                            onClick={() => handleAddStageFromDock("role_step")}
-                          >
-                            <UserCheck className="h-4 w-4 text-[var(--eflow-primary)]" />
-                            Approval Stage
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="eflow-wf-menu__item"
-                            onClick={() => handleAddStageFromDock("condition_gateway")}
-                          >
-                            <GitBranch className="h-4 w-4 text-[var(--eflow-warning-text)]" />
-                            Amount Check
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="eflow-wf-menu__item"
-                            onClick={() => handleAddStageFromDock("terminal_approved")}
-                          >
-                            <CheckCircle2 className="h-4 w-4 text-[var(--eflow-positive-text)]" />
-                            Final Approval
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="eflow-wf-menu__item"
-                            onClick={() => handleAddStageFromDock("terminal_rejected")}
-                          >
-                            <XCircle className="h-4 w-4 text-[var(--eflow-negative-text)]" />
-                            Rejection
-                          </button>
+                          <div className="eflow-wf-add-hint">
+                            Click to auto-connect · or drag onto canvas
+                          </div>
+                          {(
+                            [
+                              {
+                                type: "role_step" as WorkflowNodeType,
+                                label: "Approval Stage",
+                                Icon: UserCheck,
+                                colorClass: "text-[var(--eflow-primary)]",
+                              },
+                              {
+                                type: "condition_gateway" as WorkflowNodeType,
+                                label: "Amount Check",
+                                Icon: GitBranch,
+                                colorClass: "text-[var(--eflow-warning-text)]",
+                              },
+                              {
+                                type: "terminal_approved" as WorkflowNodeType,
+                                label: "Final Approval",
+                                Icon: CheckCircle2,
+                                colorClass: "text-[var(--eflow-positive-text)]",
+                              },
+                              {
+                                type: "terminal_rejected" as WorkflowNodeType,
+                                label: "Rejection",
+                                Icon: XCircle,
+                                colorClass: "text-[var(--eflow-negative-text)]",
+                              },
+                            ] as const
+                          ).map(({ type, label, Icon, colorClass }) => (
+                            <button
+                              key={type}
+                              type="button"
+                              role="menuitem"
+                              draggable
+                              className="eflow-wf-menu__item eflow-wf-menu__item--draggable"
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData("application/eflow-stage-type", type);
+                                e.dataTransfer.effectAllowed = "copy";
+                              }}
+                              onClick={() => handleAddStageFromDock(type)}
+                            >
+                              <span className="inline-flex items-center gap-2">
+                                <Icon className={`h-4 w-4 ${colorClass}`} />
+                                {label}
+                              </span>
+                              <GripVertical className="h-3.5 w-3.5 opacity-45" aria-hidden="true" />
+                            </button>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -2054,30 +2471,6 @@ export function WorkflowFlowBuilder() {
                     <span className="eflow-wf-dock__sep" aria-hidden="true" />
                   </>
                 )}
-
-                {/* Select vs Pan mode */}
-                <button
-                  type="button"
-                  className={`eflow-wf-dock__btn ${toolMode === "select" && !spacePanning ? "is-active" : ""}`}
-                  title="Select & Move stages"
-                  aria-label="Select tool"
-                  aria-pressed={toolMode === "select" && !spacePanning}
-                  onClick={() => setToolMode("select")}
-                >
-                  <MousePointer2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={`eflow-wf-dock__btn ${toolMode === "pan" || spacePanning ? "is-active" : ""}`}
-                  title="Pan canvas (or hold Space)"
-                  aria-label="Pan tool"
-                  aria-pressed={toolMode === "pan" || spacePanning}
-                  onClick={() => setToolMode("pan")}
-                >
-                  <Hand className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-
-                <span className="eflow-wf-dock__sep" aria-hidden="true" />
 
                 {/* Orientation & Auto-Layout */}
                 <button
@@ -2155,40 +2548,46 @@ export function WorkflowFlowBuilder() {
                   <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
 
-                <div className="eflow-wf-menu" ref={shortcutsRef}>
-                  <button
-                    type="button"
-                    className={`eflow-wf-dock__btn ${shortcutsOpen ? "is-active" : ""}`}
-                    title="Keyboard shortcuts"
-                    aria-label="Keyboard shortcuts"
-                    aria-expanded={shortcutsOpen}
-                    onClick={() => setShortcutsOpen((v) => !v)}
-                  >
-                    <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  {shortcutsOpen && (
-                    <div className="eflow-wf-menu__pop eflow-wf-menu__pop--up eflow-wf-shortcuts" role="dialog">
-                      <div className="mb-1.5 text-[11.5px] font-semibold text-[var(--eflow-text)]">
-                        Shortcuts
-                      </div>
-                      <dl className="eflow-wf-shortcuts__grid">
-                        <dt>Ctrl + Z</dt><dd>Undo</dd>
-                        <dt>Ctrl + Y</dt><dd>Redo</dd>
-                        <dt>Ctrl + S</dt><dd>Save Draft</dd>
-                        <dt>Space + Drag</dt><dd>Pan canvas</dd>
-                        <dt>0</dt><dd>Fit to screen</dd>
-                        <dt>Delete</dt><dd>Remove selected</dd>
-                      </dl>
-                    </div>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className={`eflow-wf-dock__btn ${helperOpen ? "is-active" : ""}`}
+                  title="Open Flow Helper (Walkthroughs, Audit & Q&A)"
+                  aria-label="Open Flow Helper"
+                  aria-pressed={helperOpen}
+                  onClick={() => {
+                    setHelperOpen((v) => !v);
+                    setHelperTab("watch");
+                  }}
+                >
+                  <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
           </div>
         )}
 
-        {/* ── SMART POINT-AND-CLICK CONTEXTUAL INSPECTOR ── */}
-        {inspectorOpen && (
+        {/* ── INTERACTIVE FLOW HELPER OR CONTEXTUAL STAGE INSPECTOR ── */}
+        {helperOpen ? (
+          <WorkflowStudioHelper
+            open={helperOpen}
+            initialTab={helperTab}
+            context={{
+              blueprintName: selectedBlueprint?.name || "Approval Flow",
+              entityType: selectedBlueprint?.entityType || "",
+              isDraft: Boolean(isDraft),
+              nodes,
+              edges,
+              validation,
+              health: healthReport,
+              publishLock,
+            }}
+            onClose={() => setHelperOpen(false)}
+            onFocusNode={(nodeId) => focusCanvasNode(nodeId)}
+            onApplyQuickFix={handleApplyQuickFix}
+            onOpenSimulator={() => setSimOpen(true)}
+            onCreateOrOpenDraft={() => void handleOpenOrCreateDraft()}
+          />
+        ) : inspectorOpen ? (
           <aside className="eflow-wf-inspector" aria-label="Stage inspector">
             {selectedNode ? (
               <>
@@ -2263,33 +2662,55 @@ export function WorkflowFlowBuilder() {
                   </div>
                 )}
 
-                {/* Approval Stage Controls */}
-                {selectedNode.nodeType === "role_step" && (
+                {/* Approval Stage Controls (LEDIPO-Native: Project Sub-Roles + Office Roles) */}
+                {selectedNode.nodeType === "role_step" && (() => {
+                  const selectedIsSubRole = isProjectSubRoleKey(selectedNode.targetRoleKey);
+                  const selectedSubMeta = selectedIsSubRole
+                    ? getProjectSubRoleMeta(selectedNode.targetRoleKey)
+                    : null;
+                  return (
                   <>
                     <div className="eflow-wf-field">
-                      <label htmlFor="wf-node-role">Approver Role</label>
+                      <label htmlFor="wf-node-role">Approver Role or Sub-Role</label>
                       <div className="eflow-wf-inline-row">
                         <select
                           id="wf-node-role"
                           value={selectedNode.targetRoleKey || ""}
                           disabled={!isDraft}
-                          onChange={(e) =>
-                            updateSelectedNode({ targetRoleKey: e.target.value || null })
-                          }
+                          onChange={(e) => {
+                            const nextRole = e.target.value || null;
+                            updateSelectedNode({
+                              targetRoleKey: nextRole,
+                              scopeResolution: "same_office_as_requester",
+                              specificOfficeId: null,
+                              ...(isProjectSubRoleKey(nextRole)
+                                ? { approvalPolicy: "any_one" as WorkflowApprovalPolicy }
+                                : {}),
+                            });
+                          }}
                         >
-                          <option value="">Select role…</option>
-                          {assignableRoles.map((role) => (
-                            <option key={role.key} value={role.key}>
-                              {role.label}
-                            </option>
-                          ))}
+                          <option value="">Select approver…</option>
+                          <optgroup label="Project & Work Sub-Roles (Dynamic per item)">
+                            {WORKFLOW_PROJECT_SUBROLES.map((sr) => (
+                              <option key={sr.key} value={sr.key}>
+                                {sr.label} ({sr.shortBadge})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="LEDIPO Office Roles">
+                            {assignableRoles.map((role) => (
+                              <option key={role.key} value={role.key}>
+                                {role.label}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                         {isDraft && (
                           <Button
                             type="button"
                             variant="outline"
                             size="icon"
-                            title="Create new role"
+                            title="Create new LEDIPO office role"
                             aria-label="Create new role"
                             onClick={() => void openInlineNewRoleModal()}
                           >
@@ -2299,91 +2720,41 @@ export function WorkflowFlowBuilder() {
                       </div>
                     </div>
 
-                    <div className="eflow-wf-field">
-                      <label>Approver Scope</label>
-                      <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approver scope">
-                        {(
-                          [
-                            { key: "same_office_as_requester", label: "Requester's" },
-                            { key: "specific_office", label: "Specific" },
-                            { key: "any_office_global", label: "All Offices" },
-                          ] as const
-                        ).map((opt) => {
-                          const active =
-                            (selectedNode.scopeResolution === "specific_office" ||
-                            selectedNode.scopeResolution === "any_office_global"
-                              ? selectedNode.scopeResolution
-                              : "same_office_as_requester") === opt.key;
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              disabled={!isDraft}
-                              aria-pressed={active}
-                              onClick={() =>
-                                updateSelectedNode({
-                                  scopeResolution: opt.key as WorkflowScopeResolution,
-                                  specificOfficeId:
-                                    opt.key === "specific_office"
-                                      ? selectedNode.specificOfficeId || offices[0]?.id || null
-                                      : null,
-                                })
-                              }
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
+                    {selectedIsSubRole && selectedSubMeta ? (
+                      <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5 text-[11.5px] text-[var(--eflow-text-secondary)]">
+                        <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--eflow-text)]">
+                          <Sparkles className="h-3.5 w-3.5 text-[var(--eflow-primary)]" aria-hidden="true" />
+                          Dynamic LEDIPO Sub-Role ({selectedSubMeta.shortBadge})
+                        </div>
+                        <p className="m-0 leading-relaxed">{selectedSubMeta.description}</p>
                       </div>
-                    </div>
-
-                    {selectedNode.scopeResolution === "specific_office" && (
+                    ) : (
                       <div className="eflow-wf-field">
-                        <label htmlFor="wf-node-office">Target Office</label>
-                        <select
-                          id="wf-node-office"
-                          disabled={!isDraft}
-                          aria-invalid={!selectedNode.specificOfficeId || undefined}
-                          value={selectedNode.specificOfficeId || ""}
-                          onChange={(e) =>
-                            updateSelectedNode({ specificOfficeId: e.target.value || null })
-                          }
-                        >
-                          <option value="">Choose office…</option>
-                          {offices.map((office) => (
-                            <option key={office.id} value={office.id}>
-                              {office.name}
-                            </option>
-                          ))}
-                        </select>
+                        <label>Approval Policy</label>
+                        <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approval policy">
+                          <button
+                            type="button"
+                            disabled={!isDraft}
+                            aria-pressed={selectedNode.approvalPolicy !== "all_in_scope"}
+                            onClick={() =>
+                              updateSelectedNode({ approvalPolicy: "any_one" as WorkflowApprovalPolicy })
+                            }
+                          >
+                            Any 1 Approver
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!isDraft}
+                            aria-pressed={selectedNode.approvalPolicy === "all_in_scope"}
+                            onClick={() =>
+                              updateSelectedNode({ approvalPolicy: "all_in_scope" as WorkflowApprovalPolicy })
+                            }
+                          >
+                            All Required
+                          </button>
+                        </div>
                       </div>
                     )}
-
-                    <div className="eflow-wf-field">
-                      <label>Approval Policy</label>
-                      <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approval policy">
-                        <button
-                          type="button"
-                          disabled={!isDraft}
-                          aria-pressed={selectedNode.approvalPolicy !== "all_in_scope"}
-                          onClick={() =>
-                            updateSelectedNode({ approvalPolicy: "any_one" as WorkflowApprovalPolicy })
-                          }
-                        >
-                          Any 1 Approver
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isDraft}
-                          aria-pressed={selectedNode.approvalPolicy === "all_in_scope"}
-                          onClick={() =>
-                            updateSelectedNode({ approvalPolicy: "all_in_scope" as WorkflowApprovalPolicy })
-                          }
-                        >
-                          All Required
-                        </button>
-                      </div>
-                    </div>
 
                     <div className="eflow-wf-field">
                       <div className="flex items-center justify-between">
@@ -2472,11 +2843,13 @@ export function WorkflowFlowBuilder() {
                       </label>
                     )}
 
-                    {/* Scalable Searchable Eligible Approvers List */}
-                    <EligibleApproversList
-                      assignees={selectedNodeAssignees}
-                      approvalPolicy={selectedNode.approvalPolicy}
-                    />
+                    {/* Scalable Searchable Eligible Approvers List (LEDIPO office roles only) */}
+                    {!selectedIsSubRole && (
+                      <EligibleApproversList
+                        assignees={selectedNodeAssignees}
+                        approvalPolicy={selectedNode.approvalPolicy}
+                      />
+                    )}
 
                     {/* Point-and-Click Transitions (Zero Wire-Dragging Required) */}
                     <hr className="eflow-wf-divider" />
@@ -2581,7 +2954,7 @@ export function WorkflowFlowBuilder() {
                                   selectedNode.id,
                                   "return_for_revision",
                                   e.target.value,
-                                  "Return",
+                                  "Send back",
                                 )
                               }
                             >
@@ -2623,7 +2996,8 @@ export function WorkflowFlowBuilder() {
                       );
                     })()}
                   </>
-                )}
+                  );
+                })()}
 
                 {/* Amount Check Controls + Point-and-Click Branches */}
                 {selectedNode.nodeType === "condition_gateway" &&
@@ -2885,7 +3259,7 @@ export function WorkflowFlowBuilder() {
               </>
             ) : null}
           </aside>
-        )}
+        ) : null}
       </div>
 
       {/* Subtle footer metadata line */}
@@ -2957,9 +3331,33 @@ export function WorkflowFlowBuilder() {
               </div>
             )}
 
+            {publishLock && !publishLock.canPublish && (
+              <div className="space-y-2 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-negative-bg)] p-3 text-[12px] text-[var(--eflow-negative-text)]">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Publish blocked ({publishLock.activeProjectCount} active{" "}
+                  {publishLock.activeProjectCount === 1 ? "project" : "projects"}
+                  {publishLock.openInstanceCount > 0
+                    ? `, ${publishLock.openInstanceCount} open ${
+                        publishLock.openInstanceCount === 1 ? "approval" : "approvals"
+                      }`
+                    : ""}
+                  )
+                </div>
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {publishLock.activeProjects.map((proj) => (
+                    <div key={proj.id} className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="truncate font-medium">{proj.title}</span>
+                      <span className="shrink-0 capitalize opacity-85">
+                        {proj.status.replace(/_/g, " ")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <p className="m-0 text-[12px] text-[var(--eflow-text-muted)]">
-              In-flight requests stay on{" "}
-              {publishedVersion ? `v${publishedVersion.versionNumber}` : "their original version"}.
               All new submissions for <strong>{selectedBlueprint.name}</strong> will immediately
               follow <strong>v{versionMeta.versionNumber}</strong>.
             </p>
@@ -2978,7 +3376,11 @@ export function WorkflowFlowBuilder() {
                 type="button"
                 size="sm"
                 pending={busyAction === "publish"}
-                disabled={busyAction === "publish"}
+                disabled={
+                  busyAction === "publish" ||
+                  publishLockChecking ||
+                  Boolean(publishLock && !publishLock.canPublish)
+                }
                 onClick={() => void handleExecutePublish()}
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />

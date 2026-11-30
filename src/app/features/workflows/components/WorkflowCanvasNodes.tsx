@@ -7,6 +7,7 @@ import {
   GitBranch,
   Play,
   Plus,
+  Sparkles,
   Trash2,
   UserCheck,
   Users,
@@ -24,9 +25,9 @@ export interface WorkflowCanvasNodeData extends Record<string, unknown> {
   label: string;
   nodeType: WorkflowNodeType;
   roleLabel?: string;
+  isDynamicSubRole?: boolean;
+  dynamicBadge?: string;
   staffCount?: number;
-  scopeLabel?: string;
-  showScopeBadge?: boolean;
   approvalPolicy?: WorkflowApprovalPolicy;
   slaLabel?: string | null;
   joinPolicy?: WorkflowJoinPolicy;
@@ -75,6 +76,7 @@ export function WorkflowStepNode({
     data.nodeType === "terminal_approved" || data.nodeType === "terminal_rejected";
   const isUnstaffed =
     data.nodeType === "role_step" &&
+    !data.isDynamicSubRole &&
     typeof data.staffCount === "number" &&
     data.staffCount === 0;
 
@@ -97,14 +99,36 @@ export function WorkflowStepNode({
         <Handle
           type="target"
           position={targetPos}
+          title={data.editable ? "Drop connection here" : undefined}
           className={`eflow-wf-handle ${data.editable ? "" : "eflow-wf-handle--hidden"}`}
         />
       ) : (
         <Handle
+          id="return-target"
           type="target"
           position={isLR ? Position.Top : Position.Left}
-          className={`eflow-wf-handle ${data.editable ? "" : "eflow-wf-handle--hidden"}`}
+          className="eflow-wf-handle eflow-wf-handle--hidden"
         />
+      )}
+
+      {/* Side handles dedicated to outer-corridor Return-for-Revision ("Send back") arrows */}
+      {data.nodeType === "role_step" && (
+        <>
+          <Handle
+            id="return-source"
+            type="source"
+            position={isLR ? Position.Top : Position.Left}
+            style={isLR ? { left: "64%" } : { top: "62%" }}
+            className="eflow-wf-handle eflow-wf-handle--hidden"
+          />
+          <Handle
+            id="return-target"
+            type="target"
+            position={isLR ? Position.Top : Position.Left}
+            style={isLR ? { left: "36%" } : { top: "36%" }}
+            className="eflow-wf-handle eflow-wf-handle--hidden"
+          />
+        </>
       )}
 
       {/* Subtle hover quick-actions in Draft mode */}
@@ -181,34 +205,39 @@ export function WorkflowStepNode({
       <div className="eflow-wf-node__meta">
         {data.nodeType === "role_step" && (
           <>
-            <span className="eflow-wf-pill eflow-wf-pill--info max-w-[116px] truncate">
+            <span className="eflow-wf-pill eflow-wf-pill--info max-w-[126px] truncate">
               {data.roleLabel || "Select role"}
             </span>
-            {typeof data.staffCount === "number" && (
+            {data.isDynamicSubRole ? (
               <span
-                className={`eflow-wf-pill tabular-nums ${
-                  isUnstaffed ? "eflow-wf-pill--warning" : "eflow-wf-pill--neutral"
-                }`}
-                title={
-                  isUnstaffed
-                    ? "No active staff assigned in this scope"
-                    : `${data.staffCount} eligible officers`
-                }
+                className="eflow-wf-pill eflow-wf-pill--neutral"
+                title="Resolved dynamically from the active project, task, or subtask lead"
               >
-                {isUnstaffed ? (
-                  <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
-                ) : (
-                  <Users className="h-2.5 w-2.5" aria-hidden="true" />
-                )}
-                {data.staffCount} eligible
+                <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                {data.dynamicBadge || "Dynamic"}
               </span>
+            ) : (
+              typeof data.staffCount === "number" && (
+                <span
+                  className={`eflow-wf-pill tabular-nums ${
+                    isUnstaffed ? "eflow-wf-pill--warning" : "eflow-wf-pill--neutral"
+                  }`}
+                  title={
+                    isUnstaffed
+                      ? "No active LEDIPO staff assigned to this role"
+                      : `${data.staffCount} eligible LEDIPO ${data.staffCount === 1 ? "officer" : "officers"}`
+                  }
+                >
+                  {isUnstaffed ? (
+                    <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                  ) : (
+                    <Users className="h-2.5 w-2.5" aria-hidden="true" />
+                  )}
+                  {data.staffCount} eligible
+                </span>
+              )
             )}
-            {data.showScopeBadge && data.scopeLabel && (
-              <span className="eflow-wf-pill eflow-wf-pill--neutral max-w-[130px] truncate">
-                {data.scopeLabel}
-              </span>
-            )}
-            {data.approvalPolicy === "all_in_scope" && (
+            {!data.isDynamicSubRole && data.approvalPolicy === "all_in_scope" && (
               <span className="eflow-wf-pill eflow-wf-pill--warning">All req.</span>
             )}
             {(data.incomingCount ?? 0) > 1 && data.joinPolicy === "all_incoming" && (
@@ -238,6 +267,7 @@ export function WorkflowStepNode({
           <Handle
             type="source"
             position={sourcePos}
+            title={data.editable ? "Drag to another stage to connect" : undefined}
             className={`eflow-wf-handle ${data.editable ? "" : "eflow-wf-handle--hidden"}`}
           />
           {data.editable && data.onQuickAddAfter && (

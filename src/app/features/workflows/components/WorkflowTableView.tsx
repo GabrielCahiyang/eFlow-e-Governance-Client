@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserCheck,
   XCircle,
@@ -16,20 +17,20 @@ import {
 import { Button } from "../../../components/ui/button";
 import { formatPeso } from "../../../shared/currency";
 import {
-  formatScopeLabel,
   formatSlaCompact,
   getTopologicalFlowOrder,
   resolveStaffForNode,
 } from "../engine/graphValidator";
-import type {
-  GraphValidationIssue,
-  WorkflowApprovalPolicy,
-  WorkflowEdgeRecord,
-  WorkflowNodeRecord,
-  WorkflowNodeType,
-  WorkflowOfficeOption,
-  WorkflowScopeResolution,
-  WorkflowStaffMember,
+import {
+  WORKFLOW_PROJECT_SUBROLES,
+  getProjectSubRoleMeta,
+  isProjectSubRoleKey,
+  type GraphValidationIssue,
+  type WorkflowApprovalPolicy,
+  type WorkflowEdgeRecord,
+  type WorkflowNodeRecord,
+  type WorkflowNodeType,
+  type WorkflowStaffMember,
 } from "../types";
 import { EligibleApproversPopover } from "./EligibleApproversPopover";
 
@@ -56,8 +57,6 @@ export interface WorkflowTableViewProps {
   nodes: readonly WorkflowNodeRecord[];
   edges: readonly WorkflowEdgeRecord[];
   staff: readonly WorkflowStaffMember[];
-  offices: readonly WorkflowOfficeOption[];
-  officeNameMap: Record<string, string>;
   assignableRoles: ReadonlyArray<{ key: string; label: string }>;
   roleLabelMap: Record<string, string>;
   isDraft: boolean;
@@ -74,14 +73,12 @@ export interface WorkflowTableViewProps {
 
 /**
  * Production-grade topological Step Table view synced live with the visual Flow Canvas.
- * Lets office workers inspect & update roles, office scopes, quorum policies, and next stages inline.
+ * LEDIPO-native: supports Project & Work Sub-Roles alongside LEDIPO Office Roles.
  */
 export function WorkflowTableView({
   nodes,
   edges,
   staff,
-  offices,
-  officeNameMap,
   assignableRoles,
   roleLabelMap,
   isDraft,
@@ -108,15 +105,16 @@ export function WorkflowTableView({
     const q = query.trim().toLowerCase();
     if (!q) return orderedNodes;
     return orderedNodes.filter((node) => {
-      const roleName = node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : "";
-      const scopeName = formatScopeLabel(node, officeNameMap);
+      const subMeta = getProjectSubRoleMeta(node.targetRoleKey);
+      const roleName =
+        subMeta?.label ||
+        (node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : "");
       return (
         node.label.toLowerCase().includes(q) ||
-        roleName.toLowerCase().includes(q) ||
-        scopeName.toLowerCase().includes(q)
+        roleName.toLowerCase().includes(q)
       );
     });
-  }, [orderedNodes, query, roleLabelMap, officeNameMap]);
+  }, [orderedNodes, query, roleLabelMap]);
 
   return (
     <div className="eflow-wf-table-card" aria-label="Approval flow stage table">
@@ -135,7 +133,7 @@ export function WorkflowTableView({
           <input
             type="search"
             aria-label="Filter workflow stages"
-            placeholder="Filter stages, roles, or offices…"
+            placeholder="Filter stages or approvers…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -148,8 +146,8 @@ export function WorkflowTableView({
             <tr>
               <th style={{ width: 42 }}>#</th>
               <th>Stage</th>
-              <th>Approver Role &amp; Eligible</th>
-              <th>Scope &amp; Policy</th>
+              <th>Approver Role / Sub-Role</th>
+              <th>Approval Policy</th>
               <th>SLA</th>
               <th>Transitions</th>
               <th style={{ textAlign: "right" }}>Actions</th>
@@ -182,18 +180,23 @@ export function WorkflowTableView({
                   (e) => e.sourceNodeId === node.id && e.edgeType === "reject",
                 );
                 const primaryForward = forwardEdges[0] || null;
+                const isSubRole =
+                  node.nodeType === "role_step" && isProjectSubRoleKey(node.targetRoleKey);
+                const subMeta = isSubRole ? getProjectSubRoleMeta(node.targetRoleKey) : null;
                 const eligibleStaff =
-                  node.nodeType === "role_step"
+                  node.nodeType === "role_step" && !isSubRole
                     ? resolveStaffForNode(node, staff, null).map((p) => ({
                         id: p.id,
                         fullName: p.fullName,
                         orgId: p.orgId,
-                        orgName: p.orgId ? officeNameMap[p.orgId] || null : null,
+                        orgName: "LEDIPO",
                       }))
                     : [];
-                const roleLabel = node.targetRoleKey
-                  ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey
-                  : "Unassigned";
+                const roleLabel =
+                  subMeta?.label ||
+                  (node.targetRoleKey
+                    ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey
+                    : "Unassigned");
                 const slaCompact = formatSlaCompact(node.slaHours);
                 const forwardTargets = nodes.filter(
                   (candidate) => candidate.id !== node.id && candidate.nodeType !== "start",
@@ -250,25 +253,52 @@ export function WorkflowTableView({
                               aria-label={`Approver role for ${node.label}`}
                               className="eflow-wf-table-select"
                               value={node.targetRoleKey || ""}
-                              onChange={(e) =>
-                                onUpdateNode(node.id, { targetRoleKey: e.target.value || null })
-                              }
+                              onChange={(e) => {
+                                const nextRole = e.target.value || null;
+                                onUpdateNode(node.id, {
+                                  targetRoleKey: nextRole,
+                                  scopeResolution: "same_office_as_requester",
+                                  specificOfficeId: null,
+                                  ...(isProjectSubRoleKey(nextRole)
+                                    ? { approvalPolicy: "any_one" as WorkflowApprovalPolicy }
+                                    : {}),
+                                });
+                              }}
                             >
-                              <option value="">Select role…</option>
-                              {assignableRoles.map((r) => (
-                                <option key={r.key} value={r.key}>
-                                  {r.label}
-                                </option>
-                              ))}
+                              <option value="">Select approver…</option>
+                              <optgroup label="Project & Work Sub-Roles (Dynamic)">
+                                {WORKFLOW_PROJECT_SUBROLES.map((sr) => (
+                                  <option key={sr.key} value={sr.key}>
+                                    {sr.label} ({sr.shortBadge})
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="LEDIPO Office Roles">
+                                {assignableRoles.map((r) => (
+                                  <option key={r.key} value={r.key}>
+                                    {r.label}
+                                  </option>
+                                ))}
+                              </optgroup>
                             </select>
                           ) : (
                             <span className="eflow-wf-pill eflow-wf-pill--info">{roleLabel}</span>
                           )}
-                          <EligibleApproversPopover
-                            roleLabel={roleLabel}
-                            assignees={eligibleStaff}
-                            approvalPolicy={node.approvalPolicy}
-                          />
+                          {isSubRole ? (
+                            <span
+                              className="eflow-wf-pill eflow-wf-pill--neutral"
+                              title={subMeta?.description}
+                            >
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              {subMeta?.shortBadge || "Dynamic"}
+                            </span>
+                          ) : (
+                            <EligibleApproversPopover
+                              roleLabel={roleLabel}
+                              assignees={eligibleStaff}
+                              approvalPolicy={node.approvalPolicy}
+                            />
+                          )}
                         </div>
                       ) : node.nodeType === "condition_gateway" ? (
                         <span className="eflow-wf-pill eflow-wf-pill--warning tabular-nums">
@@ -286,79 +316,29 @@ export function WorkflowTableView({
 
                     <td onClick={(e) => e.stopPropagation()}>
                       {node.nodeType === "role_step" ? (
-                        <div className="flex flex-col gap-1.5">
-                          {isDraft ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <select
-                                aria-label={`Approver scope for ${node.label}`}
-                                className="eflow-wf-table-select"
-                                value={
-                                  node.scopeResolution === "specific_office" ||
-                                  node.scopeResolution === "any_office_global"
-                                    ? node.scopeResolution
-                                    : "same_office_as_requester"
-                                }
-                                onChange={(e) => {
-                                  const nextScope = e.target.value as WorkflowScopeResolution;
-                                  onUpdateNode(node.id, {
-                                    scopeResolution: nextScope,
-                                    specificOfficeId:
-                                      nextScope === "specific_office"
-                                        ? node.specificOfficeId || offices[0]?.id || null
-                                        : null,
-                                  });
-                                }}
-                              >
-                                <option value="same_office_as_requester">Requester's Office</option>
-                                <option value="specific_office">Specific Office</option>
-                                <option value="any_office_global">All Offices</option>
-                              </select>
-
-                              {node.scopeResolution === "specific_office" && (
-                                <select
-                                  aria-label={`Specific office for ${node.label}`}
-                                  className="eflow-wf-table-select"
-                                  value={node.specificOfficeId || ""}
-                                  onChange={(e) =>
-                                    onUpdateNode(node.id, {
-                                      specificOfficeId: e.target.value || null,
-                                    })
-                                  }
-                                >
-                                  <option value="">Select office…</option>
-                                  {offices.map((o) => (
-                                    <option key={o.id} value={o.id}>
-                                      {o.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-
-                              <select
-                                aria-label={`Approval policy for ${node.label}`}
-                                className="eflow-wf-table-select"
-                                value={node.approvalPolicy}
-                                onChange={(e) =>
-                                  onUpdateNode(node.id, {
-                                    approvalPolicy: e.target.value as WorkflowApprovalPolicy,
-                                  })
-                                }
-                              >
-                                <option value="any_one">Any 1 approver</option>
-                                <option value="all_in_scope">All required</option>
-                              </select>
-                            </div>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span className="eflow-wf-pill eflow-wf-pill--neutral">
-                                {formatScopeLabel(node, officeNameMap)}
-                              </span>
-                              <span className="eflow-wf-pill eflow-wf-pill--info">
-                                {node.approvalPolicy === "all_in_scope" ? "All required" : "Any 1"}
-                              </span>
-                            </div>
-                          )}
-                        </div>
+                        isSubRole ? (
+                          <span className="eflow-wf-pill eflow-wf-pill--neutral">
+                            Assigned lead
+                          </span>
+                        ) : isDraft ? (
+                          <select
+                            aria-label={`Approval policy for ${node.label}`}
+                            className="eflow-wf-table-select"
+                            value={node.approvalPolicy}
+                            onChange={(e) =>
+                              onUpdateNode(node.id, {
+                                approvalPolicy: e.target.value as WorkflowApprovalPolicy,
+                              })
+                            }
+                          >
+                            <option value="any_one">Any 1 approver</option>
+                            <option value="all_in_scope">All required</option>
+                          </select>
+                        ) : (
+                          <span className="eflow-wf-pill eflow-wf-pill--info">
+                            {node.approvalPolicy === "all_in_scope" ? "All required" : "Any 1"}
+                          </span>
+                        )
                       ) : (
                         <span className="text-[var(--eflow-text-muted)]">—</span>
                       )}

@@ -146,6 +146,9 @@ export interface RouteSimulationStep {
   nodeType: WorkflowNodeType;
   roleKey: string | null;
   roleLabel?: string;
+  isDynamicSubRole?: boolean;
+  dynamicBadge?: string;
+  escalatedToLabel?: string;
   scopeResolution?: WorkflowScopeResolution;
   specificOfficeId?: string | null;
   specificOfficeName?: string | null;
@@ -238,17 +241,106 @@ export interface WorkflowInstanceDetail {
   logs: WorkflowActionLogRecord[];
 }
 
+export interface WorkflowPublishLockProject {
+  id: string;
+  title: string;
+  status: string;
+  orgName: string | null;
+}
+
+export interface WorkflowPublishLockInstance {
+  id: string;
+  entityTitle: string;
+  status: string;
+  workflowName: string;
+}
+
+export interface WorkflowPublishLockStatus {
+  canPublish: boolean;
+  activeProjectCount: number;
+  activeProjects: WorkflowPublishLockProject[];
+  openInstanceCount: number;
+  openInstances: WorkflowPublishLockInstance[];
+}
+
+export type WorkflowProjectSubRoleKey =
+  | "project_lead"
+  | "task_lead"
+  | "subtask_lead"
+  | "nearest_lead";
+
+export interface WorkflowProjectSubRoleMeta {
+  key: WorkflowProjectSubRoleKey;
+  label: string;
+  shortBadge: string;
+  description: string;
+}
+
+export const WORKFLOW_PROJECT_SUBROLES: readonly WorkflowProjectSubRoleMeta[] = [
+  {
+    key: "nearest_lead",
+    label: "Nearest Work Lead",
+    shortBadge: "Auto-climb",
+    description:
+      "Automatically climbs Parent Subtask Lead → Task Lead → Project Lead → Office Head, skipping the submitter for separation of duties.",
+  },
+  {
+    key: "subtask_lead",
+    label: "Subtask Lead",
+    shortBadge: "Per subtask",
+    description:
+      "Resolves dynamically to the assigned lead of the subtask (or parent subtask when nested).",
+  },
+  {
+    key: "task_lead",
+    label: "Task Lead",
+    shortBadge: "Per task",
+    description:
+      "Resolves dynamically to the assigned Task Lead of the task (or parent task of a subtask).",
+  },
+  {
+    key: "project_lead",
+    label: "Project Lead",
+    shortBadge: "Per project",
+    description:
+      "Resolves dynamically to the assigned Project Lead of the item's project.",
+  },
+] as const;
+
+const PROJECT_SUBROLE_KEY_SET = new Set<string>(
+  WORKFLOW_PROJECT_SUBROLES.map((item) => item.key),
+);
+
+export function isProjectSubRoleKey(
+  roleKey: string | null | undefined,
+): roleKey is WorkflowProjectSubRoleKey {
+  return Boolean(roleKey && PROJECT_SUBROLE_KEY_SET.has(roleKey));
+}
+
+export function getProjectSubRoleMeta(
+  roleKey: string | null | undefined,
+): WorkflowProjectSubRoleMeta | null {
+  if (!roleKey) return null;
+  return WORKFLOW_PROJECT_SUBROLES.find((item) => item.key === roleKey) ?? null;
+}
+
 export const WORKFLOW_ACTION_HOOK_OPTIONS = [
   { value: "", label: "None (mark approved only)" },
   { value: "release_cash_and_post_ledger", label: "Prepare cash release & ledger" },
-  { value: "complete_work_item", label: "Mark work item completed" },
+  { value: "certify_project_funding", label: "Certify & commit project funding" },
+  { value: "approve_project_opening", label: "Open & activate project" },
+  { value: "complete_work_item", label: "Mark task completed" },
+  { value: "approve_subtask_output", label: "Mark subtask verified" },
   { value: "archive_and_seal_project", label: "Ready project for archive & seal" },
 ] as const;
 
 export const WORKFLOW_ENTITY_TYPE_OPTIONS = [
   { value: "petty_cash_request", label: "Cash Advance / Liquidation" },
   { value: "office_petty_cash", label: "Office Petty Cash" },
+  { value: "project_funding", label: "Project Funding Approval" },
+  { value: "project_opening", label: "Project Opening Approval" },
   { value: "task_submission", label: "Task Output Review" },
+  { value: "subtask_submission", label: "Subtask Output Review" },
   { value: "project_closeout", label: "Project Closeout & Seal" },
   { value: "general_request", label: "General Office Request" },
 ] as const;

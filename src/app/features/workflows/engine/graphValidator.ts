@@ -1,17 +1,19 @@
 import dagre from "@dagrejs/dagre";
 import { formatPeso, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
-import type {
-  GraphValidationIssue,
-  GraphValidationResult,
-  RouteSimulationResult,
-  RouteSimulationStep,
-  WorkflowConditionRule,
-  WorkflowEdgeRecord,
-  WorkflowLayoutDirection,
-  WorkflowNodeRecord,
-  WorkflowOfficeOption,
-  WorkflowStaffMember,
+import {
+  getProjectSubRoleMeta,
+  isProjectSubRoleKey,
+  type GraphValidationIssue,
+  type GraphValidationResult,
+  type RouteSimulationResult,
+  type RouteSimulationStep,
+  type WorkflowConditionRule,
+  type WorkflowEdgeRecord,
+  type WorkflowLayoutDirection,
+  type WorkflowNodeRecord,
+  type WorkflowOfficeOption,
+  type WorkflowStaffMember,
 } from "../types";
 
 export const WORKFLOW_NODE_WIDTH = 248;
@@ -70,47 +72,38 @@ export function evaluateConditionRule(
   return false;
 }
 
-/** Resolves active non-admin staff eligible to act on a given approval stage. */
+/** Resolves active non-admin LEDIPO staff eligible to act on an office-role approval stage. */
 export function resolveStaffForNode(
   node: Pick<
     WorkflowNodeRecord,
     "nodeType" | "targetRoleKey" | "scopeResolution" | "specificOfficeId"
   >,
   staff: readonly WorkflowStaffMember[],
-  originOfficeId?: string | null,
+  _originOfficeId?: string | null,
   excludeUserId?: string | null,
 ): WorkflowStaffMember[] {
-  if (node.nodeType !== "role_step" || !node.targetRoleKey || node.targetRoleKey === "admin") {
+  if (
+    node.nodeType !== "role_step" ||
+    !node.targetRoleKey ||
+    node.targetRoleKey === "admin" ||
+    isProjectSubRoleKey(node.targetRoleKey)
+  ) {
     return [];
   }
 
   return staff.filter((person) => {
     if (!person.isActive || person.role === "admin") return false;
     if (excludeUserId && person.id === excludeUserId) return false;
-    if (person.effectiveRoleKey !== node.targetRoleKey) return false;
-    if (node.scopeResolution === "any_office_global") return true;
-    if (node.scopeResolution === "specific_office") {
-      if (!node.specificOfficeId) return false;
-      return person.orgId === node.specificOfficeId;
-    }
-    if (!originOfficeId) return true;
-    return person.orgId === originOfficeId;
+    return person.effectiveRoleKey === node.targetRoleKey;
   });
 }
 
-/** Formats an approval stage's scope in consistent production LGU copy. */
+/** Formats an approval stage's scope in consistent LEDIPO copy. */
 export function formatScopeLabel(
-  node: Pick<WorkflowNodeRecord, "scopeResolution" | "specificOfficeId">,
-  officeNameMap: Record<string, string> = {},
+  _node: Pick<WorkflowNodeRecord, "scopeResolution" | "specificOfficeId">,
+  _officeNameMap: Record<string, string> = {},
 ): string {
-  if (node.scopeResolution === "any_office_global") return "All Offices";
-  if (node.scopeResolution === "specific_office") {
-    if (node.specificOfficeId && officeNameMap[node.specificOfficeId]) {
-      return officeNameMap[node.specificOfficeId];
-    }
-    return "Select Office";
-  }
-  return "Requester's Office";
+  return "LEDIPO";
 }
 
 /** Formats SLA hours cleanly (e.g. 24 -> "24h", 72 -> "3d (72h)"). */
@@ -132,7 +125,8 @@ export function validateWorkflowGraph(
   edges: readonly WorkflowEdgeRecord[],
   staff: readonly WorkflowStaffMember[] = [],
   roleLabels: Record<string, string> = {},
-  offices: readonly WorkflowOfficeOption[] = [],
+  _offices: readonly WorkflowOfficeOption[] = [],
+  entityType?: string,
 ): GraphValidationResult {
   const errors: GraphValidationIssue[] = [];
   const warnings: GraphValidationIssue[] = [];
@@ -151,7 +145,6 @@ export function validateWorkflowGraph(
   }
 
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const officeIds = new Set(offices.map((o) => o.id));
   const validEdges = edges.filter(
     (edge) =>
       edge.sourceNodeId !== edge.targetNodeId &&
@@ -396,16 +389,22 @@ export function validateWorkflowGraph(
           field: "targetRoleKey",
           message: `"${node.label}" cannot be assigned to Admin.`,
         });
-      } else if (
-        node.scopeResolution === "specific_office" &&
-        (!node.specificOfficeId || (offices.length > 0 && !officeIds.has(node.specificOfficeId)))
-      ) {
-        errors.push({
-          code: "missing_office",
-          nodeId: node.id,
-          field: "specificOfficeId",
-          message: `Choose an active Specific Office for "${node.label}".`,
-        });
+      } else if (isProjectSubRoleKey(node.targetRoleKey)) {
+        const subMeta = getProjectSubRoleMeta(node.targetRoleKey);
+        if (
+          (node.targetRoleKey === "subtask_lead" || node.targetRoleKey === "task_lead") &&
+          entityType &&
+          ["petty_cash_request", "office_petty_cash", "project_funding", "project_opening"].includes(
+            entityType,
+          )
+        ) {
+          warnings.push({
+            code: "subrole_context_mismatch",
+            nodeId: node.id,
+            roleKey: node.targetRoleKey,
+            message: `"${node.label}" uses ${subMeta?.label || node.targetRoleKey}, which applies to task/subtask work rather than office financial or project-opening requests.`,
+          });
+        }
       } else if (staff.length > 0) {
         const assigned = resolveStaffForNode(node, staff, null);
         const roleName = roleLabels[node.targetRoleKey] || node.targetRoleKey;
@@ -414,7 +413,7 @@ export function validateWorkflowGraph(
             code: "unstaffed_role",
             nodeId: node.id,
             roleKey: node.targetRoleKey,
-            message: `No active staff match "${roleName}" in the configured scope for "${node.label}".`,
+            message: `No active LEDIPO staff match "${roleName}" for "${node.label}".`,
           });
         } else {
           if (assigned.length === 1) {
@@ -422,7 +421,7 @@ export function validateWorkflowGraph(
               code: "single_approver_sod_risk",
               nodeId: node.id,
               roleKey: node.targetRoleKey,
-              message: `Only 1 active officer matches "${node.label}" — add a backup if that officer may submit requests.`,
+              message: `Only 1 active LEDIPO officer matches "${node.label}" — add a backup if that officer may submit requests.`,
             });
           }
           if (node.approvalPolicy === "all_in_scope" && assigned.length > 5) {
@@ -715,10 +714,10 @@ export function autoLayoutWorkflowNodes(
   graph.setDefaultEdgeLabel(() => ({}));
   graph.setGraph({
     rankdir: direction,
-    nodesep: direction === "TB" ? 64 : 52,
-    ranksep: direction === "TB" ? 86 : 112,
-    marginx: 36,
-    marginy: 32,
+    nodesep: direction === "TB" ? 92 : 68,
+    ranksep: direction === "TB" ? 116 : 136,
+    marginx: 48,
+    marginy: 40,
   });
 
   for (const node of nodes) {
@@ -810,15 +809,49 @@ export function simulateWorkflowRoute(
     visitedSet.add(currentId);
     visitedNodeIds.push(currentId);
 
+    const isSubRole = node.nodeType === "role_step" && isProjectSubRoleKey(node.targetRoleKey);
+    const subMeta = isSubRole ? getProjectSubRoleMeta(node.targetRoleKey) : null;
+
     const rawAssignees =
-      node.nodeType === "role_step" ? resolveStaffForNode(node, staff, input.officeId, null) : [];
+      node.nodeType === "role_step" && !isSubRole
+        ? resolveStaffForNode(node, staff, input.officeId, null)
+        : [];
     const sodAssignees =
-      node.nodeType === "role_step"
+      node.nodeType === "role_step" && !isSubRole
         ? resolveStaffForNode(node, staff, input.officeId, simulatedRequester?.id ?? null)
         : [];
-    const excludedRequesterCount = Math.max(0, rawAssignees.length - sodAssignees.length);
+    let excludedRequesterCount = Math.max(0, rawAssignees.length - sodAssignees.length);
+    let escalatedToLabel: string | undefined;
+    let stepNote: string | undefined;
 
-    if (
+    if (isSubRole && node.targetRoleKey) {
+      const reqKey = input.requesterRoleKey || "";
+      if (node.targetRoleKey === "nearest_lead") {
+        if (reqKey === "subtask_lead") {
+          escalatedToLabel = "Escalates → Task Lead";
+          stepNote = "Submitter is Subtask Lead; Nearest Work Lead automatically climbs to Task Lead.";
+        } else if (reqKey === "task_lead") {
+          escalatedToLabel = "Escalates → Project Lead";
+          stepNote = "Submitter is Task Lead; Nearest Work Lead automatically climbs to Project Lead.";
+        } else if (reqKey === "project_lead") {
+          escalatedToLabel = "Escalates → Office Head";
+          stepNote = "Submitter is Project Lead; Nearest Work Lead automatically climbs to Office Head.";
+        } else if (reqKey === "head") {
+          excludedRequesterCount = 1;
+          sodBlockedNodeIds.push(node.id);
+          stepNote = "Office Head is the top of the climb chain and cannot self-approve.";
+        } else {
+          escalatedToLabel = "Nearest independent lead";
+          stepNote = subMeta?.description;
+        }
+      } else if (reqKey && reqKey === node.targetRoleKey) {
+        excludedRequesterCount = 1;
+        sodBlockedNodeIds.push(node.id);
+        stepNote = `SoD clash: Submitter holds ${subMeta?.label || node.targetRoleKey} and cannot approve their own item.`;
+      } else {
+        stepNote = subMeta?.description;
+      }
+    } else if (
       node.nodeType === "role_step" &&
       excludedRequesterCount > 0 &&
       sodAssignees.length === 0
@@ -878,13 +911,14 @@ export function simulateWorkflowRoute(
       nodeType: node.nodeType,
       roleKey: node.targetRoleKey,
       roleLabel: node.targetRoleKey
-        ? input.roleLabels?.[node.targetRoleKey] || node.targetRoleKey
+        ? input.roleLabels?.[node.targetRoleKey] || subMeta?.label || node.targetRoleKey
         : undefined,
+      isDynamicSubRole: isSubRole,
+      dynamicBadge: subMeta?.shortBadge,
+      escalatedToLabel,
       scopeResolution: node.scopeResolution,
       specificOfficeId: node.specificOfficeId,
-      specificOfficeName: node.specificOfficeId
-        ? input.officeNameMap?.[node.specificOfficeId] || null
-        : null,
+      specificOfficeName: "LEDIPO",
       approvalPolicy: node.approvalPolicy,
       slaHours: node.slaHours,
       matchedBranchLabel,
@@ -893,8 +927,9 @@ export function simulateWorkflowRoute(
         id: p.id,
         fullName: p.fullName,
         orgId: p.orgId,
-        orgName: p.orgId ? input.officeNameMap?.[p.orgId] || null : null,
+        orgName: "LEDIPO",
       })),
+      note: stepNote,
     });
   }
 

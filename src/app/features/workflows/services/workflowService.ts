@@ -14,6 +14,7 @@ import type {
   WorkflowNodeRecord,
   WorkflowNodeType,
   WorkflowOfficeOption,
+  WorkflowPublishLockStatus,
   WorkflowScopeResolution,
   WorkflowStaffMember,
   WorkflowVersionGraph,
@@ -24,6 +25,9 @@ import type {
 export const BUILTIN_WORKFLOW_KEYS = new Set<string>([
   "cash_advance_approval",
   "task_review_flow",
+  "subtask_review_flow",
+  "project_opening_approval",
+  "project_funding_approval",
   "project_closeout_seal",
   "office_petty_cash_flow",
 ]);
@@ -449,6 +453,40 @@ export async function saveDraftWorkflowGraph(
     nodes: fresh.nodes,
     edges: fresh.edges,
     validation: (valRes.data as GraphValidationResult) || { valid: true, errors: [], warnings: [] },
+  };
+}
+
+export async function fetchWorkflowPublishLock(): Promise<WorkflowPublishLockStatus> {
+  const { data, error } = await supabase.rpc("wf_check_publish_lock");
+  if (error) throw error;
+  const payload = (data || {}) as Record<string, any>;
+  const activeProjects = Array.isArray(payload.active_projects)
+    ? payload.active_projects.map((row: Record<string, any>) => ({
+        id: String(row.id),
+        title: String(row.title || "Untitled Project"),
+        status: String(row.status || "active"),
+        orgName: row.org_name ? String(row.org_name) : null,
+      }))
+    : [];
+  const openInstances = Array.isArray(payload.open_instances)
+    ? payload.open_instances.map((row: Record<string, any>) => ({
+        id: String(row.id),
+        entityTitle: String(row.entity_title || "Approval Request"),
+        status: String(row.status || "in_progress"),
+        workflowName: String(row.workflow_name || "Approval Flow"),
+      }))
+    : [];
+  const activeProjectCount = Number(payload.active_project_count) || activeProjects.length;
+  const openInstanceCount = Number(payload.open_instance_count) || openInstances.length;
+  return {
+    canPublish:
+      typeof payload.can_publish === "boolean"
+        ? payload.can_publish
+        : activeProjectCount === 0 && openInstanceCount === 0,
+    activeProjectCount,
+    activeProjects,
+    openInstanceCount,
+    openInstances,
   };
 }
 
