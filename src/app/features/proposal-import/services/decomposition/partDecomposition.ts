@@ -1,6 +1,6 @@
 import type { Employee } from "../../../../services/employeeService";
 import type { EmployeeNotesMap } from "../../../../services/employeeNotesService";
-import type { AiQueueUpdate } from "../../../ai";
+import { isAiRateLimitError, isNonRetryableAiError, type AiQueueUpdate } from "../../../ai";
 import type {
   ProposalDecompositionActivity,
   ProposalDecompositionResult,
@@ -139,8 +139,9 @@ ${part.sourceActions ? `Produce exactly ${part.sourceActions.length} tasks in so
       tasks: parsed.tasks,
     };
   } catch (err) {
+    if (isNonRetryableAiError(err)) throw err;
     const detail = err instanceof Error ? err.message : "Unknown AI error";
-    throw new Error(`DeepSeek could not decompose "${part.title}": ${detail}`);
+    throw new Error(`AI could not decompose "${part.title}": ${detail}`);
   }
 }
 
@@ -195,7 +196,18 @@ export async function decomposeProposalByPart(
         extractBudgetSchedule(proposalText);
     for (let i = 0; i < boundedParts.length; i++) {
       onProgress?.(i + 1, boundedParts.length, boundedParts[i].title);
-      activities.push(await decomposeSinglePart(boundedParts[i], employees, employeeNotes, onQueueUpdate, budgetSchedule, options?.addSubtasks));
+      try {
+        activities.push(await decomposeSinglePart(boundedParts[i], employees, employeeNotes, onQueueUpdate, budgetSchedule, options?.addSubtasks));
+      } catch (err) {
+        if (isAiRateLimitError(err)) {
+          const waitSec = Math.min(35, Math.max(5, err.retryAfterSec || 15));
+          onProgress?.(i + 1, boundedParts.length, `Waiting ${waitSec}s for Gemini rate limit before ${boundedParts[i].title}…`);
+          await new Promise(resolve => globalThis.setTimeout(resolve, waitSec * 1000));
+          activities.push(await decomposeSinglePart(boundedParts[i], employees, employeeNotes, onQueueUpdate, budgetSchedule, options?.addSubtasks));
+        } else {
+          throw err;
+        }
+      }
     }
   }
 

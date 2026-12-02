@@ -49,6 +49,7 @@ export function AdministrationWorkspace({ activeSection = 'users', activePage }:
   const accessTab: UserManagementTab =
     subTab === 'user-access' ? 'user-access' : 'role-defaults';
   const systemTab: SystemIntegrationsTab =
+    subTab === 'ai-engine' ||
     subTab === 'statuses' ||
     subTab === 'skills' ||
     subTab === 'workload' ||

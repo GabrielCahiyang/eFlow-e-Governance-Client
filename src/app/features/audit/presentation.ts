@@ -67,8 +67,10 @@ const ACTION_LABELS: Record<string, string> = {
   "backup.downloaded": "Backup downloaded",
   "backup.deleted": "Backup deleted",
   "settings.general.updated": "General system settings updated",
+  "settings.ai_engine.updated": "AI Engine settings updated",
   "settings.presentation.updated": "System branding updated",
   "settings.login_branding.updated": "Sign-in branding updated",
+  "collaboration.ai_assignment_recommended": "AI collaboration staffing recommended",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -115,6 +117,12 @@ const FIELD_LABELS: Record<string, string> = {
   maintenance_banner_enabled: "Maintenance banner",
   maintenance_banner_message: "Maintenance notice",
   due_soon_days: "Due-soon warning window (days)",
+  ai_provider: "Active AI engine",
+  ai_gemini_model: "Gemini primary model",
+  ai_gemini_help_model: "Gemini Help Assistant model",
+  ai_gemini_quota_cascade: "Gemini Free-Tier auto-cascade",
+  ai_auto_fallback: "Automatic AI engine failover",
+  gemini_key_masked: "Gemini API key",
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -230,6 +238,11 @@ export function presentAuditValue(
   }
 
   const text = String(value);
+  if (key === "ai_provider") {
+    return {
+      display: text === "gemini" ? "Google Gemini API" : text === "local" ? "Local AI Server" : text,
+    };
+  }
   if (key === "status")
     return {
       display: text

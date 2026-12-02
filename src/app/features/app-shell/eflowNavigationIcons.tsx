@@ -38,6 +38,7 @@ const destinationIcons: Record<string, LucideIcon> = {
   'Status Maintenance': Tags,
   'Workspace Policy': ShieldEllipsis,
   'Email & Integrations': Mail,
+  'AI Engine': Cpu,
   'Runtime / AI Health': Cpu,
   'Backup & Export': DatabaseBackup,
   'Accounting Overview': ChartNoAxesCombined,

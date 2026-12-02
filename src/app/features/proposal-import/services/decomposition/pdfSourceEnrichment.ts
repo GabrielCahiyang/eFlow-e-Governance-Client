@@ -71,7 +71,7 @@ export async function enrichPdfSourceTasksWithMetadata(
   const raw = readAiText(response).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const payload = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] || '{}');
   if (!Array.isArray(payload.tasks) || payload.tasks.length !== actions.length) {
-    throw new Error('The AI server returned an incomplete PDF table. Restart the updated AI server and try again. No work was saved.');
+    throw new Error('The AI returned an incomplete PDF table. Please try again. No work was saved.');
   }
 
   const sourceKeys = new Set(sourceTasks.map(task => task.key));

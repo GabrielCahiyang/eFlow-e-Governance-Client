@@ -1,4 +1,4 @@
-import { readAiText, requestAiChat } from '../../ai';
+import { isNonRetryableAiError, readAiText, requestAiChat } from '../../ai';
 import { getPhilippineCalendarDate } from '../../../shared/calendarDates';
 import { reviewedImportPayload, type ProjectImportDraft } from '../../project-import';
 import { parseProjectTaskGroups, type ProjectTaskGroup } from '../../work-templates';
@@ -33,7 +33,8 @@ export async function generateProjectTaskGroups(project: ProjectDescription) {
     const groups = parseProjectTaskGroups(JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] || '{}').groups);
     if (groups.some(group => group.tasks.some(task => !task.subtasks.length))) throw new Error('Missing subtasks.');
     return groups;
-  } catch {
+  } catch (err) {
+    if (isNonRetryableAiError(err)) throw err;
     throw new Error('The AI returned an invalid work plan. Try again or use a template.');
   }
 }

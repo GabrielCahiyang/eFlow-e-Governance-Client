@@ -1,3 +1,4 @@
+import { isAiServiceUnavailableError, isNonRetryableAiError } from '../../ai';
 import { prepareAutoAssignment,applyAutoAssignment } from './autoAssignment';
 export async function assignRemainingOfficeWork(ids:string[],onProgress:(message:string)=>void){
  const {fetchWorkTree}=await import('../../nested-work');
@@ -6,7 +7,10 @@ export async function assignRemainingOfficeWork(ids:string[],onProgress:(message
   try{const snapshot=await fetchWorkTree(ids[index]);if(snapshot.root.lead||!snapshot.root.open)continue;
    onProgress(`Choosing people for task ${index+1} of ${ids.length}`);
    const request=await prepareAutoAssignment(snapshot,()=>{});await applyAutoAssignment(request);assigned++;
-  }catch(reason){failures.push((reason as Error).message);}
+  }catch(reason){
+   failures.push(reason instanceof Error ? reason.message : 'Auto-assignment failed.');
+   if(isNonRetryableAiError(reason)||isAiServiceUnavailableError(reason))break;
+  }
  }
  return {assigned,failures};
 }

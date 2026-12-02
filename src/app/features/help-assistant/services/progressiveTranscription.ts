@@ -1,3 +1,4 @@
+import { isNonRetryableAiError } from '../../ai';
 import { transcribeHelp } from './helpApi';
 
 type Snapshot = { turn: number; audio: Blob; final: boolean };
@@ -57,8 +58,14 @@ export class ProgressiveTranscription {
             this.events.onFinal?.(text);
           } else if (text) this.events.onText((this.accumulate ? [...this.committed, text].join(' ') : text).slice(0, 2000));
         } catch (cause) {
-          if (!controller.signal.aborted && generation === this.generation && !this.closed)
+          if (!controller.signal.aborted && generation === this.generation && !this.closed) {
             this.events.onError(cause instanceof Error ? cause.message : 'Transcription failed. Try the mic again.', snapshot.final);
+            if (isNonRetryableAiError(cause)) {
+              this.preview = undefined;
+              this.finals = [];
+              break;
+            }
+          }
         } finally {
           if (this.controller === controller) {
             this.controller = undefined; this.activeSnapshot = undefined;

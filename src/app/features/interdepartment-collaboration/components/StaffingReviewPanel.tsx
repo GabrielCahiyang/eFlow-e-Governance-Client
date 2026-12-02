@@ -1,4 +1,5 @@
 import { readableUiError } from '../../../shared/userFacingError';
+import { isAiUpstreamUnavailableError, isNonRetryableAiError } from '../../ai';
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { useReviewedMutation } from "../../../shared/useReviewedMutation";
 import { useExplicitDraft } from "../../../shared/useExplicitDraft";
@@ -217,6 +218,7 @@ export function StaffingReviewPanel({
   const recommend = async () => {
     if (!onRecommend || draft.pendingRef.current) return;
     draft.pendingRef.current = true;
+    setSaveError("");
     setRecommending(true);
     try {
       const recommendations = await onRecommend();
@@ -228,6 +230,12 @@ export function StaffingReviewPanel({
         throw new Error(
           "Staffing changed while suggestions were loading. Run recommendations again against the current plan.",
         );
+      if (!recommendations.length) {
+        setSaveError(
+          "No eligible staffing recommendations were returned for the active collaboration offices.",
+        );
+        return;
+      }
       setWorking((current) => ({
         ...current,
         tasks: current.tasks.map((task) => {
@@ -249,7 +257,9 @@ export function StaffingReviewPanel({
       }));
     } catch (error) {
       setSaveError(
-        readableUiError(error, "Team suggestions could not be loaded.", 'read'),
+        isNonRetryableAiError(error) || isAiUpstreamUnavailableError(error)
+          ? error.message
+          : readableUiError(error, "Team suggestions could not be loaded.", 'read'),
       );
     } finally {
       draft.pendingRef.current = false;

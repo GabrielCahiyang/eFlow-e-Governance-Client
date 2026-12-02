@@ -48,6 +48,7 @@ export interface WorkflowStudioHelperProps {
   onApplyQuickFix: (fix: WorkflowAdvisorQuickFix) => void;
   onOpenSimulator: () => void;
   onCreateOrOpenDraft: () => void;
+  onOpenAiBuilder?: () => void;
 }
 
 interface ChatEntry {
@@ -418,6 +419,7 @@ export function WorkflowStudioHelper({
   onApplyQuickFix,
   onOpenSimulator,
   onCreateOrOpenDraft,
+  onOpenAiBuilder,
 }: WorkflowStudioHelperProps) {
   const [activeTab, setActiveTab] = useState<HelperTabId>(initialTab);
   const [scene, setScene] = useState<HelperDemoSceneId>("add_drag");
@@ -762,6 +764,16 @@ export function WorkflowStudioHelper({
                   locked, whether any block is useless, how Project/Task/Subtask Leads work, or how
                   to connect stages.
                 </p>
+                {onOpenAiBuilder && (
+                  <button
+                    type="button"
+                    className="eflow-wf-helper-action-btn self-start mt-1"
+                    onClick={onOpenAiBuilder}
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    Want AI to build or edit stages? Open AI Builder
+                  </button>
+                )}
               </div>
             ) : (
               chatHistory.map((entry) => (

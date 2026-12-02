@@ -131,6 +131,7 @@ import {
   type WorkflowTransitionEdgeData,
 } from "./WorkflowStepEdge";
 import { WorkflowStudioHelper, type HelperTabId } from "./WorkflowStudioHelper";
+import { WorkflowAiBuilderDrawer } from "./WorkflowAiBuilderDrawer";
 import { WorkflowTableView } from "./WorkflowTableView";
 
 interface GraphSnapshot {
@@ -231,6 +232,7 @@ export function WorkflowFlowBuilder() {
   const [flowMenuOpen, setFlowMenuOpen] = useState(false);
   const [validationOpen, setValidationOpen] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
+  const [aiBuilderOpen, setAiBuilderOpen] = useState(false);
   const [helperTab, setHelperTab] = useState<HelperTabId>("audit");
 
   const addMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1239,6 +1241,7 @@ export function WorkflowFlowBuilder() {
             setSelectedEdgeId(edgeId);
             setSelectedNodeId(null);
             setHelperOpen(false);
+            setAiBuilderOpen(false);
           },
           onInsertOnEdge: isDraft ? handleInsertOnEdge : undefined,
           onDeleteEdge: isDraft ? handleDeleteEdge : undefined,
@@ -1925,8 +1928,100 @@ export function WorkflowFlowBuilder() {
     ],
   );
 
+  const handleApplyAiGraph = useCallback(
+    (nextNodes: WorkflowNodeRecord[], nextEdges: WorkflowEdgeRecord[]) => {
+      if (!isDraft || !selectedVersionId) return;
+      const retaggedNodes = nextNodes.map((n) => ({ ...n, versionId: selectedVersionId }));
+      const retaggedEdges = nextEdges.map((e) => ({ ...e, versionId: selectedVersionId }));
+      const arranged = autoLayoutWorkflowNodes(retaggedNodes, retaggedEdges, direction);
+      commitGraph(arranged, retaggedEdges, direction);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      scheduleFitView(220);
+      toast(
+        "AI flow applied to draft. Press Ctrl+Z to undo or Save Draft when ready.",
+        "success",
+      );
+    },
+    [isDraft, selectedVersionId, direction, commitGraph, scheduleFitView, toast],
+  );
+
+  const handleCreateOrOpenDraftAndApply = useCallback(
+    async (
+      nextNodes: WorkflowNodeRecord[],
+      nextEdges: WorkflowEdgeRecord[],
+    ): Promise<boolean> => {
+      if (!selectedBlueprintId || busyAction) return false;
+      if (existingDraftVersion) {
+        const ok = await confirm({
+          title: `Replace Draft (v${existingDraftVersion.versionNumber}) stages?`,
+          description:
+            "This opens your existing Draft version and replaces its canvas stages with the AI-generated flow. You can press Ctrl+Z to undo before saving.",
+          actionLabel: "Open Draft & Apply",
+          cancelLabel: "Cancel",
+        });
+        if (!ok) return false;
+      }
+
+      setBusyAction("clone");
+      try {
+        const targetDraftId = existingDraftVersion
+          ? existingDraftVersion.id
+          : await cloneWorkflowToDraft(selectedBlueprintId);
+        const baseDraft = await fetchWorkflowVersionGraph(targetDraftId);
+        await loadWorkspace(selectedBlueprintId, targetDraftId);
+
+        const targetDirection = baseDraft.version.layoutDirection || direction;
+        const retaggedNodes = nextNodes.map((n) => ({ ...n, versionId: targetDraftId }));
+        const retaggedEdges = nextEdges.map((e) => ({ ...e, versionId: targetDraftId }));
+        const arranged = autoLayoutWorkflowNodes(retaggedNodes, retaggedEdges, targetDirection);
+
+        setUndoStack([
+          {
+            nodes: baseDraft.nodes,
+            edges: baseDraft.edges,
+            direction: targetDirection,
+          },
+        ]);
+        setRedoStack([]);
+        setNodes(arranged);
+        setEdges(retaggedEdges);
+        setDirection(targetDirection);
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+        setDirty(true);
+        scheduleFitView(220);
+        toast(
+          existingDraftVersion
+            ? `Opened Draft (v${existingDraftVersion.versionNumber}) and applied AI flow. Press Ctrl+Z to undo or Save Draft when ready.`
+            : "Draft version created and AI flow applied. Press Ctrl+Z to undo or Save Draft when ready.",
+          "success",
+        );
+        return true;
+      } catch (error) {
+        toast(
+          readableUiError(error, "Could not prepare a draft version for the AI flow.", "write"),
+          "error",
+        );
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [
+      selectedBlueprintId,
+      busyAction,
+      existingDraftVersion,
+      confirm,
+      loadWorkspace,
+      direction,
+      scheduleFitView,
+      toast,
+    ],
+  );
+
   const inspectorOpen = Boolean(selectedNode || selectedEdge);
-  const sidePanelOpen = helperOpen || inspectorOpen;
+  const sidePanelOpen = aiBuilderOpen || helperOpen || inspectorOpen;
 
   // Derived inspector routing data
   const inspectorForwardTargets = useMemo(() => {
@@ -2156,6 +2251,29 @@ export function WorkflowFlowBuilder() {
 
           <Button
             type="button"
+            variant={aiBuilderOpen ? "default" : "outline"}
+            size="sm"
+            aria-pressed={aiBuilderOpen}
+            disabled={!selectedBlueprint || loading}
+            title="Build or modify this approval flow using AI with strict role & route validation"
+            onClick={() => {
+              setAiBuilderOpen((open) => {
+                const next = !open;
+                if (next) {
+                  setHelperOpen(false);
+                  setSelectedNodeId(null);
+                  setSelectedEdgeId(null);
+                }
+                return next;
+              });
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>AI Builder</span>
+          </Button>
+
+          <Button
+            type="button"
             variant={helperOpen ? "default" : "outline"}
             size="sm"
             aria-pressed={helperOpen}
@@ -2164,6 +2282,7 @@ export function WorkflowFlowBuilder() {
               setHelperOpen((open) => {
                 const next = !open;
                 if (next) {
+                  setAiBuilderOpen(false);
                   setHelperTab(helperAlertCount > 0 ? "audit" : "watch");
                 }
                 return next;
@@ -2472,6 +2591,7 @@ export function WorkflowFlowBuilder() {
               setSelectedNodeId(nodeId);
               setSelectedEdgeId(null);
               setHelperOpen(false);
+              setAiBuilderOpen(false);
             }}
             onUpdateNode={updateNodeById}
             onSetPrimaryForwardTarget={(srcId, tgtId) =>
@@ -2544,11 +2664,13 @@ export function WorkflowFlowBuilder() {
                   setSelectedNodeId(node.id);
                   setSelectedEdgeId(null);
                   setHelperOpen(false);
+                  setAiBuilderOpen(false);
                 }}
                 onEdgeClick={(_event, edge) => {
                   setSelectedEdgeId(edge.id);
                   setSelectedNodeId(null);
                   setHelperOpen(false);
+                  setAiBuilderOpen(false);
                 }}
                 onPaneClick={() => {
                   setSelectedNodeId(null);
@@ -2772,7 +2894,11 @@ export function WorkflowFlowBuilder() {
                   aria-label="Open Flow Helper"
                   aria-pressed={helperOpen}
                   onClick={() => {
-                    setHelperOpen((v) => !v);
+                    setHelperOpen((v) => {
+                      const next = !v;
+                      if (next) setAiBuilderOpen(false);
+                      return next;
+                    });
                     setHelperTab("watch");
                   }}
                 >
@@ -2783,8 +2909,27 @@ export function WorkflowFlowBuilder() {
           </div>
         )}
 
-        {/* ── INTERACTIVE FLOW HELPER OR CONTEXTUAL STAGE INSPECTOR ── */}
-        {helperOpen ? (
+        {/* ── AI FLOW BUILDER, INTERACTIVE FLOW HELPER, OR CONTEXTUAL STAGE INSPECTOR ── */}
+        {aiBuilderOpen && selectedBlueprint ? (
+          <WorkflowAiBuilderDrawer
+            open={aiBuilderOpen}
+            blueprintId={selectedBlueprint.id}
+            blueprintName={selectedBlueprint.name}
+            entityType={selectedBlueprint.entityType}
+            versionId={selectedVersionId}
+            isDraft={Boolean(isDraft)}
+            existingDraftVersionNumber={existingDraftVersion?.versionNumber ?? null}
+            direction={direction}
+            assignableRoles={assignableRoles}
+            staff={staff}
+            currentNodes={nodes}
+            currentEdges={edges}
+            applying={busyAction === "clone"}
+            onClose={() => setAiBuilderOpen(false)}
+            onApplyToDraft={handleApplyAiGraph}
+            onCreateOrOpenDraftAndApply={handleCreateOrOpenDraftAndApply}
+          />
+        ) : helperOpen ? (
           <WorkflowStudioHelper
             open={helperOpen}
             initialTab={helperTab}
@@ -2803,6 +2948,12 @@ export function WorkflowFlowBuilder() {
             onApplyQuickFix={handleApplyQuickFix}
             onOpenSimulator={() => setSimOpen(true)}
             onCreateOrOpenDraft={() => void handleOpenOrCreateDraft()}
+            onOpenAiBuilder={() => {
+              setHelperOpen(false);
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setAiBuilderOpen(true);
+            }}
           />
         ) : inspectorOpen ? (
           <aside className="eflow-wf-inspector" aria-label="Stage inspector">

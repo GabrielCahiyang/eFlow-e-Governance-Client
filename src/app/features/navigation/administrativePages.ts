@@ -1,3 +1,5 @@
+import { isAdminRole } from "../../shared/roles";
+
 /** Five consolidated support-center destinations with backward-compatible deep-link resolution. */
 export const administrativePages = [
   {
@@ -38,6 +40,7 @@ export const administrativeSubPages = [
   { label: "Lockouts & Security", kind: "People & Access", section: "users", page: "Locked out accounts", adminOnly: true },
   { label: "Role Defaults", kind: "People & Access", section: "users", page: "Role Defaults", adminOnly: true },
   { label: "Individual Access", kind: "People & Access", section: "users", page: "User Access", adminOnly: true },
+  { label: "AI Engine", kind: "System", section: "administration", page: "AI Engine", adminOnly: true },
   { label: "Work Statuses", kind: "System", section: "administration", page: "Status Maintenance", adminOnly: true },
   { label: "Skill Tags", kind: "System", section: "administration", page: "Skill Tags", adminOnly: true },
   { label: "Workload & Process Mining", kind: "System", section: "administration", page: "Workload & Process Mining", adminOnly: true },
@@ -54,6 +57,7 @@ const ADMIN_ONLY_LEGACY_PAGES = new Set([
   "Role Defaults",
   "User Access",
   "Individual Access",
+  "AI Engine",
   "Approval Flows",
   "Roles & Access",
   "Status Maintenance",
@@ -79,7 +83,7 @@ export function getAuthorizedSupportPages(
 ) {
   return administrativePages.filter(
     (page) =>
-      can(page.permission) && (!("adminOnly" in page) || role === "admin"),
+      can(page.permission) && (!("adminOnly" in page) || isAdminRole(role)),
   );
 }
 
@@ -93,8 +97,8 @@ export function isSupportPageAuthorized(
   if (!canonicalPage) return false;
   const entry = administrativePages.find((item) => item.label === canonicalPage);
   if (!entry || !can(entry.permission)) return false;
-  if ("adminOnly" in entry && entry.adminOnly && role !== "admin") return false;
-  if (requestedPage && ADMIN_ONLY_LEGACY_PAGES.has(requestedPage) && role !== "admin") return false;
+  if ("adminOnly" in entry && entry.adminOnly && !isAdminRole(role)) return false;
+  if (requestedPage && ADMIN_ONLY_LEGACY_PAGES.has(requestedPage) && !isAdminRole(role)) return false;
   return true;
 }
 
@@ -116,6 +120,7 @@ const PAGE_TO_CANONICAL: Record<string, (typeof administrativePages)[number]["la
   "System & Maintenance": "System & Maintenance",
   "System & Integrations": "System & Maintenance",
   "System Settings": "System & Maintenance",
+  "AI Engine": "System & Maintenance",
   "Status Maintenance": "System & Maintenance",
   "Work Statuses": "System & Maintenance",
   "Skill Tags": "System & Maintenance",
@@ -150,6 +155,7 @@ export function resolveSupportSubTab(section: string, page?: string): string | u
   if (page === "Locked out accounts" || page === "Lockouts & Security") return "locked-accounts";
   if (page === "Role Defaults" || (section === "permissions" && !page)) return "role-defaults";
   if (page === "User Access" || page === "Individual Access") return "user-access";
+  if (page === "AI Engine") return "ai-engine";
   if (page === "Approval Flows") return "approval-flows";
   if (page === "Status Maintenance" || page === "Work Statuses") return "statuses";
   if (page === "Skill Tags") return "skills";

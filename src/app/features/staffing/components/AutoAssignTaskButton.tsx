@@ -24,7 +24,7 @@ export function AutoAssignTaskButton({snapshot,disabled,onBusyChange,onAssigned}
   return <section className="r7-auto-assignment" aria-label="AI task assignment">
     <div><strong>Let AI choose the team</strong><p>Review eligible people across your office and assign the best fit to this task.</p></div>
     <button type="button" disabled={disabled||busy||saved} onClick={()=>void assign()}><Sparkles size={16} aria-hidden="true"/>{busy?'Assigning…':saved?'Team assigned':request.current?'Retry assignment':'AI auto assign'}</button>
-    <small>Qwen3.5 4B + LAYA review · Existing assignments stay unchanged.</small>
+    <small>Validated AI staffing review · Existing assignments stay unchanged.</small>
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
   </section>;
 }

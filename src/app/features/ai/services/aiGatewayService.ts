@@ -1,5 +1,10 @@
 import { fetchConfig } from "../../../../lib/supabaseService";
 import { controlPanelFetch } from "../../../shared/controlPanelClient";
+import {
+  invokeGeminiEdge,
+  isNonRetryableAiError,
+  runWithAiProvider,
+} from "./geminiEdgeClient";
 
 const DEFAULT_MODEL = "deepseek-r1:8b";
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
@@ -115,6 +120,9 @@ function normalizeOptions(
 }
 
 function isRetryableTransportError(error: unknown): boolean {
+  if (isNonRetryableAiError(error)) {
+    return false;
+  }
   if (error instanceof TypeError) {
     return true;
   }
@@ -168,11 +176,91 @@ function wait(delayMs: number): Promise<void> {
   return new Promise((resolve) => globalThis.setTimeout(resolve, delayMs));
 }
 
+async function requestAiChatViaGeminiEdge(
+  request: AiChatRequest,
+  options: Required<Omit<AiChatRequestOptions, "onQueueUpdate">> &
+    Pick<AiChatRequestOptions, "onQueueUpdate">,
+): Promise<AiChatResponse> {
+  const stageLabel = request.workspace_decomposition
+    ? "Decomposing document with Gemini AI…"
+    : request.pdf_table_enrichment
+      ? "Enriching PDF work table & funding with Gemini AI…"
+      : request.pdf_office_extraction
+        ? "Checking office evidence with Gemini AI…"
+        : request.workspace_staffing
+          ? "Evaluating eligible staff with Gemini AI…"
+          : "Generating response with Gemini AI…";
+
+  options.onQueueUpdate?.({
+    jobId: options.requestId,
+    status: "processing",
+    position: 0,
+    jobsAhead: 0,
+    queueDepth: 1,
+    progress: {
+      stage: "gemini_cloud",
+      message: stageLabel,
+    },
+  });
+
+  const timeoutFloorMs =
+    request.workspace_decomposition || request.pdf_table_enrichment ? 240_000 : 120_000;
+  const result = await invokeGeminiEdge<AiChatResponse>(
+    "ai_chat",
+    {
+      messages: request.messages,
+      stream: false,
+      request_id: options.requestId,
+      ...(request.pdf_office_extraction ? { pdf_office_extraction: request.pdf_office_extraction } : {}),
+      ...(request.workspace_decomposition ? { workspace_decomposition: request.workspace_decomposition } : {}),
+      ...(request.workspace_staffing ? { workspace_staffing: request.workspace_staffing } : {}),
+      ...(request.pdf_table_enrichment ? { pdf_table_enrichment: request.pdf_table_enrichment } : {}),
+    },
+    { timeoutMs: Math.max(options.requestTimeoutMs, timeoutFloorMs) },
+  );
+
+  options.onQueueUpdate?.({
+    jobId: options.requestId,
+    status: "completed",
+    position: null,
+    jobsAhead: 0,
+    queueDepth: 0,
+    progress: {
+      stage: "completed",
+      message: "Completed via Gemini AI.",
+    },
+  });
+
+  return result;
+}
+
 export async function requestAiChat(
   request: AiChatRequest,
   timeoutOrOptions: number | AiChatRequestOptions,
 ): Promise<AiChatResponse> {
   const options = normalizeOptions(timeoutOrOptions);
+  return runWithAiProvider({
+    runGemini: () => requestAiChatViaGeminiEdge(request, options),
+    runLocal: (ctx) => requestAiChatViaLocalServer(request, options, Boolean(ctx?.fastFail)),
+  });
+}
+
+/** Direct Local AI Server call for callers that manage their own dedicated Gemini Edge action via runWithAiProvider. */
+export async function requestLocalAiChatOnly(
+  request: AiChatRequest,
+  timeoutOrOptions: number | AiChatRequestOptions,
+  fastFailSubmit = false,
+): Promise<AiChatResponse> {
+  const options = normalizeOptions(timeoutOrOptions);
+  return requestAiChatViaLocalServer(request, options, fastFailSubmit);
+}
+
+async function requestAiChatViaLocalServer(
+  request: AiChatRequest,
+  options: Required<Omit<AiChatRequestOptions, "onQueueUpdate">> &
+    Pick<AiChatRequestOptions, "onQueueUpdate">,
+  fastFailSubmit = false,
+): Promise<AiChatResponse> {
   const requestId = options.requestId;
   const resolvedModel = await resolveModel(request.model);
   const submitBody = JSON.stringify({
@@ -189,8 +277,9 @@ export async function requestAiChat(
   const withReconnect = async <T>(
     operation: () => Promise<T>,
     activeJobId?: string,
+    overrideBudgetMs?: number,
   ): Promise<T> => {
-    const budgetMs = Math.max(0, options.reconnectBudgetMs);
+    const budgetMs = Math.max(0, overrideBudgetMs ?? options.reconnectBudgetMs);
     const reconnectDeadline = Date.now() + budgetMs;
     let attempt = 0;
     while (true) {
@@ -223,22 +312,26 @@ export async function requestAiChat(
   };
 
   const submitJob = () =>
-    withReconnect(async () => {
-      const submitResponse = await controlPanelFetch(
-        "ai/jobs",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: submitBody,
-        },
-        {
-          timeoutMs: options.requestTimeoutMs,
-          retryOnEndpointChange: true,
-          requireAiOnline: true,
-        },
-      );
-      return readJobResponse(submitResponse);
-    });
+    withReconnect(
+      async () => {
+        const submitResponse = await controlPanelFetch(
+          "ai/jobs",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: submitBody,
+          },
+          {
+            timeoutMs: options.requestTimeoutMs,
+            retryOnEndpointChange: !fastFailSubmit,
+            requireAiOnline: true,
+          },
+        );
+        return readJobResponse(submitResponse);
+      },
+      undefined,
+      fastFailSubmit ? 0 : undefined,
+    );
 
   let job = await submitJob();
   options.onQueueUpdate?.(queueUpdate(job));

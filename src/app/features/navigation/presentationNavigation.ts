@@ -64,9 +64,22 @@ export function searchNavigation(query: string, items: ShellNavigationItem[], pr
   const isAdmin = items.some(item => item.pages.some(page => page.label === 'Roles & Access'));
   for (const sub of administrativeSubPages) {
     if ('adminOnly' in sub && sub.adminOnly && !isAdmin) continue;
-    if (!items.some(item => item.id === sub.section)) continue;
+    const parentPage = resolveSupportPage(sub.section, sub.page);
+    const host = items.find(
+      item =>
+        item.id === sub.section ||
+        (parentPage ? item.pages.some(page => page.label === parentPage) : false),
+    );
+    if (!host) continue;
     if (!destinations.some(entry => entry.title === sub.label)) {
-      destinations.push({ id: `${sub.section}:sub:${sub.label}`, title: sub.label, kind: sub.kind, section: sub.section, page: sub.page, projectId: undefined });
+      destinations.push({
+        id: `${host.id}:sub:${sub.label}`,
+        title: sub.label,
+        kind: sub.kind,
+        section: host.id,
+        page: sub.page,
+        projectId: undefined,
+      });
     }
   }
   if (items.some(item => item.id === 'projects')) destinations.push(...projects.map(project => ({ id: project.id, title: project.title, kind: 'Project', section: 'projects', page: 'Projects', projectId: project.id })));

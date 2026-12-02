@@ -6,6 +6,8 @@ import {
   readAiText,
   requestAiChat,
   isAiServiceUnavailableError,
+  isAiUpstreamUnavailableError,
+  isNonRetryableAiError,
   type AiQueueUpdate,
 } from "../features/ai";
 
@@ -237,7 +239,11 @@ export const recommendTeam = async (
       if (parsed) return parsed;
     } catch (error) {
       console.warn(`[LLM] Attempt ${attempt} failed:`, error);
-      if (isAiServiceUnavailableError(error)) throw error;
+      if (
+        isAiServiceUnavailableError(error) ||
+        isNonRetryableAiError(error) ||
+        isAiUpstreamUnavailableError(error)
+      ) throw error;
       if (attempt >= LLM_MAX_ATTEMPTS) break;
     }
   }
@@ -275,7 +281,11 @@ export const recommendTeamsForTasks = async (
         recommendations[request.task.id] = result;
       }
     } catch (error) {
-      if (isAiServiceUnavailableError(error)) throw error;
+      if (
+        isAiServiceUnavailableError(error) ||
+        isNonRetryableAiError(error) ||
+        isAiUpstreamUnavailableError(error)
+      ) throw error;
       // Invalid AI output can still use the deterministic scoring fallback.
     }
   }

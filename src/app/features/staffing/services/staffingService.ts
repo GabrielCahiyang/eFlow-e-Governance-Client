@@ -1,7 +1,15 @@
 import { phase2Request } from '../../../shared/phase2Api';
-import { readAiText, requestAiChat, type AiQueueUpdate } from '../../ai';
+import { invokeGeminiEdge, readAiText, requestAiChat, runWithAiProvider, type AiQueueUpdate } from '../../ai';
 import type { StaffingContext, StaffRecommendation } from '../types';
-export const fetchStaffingContext = (taskId: string) => phase2Request<StaffingContext>('staffing/'+encodeURIComponent(taskId)+'/context');
+export const fetchStaffingContext = (taskId: string, autoAssign = false) =>
+  runWithAiProvider({
+    runGemini: () =>
+      invokeGeminiEdge<StaffingContext>('staffing_context', { taskId, autoAssign }),
+    runLocal: () =>
+      phase2Request<StaffingContext>(
+        `staffing/${encodeURIComponent(taskId)}/context${autoAssign ? '?auto_assign=true' : ''}`,
+      ),
+  });
 export function parseStaffRecommendations(text: string, context: StaffingContext): StaffRecommendation[] {
   const payload: unknown = JSON.parse(text);
   if (!payload || typeof payload !== 'object' || !('recommendations' in payload) || !Array.isArray(payload.recommendations)) throw new Error('The AI response was incomplete. Try again.');

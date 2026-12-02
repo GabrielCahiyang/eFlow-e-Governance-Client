@@ -1,4 +1,10 @@
-import { readAiText, requestAiChat, type AiQueueUpdate } from '../../ai';
+import {
+  getActiveAiProviderConfig,
+  isAiRateLimitError,
+  readAiText,
+  requestAiChat,
+  type AiQueueUpdate,
+} from '../../ai';
 import type { ProjectImportDraft, ProposedOffice } from '../types';
 
 const normalized=(text:string)=>text.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
@@ -31,11 +37,12 @@ export function parsePdfOffices(raw:string,source:string,taskKeys:string[],taskT
 }
 
 /** Overlap preserves sentences near a boundary; no document tail is discarded. */
-export function officeSourceChunks(source:string):string[] {
+export function officeSourceChunks(source:string, maxChars = 3200):string[] {
  const chunks:string[]=[];let start=0;
+ const minBoundary = Math.max(400, maxChars - 800);
  while(start<source.length){
-  let end=Math.min(start+3200,source.length);
-  if(end<source.length){const boundary=source.lastIndexOf(' ',end);if(boundary>start+2400)end=boundary;}
+  let end=Math.min(start+maxChars,source.length);
+  if(end<source.length){const boundary=source.lastIndexOf(' ',end);if(boundary>start+minBoundary)end=boundary;}
   chunks.push(source.slice(start,end));
   if(end===source.length)break;
   start=Math.max(start+1,end-500);
@@ -65,15 +72,48 @@ export function mergeOfficeExtractions(parts:OfficeExtraction[]):OfficeExtractio
 
 export async function extractPdfOffices(source:string,draft:ProjectImportDraft,requestId:string,onQueueUpdate:(update:AiQueueUpdate)=>void) {
  const tasks=draft.groups.flatMap(group=>group.tasks).map(task=>({key:task.key,title:task.title}));
- // Bound both document and task context; Qwen uses a finite context window.
- const documents=officeSourceChunks(source),taskBatches:typeof tasks[]=[[]];
- for(const task of tasks){let batch=taskBatches[taskBatches.length-1];if(batch.length&&JSON.stringify([...batch,task]).length>1800){batch=[];taskBatches.push(batch);}batch.push(task);}
+ const providerCfg = await getActiveAiProviderConfig().catch(() => null);
+ const useGeminiLargeChunks = providerCfg?.provider === 'gemini';
+ // Use large 20K-char windows on Gemini (1M context) to avoid 15-RPM bursts; keep 3.2K windows for local Qwen.
+ const documents=officeSourceChunks(source, useGeminiLargeChunks ? 20_000 : 3200);
+ const taskBatches:typeof tasks[]=[[]];
+ const taskJsonLimit = useGeminiLargeChunks ? 20_000 : 1800;
+ for(const task of tasks){
+  let batch=taskBatches[taskBatches.length-1];
+  if(batch.length && (batch.length >= 100 || JSON.stringify([...batch,task]).length>taskJsonLimit)){batch=[];taskBatches.push(batch);}
+  batch.push(task);
+ }
  const parts:OfficeExtraction[]=[];
  for(let documentIndex=0;documentIndex<documents.length;documentIndex++)for(let taskIndex=0;taskIndex<taskBatches.length;taskIndex++){
   const batch=taskBatches[taskIndex];
-  const response=await requestAiChat({model:"qwen3.5:4b",messages:[{role:"user",content:"Extract source-grounded offices."}],
+  const runExcerpt = () => requestAiChat({model:"qwen3.5:4b",messages:[{role:"user",content:"Extract source-grounded offices."}],
    pdf_office_extraction:{schemaVersion:1,document:documents[documentIndex],tasks:batch}},
    {requestId:`${requestId}:office-schema-v3:${documentIndex}:${taskIndex}`,onQueueUpdate:update=>onQueueUpdate({...update,progress:{...update.progress,stage:"office_excerpt",message:`Checking office evidence · excerpt ${documentIndex+1} of ${documents.length}`,current:documentIndex+1,total:documents.length}})});
+  let response;
+  try {
+   response = await runExcerpt();
+  } catch (err) {
+   if (isAiRateLimitError(err)) {
+    const waitSec = Math.min(35, Math.max(5, err.retryAfterSec || 15));
+    onQueueUpdate({
+     jobId: `${requestId}:office-rate-wait`,
+     status: 'processing',
+     position: 0,
+     jobsAhead: 0,
+     queueDepth: 1,
+     progress: {
+      stage: 'rate_limit_wait',
+      message: `Gemini minute rate limit reached — pausing ${waitSec}s before continuing excerpt ${documentIndex+1} of ${documents.length}…`,
+      current: documentIndex + 1,
+      total: documents.length,
+     },
+    });
+    await new Promise(resolve => globalThis.setTimeout(resolve, waitSec * 1000));
+    response = await runExcerpt();
+   } else {
+    throw err;
+   }
+  }
   parts.push(parsePdfOffices(readAiText(response),source,batch.map(task=>task.key),Object.fromEntries(batch.map(task=>[task.key,task.title]))));
  }
  return mergeOfficeExtractions(parts);

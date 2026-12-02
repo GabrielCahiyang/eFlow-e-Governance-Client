@@ -7,12 +7,14 @@ import { WorkflowFlowBuilder } from "../../workflows";
 import { BlockchainMaintenance } from "../blockchain-telemetry";
 import { ArchiveRetentionMaintenance } from "../retention/ArchiveRetentionMaintenance";
 import { ApplicationSettings } from "./ApplicationSettings";
+import { AiEngineMaintenance } from "./AiEngineMaintenance";
 import { SkillTagMaintenance } from "./SkillTagMaintenance";
 import { StatusMaintenance } from "./StatusMaintenance";
 import { WorkloadMaintenance } from "./WorkloadMaintenance";
 
 export type SystemIntegrationsTab =
   | "general"
+  | "ai-engine"
   | "statuses"
   | "skills"
   | "workload"
@@ -22,6 +24,7 @@ export type SystemIntegrationsTab =
 
 function isAdminOnlySystemTab(tab: SystemIntegrationsTab): boolean {
   return (
+    tab === "ai-engine" ||
     tab === "statuses" ||
     tab === "skills" ||
     tab === "workload" ||
@@ -56,6 +59,11 @@ export function SystemIntegrationsWorkspace({
     },
     ...(isAdmin
       ? [
+          {
+            id: "ai-engine",
+            label: "AI Engine",
+            content: <AiEngineMaintenance embedded />,
+          },
           {
             id: "statuses",
             label: "Work Statuses",
@@ -94,7 +102,7 @@ export function SystemIntegrationsWorkspace({
     <div className="min-h-full space-y-6">
       <WorkspaceHeader
         title="System & Maintenance"
-        description="Manage workspace defaults, work statuses, skill tags, workload & process mining, approval flows, archive retention, and blockchain sealing."
+        description="Manage workspace defaults, AI engine provider, work statuses, skill tags, workload & process mining, approval flows, archive retention, and blockchain sealing."
       />
       <WorkspaceTabs
         label="System & Maintenance sections"

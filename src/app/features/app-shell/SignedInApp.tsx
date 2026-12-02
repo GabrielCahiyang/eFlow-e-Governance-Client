@@ -1,3 +1,4 @@
+import { AiRuntimeNotifier } from "../ai";
 import { SessionSecurityProvider } from "../session-security";
 import { WorkStatusProvider } from "../work-status";
 import { EflowAppShell } from "./EflowAppShell";
@@ -24,6 +25,7 @@ export function SignedInApp({ role,actorId }: { role: string;actorId:string }) {
     <WorkStatusProvider>
       <SessionSecurityProvider>
         <EflowAppShell role={role} />
+        <AiRuntimeNotifier />
       </SessionSecurityProvider>
     </WorkStatusProvider>
   );
