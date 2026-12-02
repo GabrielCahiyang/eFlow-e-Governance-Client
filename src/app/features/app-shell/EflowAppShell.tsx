@@ -305,6 +305,10 @@ export function EflowAppShell({ role }: EflowAppShellProps) {
             <EflowTopBar
               activePage={activePage}
               activeSection={activeSection}
+              canOpenReviews={
+                role !== "admin" &&
+                (can("navigation.reviews") || can("tasks.verify") || hasLeadingWork)
+              }
               onOpenMobileNavigation={() => setMobileNavigationOpen(true)}
               onPageSelect={handlePageSelect}
               role={role}

@@ -269,6 +269,62 @@ function makeDestination(
   };
 }
 
+export function getReviewQueueAccessDeniedMessage(role?: string): string {
+  const tabLabel = role === "head" ? "Reviews" : "Leader Reviews";
+  return `You don't have access to the ${tabLabel} tab (Review Queues). Ask your admin to allow "Open Review Queues" and "Review and verify submissions" for your role.`;
+}
+
+function resolveWorkflowReturnDestination(
+  notification: Notification,
+  role: string,
+  entityLabel?: string,
+): NotificationDestination | null {
+  if (notification.workNodeId) {
+    return makeDestination(
+      notification,
+      destinationForSubtask(role),
+      "subtask",
+      "Review returned subtask",
+      entityLabel,
+    );
+  }
+  if (notification.taskId) {
+    return makeDestination(
+      notification,
+      destinationForTask(role, notification),
+      "task",
+      "Review returned task",
+      notification.taskTitle || entityLabel,
+    );
+  }
+  if (notification.financialRecordId || notification.financialRecordType) {
+    const budgetTarget = destinationForBudget(notification, role);
+    return makeDestination(
+      notification,
+      budgetTarget.route,
+      "budget",
+      "Review returned request",
+      notification.taskTitle || entityLabel,
+    );
+  }
+  if (notification.projectId) {
+    return makeDestination(
+      notification,
+      destinationForProject(role),
+      "project",
+      "Review returned project",
+      entityLabel,
+    );
+  }
+  return makeDestination(
+    notification,
+    destinationForReview(role),
+    "workflow",
+    "Review returned request",
+    entityLabel,
+  );
+}
+
 /**
  * Resolves persisted notification data to stable role navigation contracts.
  * Quoted labels keep older subtask notifications useful even though the
@@ -286,19 +342,22 @@ export function resolveNotificationDestination(
       "Open conversation",
     );
   }
+  const workflowLabels = quotedLabels(notification.message || "");
   if (
     notification.type === "workflow_approval" ||
     notification.type === "workflow_returned" ||
     notification.entityType === "workflow_token"
   ) {
     if (role === "admin") return null;
+    if (notification.type === "workflow_returned") {
+      return resolveWorkflowReturnDestination(notification, role, workflowLabels[0]);
+    }
     return makeDestination(
       notification,
-      { section: "inbox", page: "Needs action" },
+      destinationForReview(role),
       "workflow",
-      notification.type === "workflow_returned"
-        ? "Review returned request"
-        : "Open approval request",
+      "Open approval request",
+      notification.taskTitle || workflowLabels[0],
     );
   }
   if (
@@ -307,19 +366,49 @@ export function resolveNotificationDestination(
     notification.entityType === "workflow_instance"
   ) {
     if (role === "admin") return null;
+    if (notification.workNodeId) {
+      return makeDestination(
+        notification,
+        destinationForSubtask(role),
+        "subtask",
+        "Open subtask",
+        workflowLabels[0],
+      );
+    }
+    if (notification.taskId) {
+      return makeDestination(
+        notification,
+        destinationForTask(role, notification),
+        "task",
+        "Open task",
+        notification.taskTitle || workflowLabels[0],
+      );
+    }
     if (notification.projectId) {
       return makeDestination(
         notification,
         destinationForProject(role),
         "project",
         "Open project",
+        workflowLabels[0],
+      );
+    }
+    if (notification.financialRecordId || notification.financialRecordType) {
+      const budgetTarget = destinationForBudget(notification, role);
+      return makeDestination(
+        notification,
+        budgetTarget.route,
+        "budget",
+        budgetTarget.label,
+        notification.taskTitle || workflowLabels[0],
       );
     }
     return makeDestination(
       notification,
-      { section: "inbox", page: "Needs action" },
+      destinationForReview(role),
       "workflow",
       "Open approval details",
+      workflowLabels[0],
     );
   }
   const title = notification.title.trim().toLowerCase();

@@ -5,7 +5,7 @@ type IntentListener = (intent: NotificationNavigationIntent) => void;
 let pending: {intent:NotificationNavigationIntent;actorId?:string} | null = null;
 const listeners = new Set<IntentListener>();
 const storageKey=(actorId:string)=>`eflow.notification-intent.v1:${actorId}`;
-const kinds=new Set(['task','subtask','leading_task','personal_work','task_review','subtask_review','project_approval','project_completion_review','announcement','team_intelligence','project','membership_review','proposal','collaboration','conversation','budget']);
+const kinds=new Set(['task','subtask','leading_task','personal_work','task_review','subtask_review','project_approval','project_completion_review','announcement','team_intelligence','project','membership_review','proposal','collaboration','conversation','budget','workflow']);
 const projectTabs=new Set(['tasks','reviews','members','budget','analytics','settings']);
 const proposalTabs=new Set(['overview','approvals','governance']);
 const fields=['notificationId','kind','taskId','projectId','proposalId','entityLabel','entityId','inspectorSection','financialRecordId','financialRecordType','conversationId','conversationMessageId','projectTab','proposalTab'] as const;

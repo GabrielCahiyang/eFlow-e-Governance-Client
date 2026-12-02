@@ -1,5 +1,5 @@
 import { lazyFeature } from "../../shared/lazyFeature";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { WorkspaceShell } from "../../components/ui/workspace";
 import { Settings } from "@vibe/icons";
 import { useAuth } from "../../contexts/AuthContext";
@@ -12,10 +12,6 @@ import { AccessDenied } from "./AccessDenied";
 import { ProjectWorkspaceSkeleton } from "../../components/workflow/ProjectWorkspaceSkeleton";
 import { getRoleNavigation } from "./roleNavigation";
 import { isAccountingSection } from "../../components/Layout/coreWorkflowNavigation";
-import {
-  WORKFLOWS_CHANGED_EVENT,
-  fetchMyPendingWorkflowApprovals,
-} from "../workflows";
 
 const PersonalWorkWorkspace = lazyFeature(
   () =>
@@ -263,64 +259,12 @@ export function RoleContent({
   leadershipLoading = false,
   onNavigate,
 }: RoleContentProps) {
-  const { can, permissionsLoading, user } = useAuth();
+  const { can, permissionsLoading } = useAuth();
   const isAdmin = isAdminRole(role);
   const canFn = typeof can === "function" ? can : () => false;
 
-  const [workflowReviewState, setWorkflowReviewState] = useState<{
-    actorKey: string;
-    hasPending: boolean;
-  }>({ actorKey: "", hasPending: false });
-
-  const workflowActorKey = user?.id ? `${user.id}:${role}` : "";
   const hasExplicitReviewPermission =
     !isAdmin && (canFn("navigation.reviews") || canFn("tasks.verify"));
-  const needsWorkflowReviewCheck =
-    activeSection === "reviews" &&
-    !isAdmin &&
-    !permissionsLoading &&
-    !hasLeadingWork &&
-    !hasExplicitReviewPermission &&
-    Boolean(workflowActorKey);
-
-  useEffect(() => {
-    if (!needsWorkflowReviewCheck || !workflowActorKey) return;
-    let active = true;
-    const checkPendingApprovals = () => {
-      if (typeof fetchMyPendingWorkflowApprovals !== "function") {
-        if (active) {
-          setWorkflowReviewState({ actorKey: workflowActorKey, hasPending: false });
-        }
-        return;
-      }
-      void fetchMyPendingWorkflowApprovals()
-        .then((items) => {
-          if (!active) return;
-          setWorkflowReviewState({
-            actorKey: workflowActorKey,
-            hasPending: Array.isArray(items) && items.length > 0,
-          });
-        })
-        .catch(() => {
-          if (active) {
-            setWorkflowReviewState({ actorKey: workflowActorKey, hasPending: false });
-          }
-        });
-    };
-    checkPendingApprovals();
-    window.addEventListener(WORKFLOWS_CHANGED_EVENT, checkPendingApprovals);
-    return () => {
-      active = false;
-      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, checkPendingApprovals);
-    };
-  }, [needsWorkflowReviewCheck, workflowActorKey]);
-
-  const workflowReviewLoading =
-    needsWorkflowReviewCheck && workflowReviewState.actorKey !== workflowActorKey;
-  const hasPendingWorkflowReviewAccess =
-    !isAdmin &&
-    workflowReviewState.actorKey === workflowActorKey &&
-    workflowReviewState.hasPending;
 
   if (!["admin", "head", "accounting_staff", "member"].includes(role))
     return (
@@ -470,19 +414,10 @@ export function RoleContent({
       (activeSection === "reviews" && hasExplicitReviewPermission) ||
       hasExplicitAccountingActionPermission,
   );
-  if (workflowReviewLoading)
-    return (
-      <RoleLoading
-        role={role}
-        activeSection={activeSection}
-        activePage={activePage}
-      />
-    );
   if (
     activeNavigationItem?.requiresLeadership &&
     leadershipLoading &&
-    !hasExplicitRequiredPermission &&
-    !hasPendingWorkflowReviewAccess
+    !hasExplicitRequiredPermission
   )
     return (
       <RoleLoading
@@ -492,14 +427,12 @@ export function RoleContent({
       />
     );
   const hasContextualReviewAccess = Boolean(
-    (hasLeadingWork && activeNavigationItem?.requiresLeadership) ||
-      (activeSection === "reviews" && hasPendingWorkflowReviewAccess),
+    hasLeadingWork && activeNavigationItem?.requiresLeadership,
   );
   if (
     (activeNavigationItem?.requiresLeadership &&
       !hasLeadingWork &&
-      !hasExplicitRequiredPermission &&
-      !hasPendingWorkflowReviewAccess) ||
+      !hasExplicitRequiredPermission) ||
     (activeNavigationItem?.requiresHead && role !== "head")
   )
     return (

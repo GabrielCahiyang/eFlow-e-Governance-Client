@@ -12,6 +12,7 @@ import {
   type RouteSimulationStep,
   type WorkflowConditionRule,
   type WorkflowEdgeRecord,
+  type WorkflowEdgeType,
   type WorkflowLayoutDirection,
   type WorkflowNodeRecord,
   type WorkflowOfficeOption,
@@ -38,6 +39,281 @@ export interface MonetaryGatewaySignatureEntry {
   conditionalEdges: MonetaryEdgeSignatureEntry[];
 }
 
+export interface ApproverPermissionItem {
+  key: string;
+  label: string;
+  kind: "Page" | "Action";
+}
+
+export interface ApproverRolePermissionAudit {
+  roleKey: string;
+  roleLabel: string;
+  groupLabel: string;
+  allowedCount: number;
+  totalCount: number;
+  requiredItems: readonly (ApproverPermissionItem & { allowed: boolean })[];
+  missingItems: readonly ApproverPermissionItem[];
+  hasRequiredAccess: boolean;
+}
+
+export const REVIEW_QUEUE_REQUIRED_PERMISSIONS: readonly ApproverPermissionItem[] = [
+  { key: "navigation.reviews", label: "Open Review Queues", kind: "Page" },
+  { key: "tasks.verify", label: "Review and verify submissions", kind: "Action" },
+] as const;
+
+const FINANCIAL_APPROVER_ALTERNATIVE_PERMISSIONS = [
+  "navigation.accounting_overview",
+  "navigation.accounting_releases",
+  "navigation.department_budgets",
+] as const;
+
+/**
+ * Checks whether an assigned office role (built-in or custom) has the Review Queues
+ * permissions required to open and verify submissions routed to it.
+ * Dynamic work sub-roles (e.g. Nearest Work Lead) resolve contextually and return null.
+ */
+export function auditApproverRolePermissions(
+  roleKey: string | null | undefined,
+  permissions: ReadonlySet<string> | null | undefined,
+  roleLabel?: string,
+  entityType?: string | null,
+): ApproverRolePermissionAudit | null {
+  if (!roleKey || roleKey === "admin" || isProjectSubRoleKey(roleKey) || !permissions) {
+    return null;
+  }
+  const requiredItems = REVIEW_QUEUE_REQUIRED_PERMISSIONS.map((item) => ({
+    ...item,
+    allowed: permissions.has(item.key),
+  }));
+  const allowedCount = requiredItems.filter((item) => item.allowed).length;
+  const missingItems = requiredItems
+    .filter((item) => !item.allowed)
+    .map(({ key, label, kind }) => ({ key, label, kind }));
+
+  const satisfiedByFinancialWorkspace =
+    isMonetaryWorkflowEntityType(entityType) &&
+    FINANCIAL_APPROVER_ALTERNATIVE_PERMISSIONS.some((perm) => permissions.has(perm));
+
+  return {
+    roleKey,
+    roleLabel: roleLabel || roleKey,
+    groupLabel: "Review Queues",
+    allowedCount,
+    totalCount: requiredItems.length,
+    requiredItems,
+    missingItems,
+    hasRequiredAccess: missingItems.length === 0 || satisfiedByFinancialWorkspace,
+  };
+}
+
+export interface WorkflowConnectionCheckResult {
+  allowed: boolean;
+  edgeType?: WorkflowEdgeType;
+  reason?: string;
+  suggestedQuickFix?: {
+    type: "connect_return_to_start";
+    sourceNodeId: string;
+    startNodeId: string;
+    label: string;
+  };
+}
+
+/** Returns true if `targetId` can reach `sourceId` along existing forward edges (making source -> target a backward loop). */
+function isForwardReachable(
+  fromId: string,
+  toId: string,
+  edges: readonly WorkflowEdgeRecord[],
+  ignoreEdgeId?: string,
+): boolean {
+  if (fromId === toId) return true;
+  const adj = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.id === ignoreEdgeId || edge.edgeType === "return_for_revision") continue;
+    const list = adj.get(edge.sourceNodeId) ?? [];
+    list.push(edge.targetNodeId);
+    adj.set(edge.sourceNodeId, list);
+  }
+  const visited = new Set<string>([fromId]);
+  const queue = [fromId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    for (const next of adj.get(curr) ?? []) {
+      if (next === toId) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates a candidate connection or transition-type change before mutating the canvas.
+ * Prevents approval-to-approval backward loops, invalid Return targets, terminal bypasses, and duplicate wires.
+ */
+export function validateWorkflowConnection(params: {
+  sourceNodeId: string;
+  targetNodeId: string;
+  nodes: readonly WorkflowNodeRecord[];
+  edges: readonly WorkflowEdgeRecord[];
+  entityType?: string | null;
+  requestedEdgeType?: WorkflowEdgeType;
+  ignoreEdgeId?: string;
+}): WorkflowConnectionCheckResult {
+  const {
+    sourceNodeId,
+    targetNodeId,
+    nodes,
+    edges,
+    entityType,
+    requestedEdgeType,
+    ignoreEdgeId,
+  } = params;
+  const source = nodes.find((n) => n.id === sourceNodeId);
+  const target = nodes.find((n) => n.id === targetNodeId);
+  if (!source || !target) {
+    return { allowed: false, reason: "Select two valid stages to connect." };
+  }
+
+  const startNode = nodes.find((n) => n.nodeType === "start") ?? null;
+  const startLabel = startNode?.label || "Submission";
+  const capabilities = entityType ? getWorkflowEntityCapabilities(entityType) : null;
+  const otherEdges = ignoreEdgeId ? edges.filter((e) => e.id !== ignoreEdgeId) : edges;
+
+  if (source.id === target.id) {
+    return {
+      allowed: false,
+      reason: `Not allowed: "${source.label}" cannot connect to itself.`,
+    };
+  }
+
+  if (source.nodeType === "terminal_approved" || source.nodeType === "terminal_rejected") {
+    return {
+      allowed: false,
+      reason: `Not allowed: "${source.label}" is a final outcome stage and cannot connect to another stage.`,
+    };
+  }
+
+  const sourceHasReturn = otherEdges.some(
+    (e) => e.sourceNodeId === source.id && e.edgeType === "return_for_revision",
+  );
+  const returnQuickFix =
+    source.nodeType === "role_step" && startNode && !sourceHasReturn
+      ? {
+          type: "connect_return_to_start" as const,
+          sourceNodeId: source.id,
+          startNodeId: startNode.id,
+          label: `Connect Return → ${startNode.label}`,
+        }
+      : undefined;
+
+  if (target.nodeType === "start") {
+    if (source.nodeType !== "role_step") {
+      return {
+        allowed: false,
+        reason: `Not allowed: only Approval Stages can return work back to "${target.label}".`,
+      };
+    }
+    if (requestedEdgeType && requestedEdgeType !== "return_for_revision") {
+      return {
+        allowed: false,
+        reason: `Not allowed: transitions back to "${target.label}" must use "Return for Revision".`,
+      };
+    }
+    if (sourceHasReturn) {
+      return {
+        allowed: false,
+        reason: `"${source.label}" already has a Return for Revision transition to "${target.label}".`,
+      };
+    }
+    return { allowed: true, edgeType: "return_for_revision" };
+  }
+
+  if (requestedEdgeType === "return_for_revision") {
+    return {
+      allowed: false,
+      reason: `Not allowed: "${source.label}" cannot return for revision to "${target.label}". Return transitions must point back to "${startLabel}" so the submitter can revise and resubmit.`,
+      suggestedQuickFix: returnQuickFix,
+    };
+  }
+
+  if (
+    source.nodeType === "start" &&
+    (target.nodeType === "terminal_approved" || target.nodeType === "terminal_rejected")
+  ) {
+    return {
+      allowed: false,
+      reason: `Not allowed: "${source.label}" cannot skip straight to "${target.label}". Connect it to an Approval Stage first.`,
+    };
+  }
+
+  if (
+    (target.nodeType === "terminal_rejected" || requestedEdgeType === "reject") &&
+    capabilities &&
+    !capabilities.allowRejection
+  ) {
+    return {
+      allowed: false,
+      reason: `Not allowed: this flow uses "Return for Revision" back to "${startLabel}" instead of permanent Rejection.`,
+      suggestedQuickFix: returnQuickFix,
+    };
+  }
+
+  // Detect backward approval-to-approval loop (e.g., wiring a lower approval stage back up to an upper approval stage)
+  if (isForwardReachable(target.id, source.id, otherEdges)) {
+    return {
+      allowed: false,
+      reason: `Not allowed: "${source.label}" cannot connect back up to "${target.label}" — that creates an approval loop. Return for Revision paths must go back to "${startLabel}" instead.`,
+      suggestedQuickFix: returnQuickFix,
+    };
+  }
+
+  let resolvedType: WorkflowEdgeType = requestedEdgeType ?? "approve";
+  if (!requestedEdgeType) {
+    if (target.nodeType === "terminal_rejected") {
+      resolvedType = "reject";
+    } else if (source.nodeType === "condition_gateway") {
+      const hasConditional = otherEdges.some(
+        (e) => e.sourceNodeId === source.id && e.edgeType === "conditional",
+      );
+      resolvedType = hasConditional ? "default" : "conditional";
+    }
+  }
+
+  if (source.nodeType === "condition_gateway") {
+    const siblingSameTarget = otherEdges.some(
+      (e) =>
+        e.sourceNodeId === source.id &&
+        e.targetNodeId === target.id &&
+        (e.edgeType === "conditional" || e.edgeType === "default") &&
+        e.edgeType !== resolvedType,
+    );
+    if (siblingSameTarget) {
+      return {
+        allowed: false,
+        reason: `Not allowed: both branches of "${source.label}" cannot point to the same stage ("${target.label}").`,
+      };
+    }
+  }
+
+  if (
+    otherEdges.some(
+      (e) =>
+        e.sourceNodeId === source.id &&
+        e.targetNodeId === target.id &&
+        e.edgeType === resolvedType,
+    )
+  ) {
+    return {
+      allowed: false,
+      reason: `A transition from "${source.label}" to "${target.label}" already exists.`,
+    };
+  }
+
+  return { allowed: true, edgeType: resolvedType };
+}
+
 export interface WorkflowGraphValidationOptions {
   budgetMonetaryLock?: {
     locked: boolean;
@@ -48,6 +324,8 @@ export interface WorkflowGraphValidationOptions {
     publishedMonetarySignature?: string;
   };
   officePettyCashCap?: number;
+  /** Effective permission sets per role key (built-in and custom) from Roles & Access. */
+  rolePermissions?: ReadonlyMap<string, ReadonlySet<string>> | Record<string, ReadonlySet<string>>;
 }
 
 /** Preserves all 4 numeric threshold operators without collapsing gt/lte into gte/lt. */
@@ -359,13 +637,51 @@ export function validateWorkflowGraph(
     }
   }
 
+  const startLabel = starts[0]?.label || "Submission";
+  const roleStepsInGraph = nodes.filter((node) => node.nodeType === "role_step");
+  if (roleStepsInGraph.length === 0) {
+    errors.push({
+      code: "no_approval_stage",
+      nodeId: starts[0]?.id,
+      message: "Add at least one Approval Stage between Submission and Final Approval.",
+    });
+  }
+
   // 2. Duplicate transition guard (same source, target, and edgeType)
   const seenEdgeTriples = new Set<string>();
   for (const edge of validEdges) {
+    const srcNode = nodeById.get(edge.sourceNodeId);
+    const tgtNode = nodeById.get(edge.targetNodeId);
+    const srcName = srcNode?.label || "Stage";
+    const tgtName = tgtNode?.label || "Stage";
+
+    if (
+      edge.edgeType !== "return_for_revision" &&
+      tgtNode?.nodeType === "start"
+    ) {
+      errors.push({
+        code: "forward_to_start",
+        nodeId: edge.sourceNodeId,
+        edgeId: edge.id,
+        message: `Not allowed: "${srcName}" → "${startLabel}" must use Transition Type "Return for Revision".`,
+      });
+    }
+
+    if (
+      srcNode?.nodeType === "start" &&
+      edge.edgeType !== "return_for_revision" &&
+      (tgtNode?.nodeType === "terminal_approved" || tgtNode?.nodeType === "terminal_rejected")
+    ) {
+      errors.push({
+        code: "start_to_terminal_bypass",
+        nodeId: edge.sourceNodeId,
+        edgeId: edge.id,
+        message: `Not allowed: "${srcName}" cannot connect directly to "${tgtName}". Route submissions through an Approval Stage first.`,
+      });
+    }
+
     const sig = `${edge.sourceNodeId}::${edge.targetNodeId}::${edge.edgeType}`;
     if (seenEdgeTriples.has(sig)) {
-      const srcName = nodeById.get(edge.sourceNodeId)?.label || "Stage";
-      const tgtName = nodeById.get(edge.targetNodeId)?.label || "Stage";
       errors.push({
         code: "duplicate_transition",
         nodeId: edge.sourceNodeId,
@@ -407,12 +723,24 @@ export function validateWorkflowGraph(
   }
 
   if (processed < nodes.length) {
-    const cyclicNode = nodes.find((n) => (inDegree.get(n.id) ?? 0) > 0);
+    const cyclicNodeIds = new Set(
+      nodes.filter((n) => (inDegree.get(n.id) ?? 0) > 0).map((n) => n.id),
+    );
+    const cyclicEdge = forwardEdges.find(
+      (e) => cyclicNodeIds.has(e.sourceNodeId) && cyclicNodeIds.has(e.targetNodeId),
+    );
+    const cyclicNode =
+      (cyclicEdge ? nodeById.get(cyclicEdge.sourceNodeId) : undefined) ??
+      nodes.find((n) => cyclicNodeIds.has(n.id));
+    const cyclicTarget = cyclicEdge ? nodeById.get(cyclicEdge.targetNodeId) : undefined;
     errors.push({
       code: "cycle",
       nodeId: cyclicNode?.id,
+      edgeId: cyclicEdge?.id,
       message:
-        'Forward transitions form a loop. Use "Return for Revision" for revision paths.',
+        cyclicNode && cyclicTarget
+          ? `Not allowed: forward loop between "${cyclicNode.label}" and "${cyclicTarget.label}". Approval stages cannot loop back up to earlier stages — use Return for Revision to "${startLabel}" instead.`
+          : `Not allowed: forward transitions form a loop. Use "Return for Revision" back to "${startLabel}" instead.`,
     });
   }
 
@@ -439,33 +767,28 @@ export function validateWorkflowGraph(
     }
   }
 
-  // 5. Return-for-revision edges must only target Submission or an upstream ancestor
+  // 5. Return-for-revision edges must originate from an Approval Stage and target Submission (never another approval stage)
   for (const edge of validEdges) {
     if (edge.edgeType !== "return_for_revision") continue;
+    const source = nodeById.get(edge.sourceNodeId);
     const target = nodeById.get(edge.targetNodeId);
-    if (!target || target.nodeType === "start") continue;
-    const seen = new Set<string>([edge.targetNodeId]);
-    const walk = [edge.targetNodeId];
-    let isAncestor = false;
-    while (walk.length > 0) {
-      const curr = walk.shift()!;
-      if (curr === edge.sourceNodeId) {
-        isAncestor = true;
-        break;
-      }
-      for (const next of forwardAdj.get(curr) || []) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          walk.push(next);
-        }
-      }
-    }
-    if (!isAncestor) {
+    const srcName = source?.label || "Stage";
+    const tgtName = target?.label || "Stage";
+    if (!source || source.nodeType !== "role_step") {
       errors.push({
         code: "invalid_return",
         nodeId: edge.sourceNodeId,
         edgeId: edge.id,
-        message: `Return path from "${nodeById.get(edge.sourceNodeId)?.label || "Stage"}" must point to Submission or an earlier stage.`,
+        message: `Not allowed: only Approval Stages can have a Return for Revision transition (remove from "${srcName}").`,
+      });
+      continue;
+    }
+    if (!target || target.nodeType !== "start") {
+      errors.push({
+        code: "invalid_return",
+        nodeId: edge.sourceNodeId,
+        edgeId: edge.id,
+        message: `Not allowed: "${srcName}" cannot return for revision to "${tgtName}". Return paths must point back to "${startLabel}" so the submitter can revise and resubmit.`,
       });
     }
   }
@@ -611,6 +934,68 @@ export function validateWorkflowGraph(
     }
 
     if (node.nodeType === "role_step") {
+      // Every approval stage must have a Return for Revision transition back to Submission
+      const outgoingReturns = validEdges.filter(
+        (edge) => edge.sourceNodeId === node.id && edge.edgeType === "return_for_revision",
+      );
+      if (outgoingReturns.length === 0) {
+        errors.push({
+          code: "missing_return_path",
+          nodeId: node.id,
+          field: "return_for_revision",
+          message: `"${node.label}" is missing a Return for Revision path to "${startLabel}". Add a "Request changes" transition so approvers can send work back instead of being forced to approve.`,
+        });
+      } else if (outgoingReturns.length > 1) {
+        errors.push({
+          code: "multiple_return_edges",
+          nodeId: node.id,
+          edgeId: outgoingReturns[1].id,
+          field: "return_for_revision",
+          message: `"${node.label}" has multiple Return for Revision paths. Keep only one return transition to "${startLabel}".`,
+        });
+      }
+
+      // Smart naming checks: catch generic placeholder names and misleading role-specific labels
+      const assignedRoleLabel = node.targetRoleKey
+        ? getProjectSubRoleMeta(node.targetRoleKey)?.label ||
+          roleLabels[node.targetRoleKey] ||
+          node.targetRoleKey
+        : null;
+      if (/^new approval stage$/i.test(trimmedLabel) || /\(copy\)\s*$/i.test(trimmedLabel)) {
+        warnings.push({
+          code: "placeholder_stage_name",
+          nodeId: node.id,
+          field: "label",
+          message: `Rename placeholder stage "${node.label}" to a clear review step name${
+            assignedRoleLabel ? ` (e.g. "${assignedRoleLabel} Review")` : ""
+          }.`,
+        });
+      } else if (
+        node.targetRoleKey &&
+        node.targetRoleKey !== "head" &&
+        /\boffice\s+head\b|\bhead\s+(review|approval)\b/i.test(trimmedLabel)
+      ) {
+        warnings.push({
+          code: "role_label_mismatch",
+          nodeId: node.id,
+          roleKey: node.targetRoleKey,
+          field: "label",
+          message: `"${node.label}" is assigned to "${assignedRoleLabel}" instead of Head — rename the stage (e.g. "${assignedRoleLabel} Review") so notifications and audit logs match the actual approver.`,
+        });
+      } else if (
+        node.targetRoleKey &&
+        node.targetRoleKey !== "accounting_staff" &&
+        /\baccounting\b/i.test(trimmedLabel)
+      ) {
+        warnings.push({
+          code: "role_label_mismatch",
+          nodeId: node.id,
+          roleKey: node.targetRoleKey,
+          field: "label",
+          message: `"${node.label}" is assigned to "${assignedRoleLabel}" instead of Accounting Staff — rename the stage so notifications and audit logs match the actual approver.`,
+        });
+      }
+
       if (!node.targetRoleKey) {
         errors.push({
           code: "missing_role",
@@ -635,32 +1020,58 @@ export function validateWorkflowGraph(
             message: `"${node.label}" cannot use ${subMeta?.label || node.targetRoleKey} on this flow type. Pick an approver role that exists for this request.`,
           });
         }
-      } else if (staff.length > 0) {
-        const assigned = resolveStaffForNode(node, staff, null);
+      } else {
         const roleName = roleLabels[node.targetRoleKey] || node.targetRoleKey;
-        if (assigned.length === 0) {
+        const permsSource = options?.rolePermissions;
+        const rolePerms = permsSource
+          ? typeof (permsSource as ReadonlyMap<string, ReadonlySet<string>>).get === "function"
+            ? (permsSource as ReadonlyMap<string, ReadonlySet<string>>).get(node.targetRoleKey)
+            : (permsSource as Record<string, ReadonlySet<string>>)[node.targetRoleKey]
+          : undefined;
+        const permAudit = auditApproverRolePermissions(
+          node.targetRoleKey,
+          rolePerms,
+          roleName,
+          entityType,
+        );
+        if (permAudit && !permAudit.hasRequiredAccess) {
+          const missingLabels = permAudit.missingItems
+            .map((item) => `"${item.label}"`)
+            .join(" and ");
           warnings.push({
-            code: "unstaffed_role",
+            code: "approver_missing_review_permissions",
             nodeId: node.id,
             roleKey: node.targetRoleKey,
-            message: `No active LEDIPO staff match "${roleName}" for "${node.label}".`,
+            field: "targetRoleKey",
+            message: `"${roleName}" on "${node.label}" has Review Queues ${permAudit.allowedCount}/${permAudit.totalCount} allowed (${missingLabels} denied). Enable Review Queues in Roles & Access so approvers can open Leader Reviews and verify submissions.`,
           });
-        } else {
-          if (assigned.length === 1) {
+        }
+        if (staff.length > 0) {
+          const assigned = resolveStaffForNode(node, staff, null);
+          if (assigned.length === 0) {
             warnings.push({
-              code: "single_approver_sod_risk",
+              code: "unstaffed_role",
               nodeId: node.id,
               roleKey: node.targetRoleKey,
-              message: `Only 1 active LEDIPO officer matches "${node.label}" — add a backup if that officer may submit requests.`,
+              message: `No active LEDIPO staff match "${roleName}" for "${node.label}".`,
             });
-          }
-          if (node.approvalPolicy === "all_in_scope" && assigned.length > 5) {
-            warnings.push({
-              code: "high_quorum_risk",
-              nodeId: node.id,
-              roleKey: node.targetRoleKey,
-              message: `"${node.label}" requires unanimous approval from all ${assigned.length} eligible officers.`,
-            });
+          } else {
+            if (assigned.length === 1) {
+              warnings.push({
+                code: "single_approver_sod_risk",
+                nodeId: node.id,
+                roleKey: node.targetRoleKey,
+                message: `Only 1 active LEDIPO officer matches "${node.label}" — add a backup if that officer may submit requests.`,
+              });
+            }
+            if (node.approvalPolicy === "all_in_scope" && assigned.length > 5) {
+              warnings.push({
+                code: "high_quorum_risk",
+                nodeId: node.id,
+                roleKey: node.targetRoleKey,
+                message: `"${node.label}" requires unanimous approval from all ${assigned.length} eligible officers.`,
+              });
+            }
           }
         }
       }
@@ -761,38 +1172,15 @@ export function getTopologicalFlowOrder(
   return ordered;
 }
 
-/** Returns strictly valid targets for a Return-for-Revision transition (Submission + upstream ancestors). */
+/** Returns strictly valid targets for a Return-for-Revision transition (Submission only — never another approval stage). */
 export function getValidReturnTargets(
   sourceNodeId: string,
   nodes: readonly WorkflowNodeRecord[],
-  edges: readonly WorkflowEdgeRecord[],
+  _edges: readonly WorkflowEdgeRecord[],
 ): WorkflowNodeRecord[] {
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
-  const reverseAdj = new Map<string, string[]>();
-  for (const n of nodes) reverseAdj.set(n.id, []);
-  for (const e of edges) {
-    if (e.edgeType === "return_for_revision") continue;
-    if (nodeById.has(e.sourceNodeId) && nodeById.has(e.targetNodeId)) {
-      reverseAdj.get(e.targetNodeId)?.push(e.sourceNodeId);
-    }
-  }
-
-  const ancestors = new Set<string>();
-  const walk = [...(reverseAdj.get(sourceNodeId) || [])];
-  while (walk.length > 0) {
-    const curr = walk.shift()!;
-    if (curr === sourceNodeId || ancestors.has(curr)) continue;
-    ancestors.add(curr);
-    for (const parent of reverseAdj.get(curr) || []) {
-      if (!ancestors.has(parent)) walk.push(parent);
-    }
-  }
-
-  return nodes.filter((node) => {
-    if (node.id === sourceNodeId) return false;
-    if (node.nodeType === "start") return true;
-    return node.nodeType === "role_step" && ancestors.has(node.id);
-  });
+  const source = nodes.find((n) => n.id === sourceNodeId);
+  if (!source || source.nodeType !== "role_step") return [];
+  return nodes.filter((node) => node.id !== sourceNodeId && node.nodeType === "start");
 }
 
 /**

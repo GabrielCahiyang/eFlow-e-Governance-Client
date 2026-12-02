@@ -9,6 +9,7 @@ import {
   insertNodeOnEdge,
   removeNodeWithBridge,
   simulateWorkflowRoute,
+  validateWorkflowConnection,
   validateWorkflowGraph,
   wouldCreateRoleCycle,
 } from "../../src/app/features/workflows/engine/graphValidator";
@@ -176,6 +177,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       makeEdge("e4", "head", "acct", "approve"),
       makeEdge("e5", "head", "start", "return_for_revision"),
       makeEdge("e6", "acct", "done", "approve"),
+      makeEdge("e7", "acct", "start", "return_for_revision"),
     ];
 
     const check = validateWorkflowGraph(nodes, edges, SAMPLE_STAFF);
@@ -399,12 +401,9 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       "done",
     ]);
 
-    // Ancestor-only return targets for "head" only includes Submission (never downstream "acct")
+    // Return-for-Revision targets must strictly point back to Submission (never another approval stage)
     expect(getValidReturnTargets("head", baseNodes, baseEdges).map((n) => n.id)).toEqual(["start"]);
-    expect(getValidReturnTargets("acct", baseNodes, baseEdges).map((n) => n.id).sort()).toEqual([
-      "head",
-      "start",
-    ]);
+    expect(getValidReturnTargets("acct", baseNodes, baseEdges).map((n) => n.id)).toEqual(["start"]);
 
     // Inline splice on e2 (head -> acct) inserts budget review cleanly in between
     const budget = makeNode("budget", "role_step", { label: "Budget Check", targetRoleKey: "head" });
@@ -593,6 +592,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       makeEdge("e2", "near", "pl", "approve"),
       makeEdge("e3", "pl", "done", "approve"),
       makeEdge("e4", "near", "start", "return_for_revision"),
+      makeEdge("e5", "pl", "start", "return_for_revision"),
     ];
 
     const check = validateWorkflowGraph(nodes, edges, SAMPLE_STAFF, {}, [], "subtask_submission");
@@ -676,7 +676,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(report.findings.some((f) => f.id.startsWith("dup-role-"))).toBe(true);
     expect(report.findings.some((f) => f.id.startsWith("useless-gw-"))).toBe(true);
     expect(report.findings.some((f) => f.id.startsWith("inverted-order-"))).toBe(true);
-    expect(report.findings.some((f) => f.id === "missing-return-loop")).toBe(true);
+    expect(validation.errors.some((e) => e.code === "missing_return_path")).toBe(true);
     expect(report.findings.some((f) => f.id.startsWith("quorum-subrole-"))).toBe(true);
 
     // Helper Q&A reads live publish lock and live Flow Audit findings
@@ -766,5 +766,169 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       />,
     );
     expect(screen.queryByLabelText(/Request Amount/i)).toBeNull();
+  });
+
+  it("blocks publishing when any approval stage lacks Return for Revision, blocks lower-to-upper approval loops/returns, and flags misleading/placeholder stage names", () => {
+    const start = makeNode("start", "start", { label: "Work Submitted" });
+    const stage1 = makeNode("stage1", "role_step", {
+      label: "Office Head Review",
+      targetRoleKey: "bagong_role",
+      slaHours: 24,
+    });
+    const stage2 = makeNode("stage2", "role_step", {
+      label: "New Approval Stage",
+      targetRoleKey: "head",
+      slaHours: 24,
+    });
+    const done = makeNode("done", "terminal_approved", {
+      label: "Completed & Verified",
+      actionHook: "complete_work_item",
+    });
+
+    const nodes = [start, stage1, stage2, done];
+    const edgesMissingSecondReturn = [
+      makeEdge("e1", "start", "stage1", "approve"),
+      makeEdge("e2", "stage1", "start", "return_for_revision"),
+      makeEdge("e3", "stage1", "stage2", "approve"),
+      makeEdge("e4", "stage2", "done", "approve"),
+    ];
+
+    // 1. Stage 2 missing Return for Revision is a RED blocking error (cannot publish)
+    const missingCheck = validateWorkflowGraph(
+      nodes,
+      edgesMissingSecondReturn,
+      SAMPLE_STAFF,
+      { bagong_role: "Bagong Role", head: "Head" },
+      [],
+      "task_submission",
+    );
+    expect(missingCheck.valid).toBe(false);
+    expect(missingCheck.errors).toContainEqual(
+      expect.objectContaining({
+        code: "missing_return_path",
+        nodeId: "stage2",
+      }),
+    );
+
+    // 2. Smart naming warnings catch both placeholder "New Approval Stage" and mismatched "Office Head Review" -> Bagong Role
+    expect(missingCheck.warnings).toContainEqual(
+      expect.objectContaining({
+        code: "placeholder_stage_name",
+        nodeId: "stage2",
+      }),
+    );
+    expect(missingCheck.warnings).toContainEqual(
+      expect.objectContaining({
+        code: "role_label_mismatch",
+        nodeId: "stage1",
+      }),
+    );
+
+    const health = analyzeWorkflowHealth({
+      nodes,
+      edges: edgesMissingSecondReturn,
+      staff: SAMPLE_STAFF,
+      entityType: "task_submission",
+      roleLabels: { bagong_role: "Bagong Role", head: "Head" },
+      validation: missingCheck,
+    });
+    expect(health.findings).toContainEqual(
+      expect.objectContaining({
+        id: "role-label-mismatch-stage1",
+        quickFix: expect.objectContaining({
+          type: "rename_stage",
+          nodeId: "stage1",
+          nextLabel: "Bagong Role Review",
+        }),
+      }),
+    );
+    expect(health.findings).toContainEqual(
+      expect.objectContaining({
+        id: "placeholder-name-stage2",
+        quickFix: expect.objectContaining({
+          type: "rename_stage",
+          nodeId: "stage2",
+          nextLabel: "Head Review",
+        }),
+      }),
+    );
+
+    // 3. Trying to wire stage2 (below) back up to stage1 (above) is blocked with a clear reason + quick fix to Work Submitted
+    const backwardDrag = validateWorkflowConnection({
+      sourceNodeId: "stage2",
+      targetNodeId: "stage1",
+      nodes,
+      edges: edgesMissingSecondReturn,
+      entityType: "task_submission",
+    });
+    expect(backwardDrag.allowed).toBe(false);
+    expect(backwardDrag.reason).toMatch(/Not allowed.*approval loop.*Work Submitted/i);
+    expect(backwardDrag.suggestedQuickFix).toMatchObject({
+      type: "connect_return_to_start",
+      sourceNodeId: "stage2",
+      startNodeId: "start",
+    });
+
+    // 4. Trying to set Return for Revision from stage2 -> stage1 (another approval stage) is also blocked
+    const returnToUpperStage = validateWorkflowConnection({
+      sourceNodeId: "stage2",
+      targetNodeId: "stage1",
+      nodes,
+      edges: edgesMissingSecondReturn,
+      entityType: "task_submission",
+      requestedEdgeType: "return_for_revision",
+    });
+    expect(returnToUpperStage.allowed).toBe(false);
+    expect(returnToUpperStage.reason).toMatch(/cannot return for revision.*Work Submitted/i);
+
+    // 5. Even if an invalid return edge to stage1 exists in draft data, validateWorkflowGraph blocks publishing
+    const invalidReturnGraph = validateWorkflowGraph(
+      nodes,
+      [...edgesMissingSecondReturn, makeEdge("e5", "stage2", "stage1", "return_for_revision")],
+      SAMPLE_STAFF,
+      { bagong_role: "Bagong Role", head: "Head" },
+      [],
+      "task_submission",
+    );
+    expect(invalidReturnGraph.valid).toBe(false);
+    expect(invalidReturnGraph.errors).toContainEqual(
+      expect.objectContaining({
+        code: "invalid_return",
+        nodeId: "stage2",
+        edgeId: "e5",
+      }),
+    );
+
+    // 6. Submission -> Final Approval direct bypass is blocked
+    const bypassCheck = validateWorkflowConnection({
+      sourceNodeId: "start",
+      targetNodeId: "done",
+      nodes,
+      edges: edgesMissingSecondReturn,
+      entityType: "task_submission",
+    });
+    expect(bypassCheck.allowed).toBe(false);
+    expect(bypassCheck.reason).toMatch(/cannot skip straight/i);
+
+    // 7. Connecting stage2 -> Work Submitted is allowed as return_for_revision and resolves the blocking error
+    const validReturn = validateWorkflowConnection({
+      sourceNodeId: "stage2",
+      targetNodeId: "start",
+      nodes,
+      edges: edgesMissingSecondReturn,
+      entityType: "task_submission",
+    });
+    expect(validReturn).toMatchObject({ allowed: true, edgeType: "return_for_revision" });
+
+    const fixedCheck = validateWorkflowGraph(
+      nodes,
+      [...edgesMissingSecondReturn, makeEdge("e5-ok", "stage2", "start", "return_for_revision")],
+      SAMPLE_STAFF,
+      { bagong_role: "Bagong Role", head: "Head" },
+      [],
+      "task_submission",
+    );
+    expect(fixedCheck.valid).toBe(true);
+    expect(fixedCheck.errors).toEqual([]);
   });
 });

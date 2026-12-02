@@ -38,8 +38,10 @@
 }
 .po-member-editor .po-member-access-person > :nth-child(3) { min-width: 0; }
 .po-member-editor .po-member-account-role {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px 7px;
   border-radius: var(--eflow-radius-sm, 5px);
   border: 1px solid var(--eflow-border, #d6deed);

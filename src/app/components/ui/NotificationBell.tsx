@@ -34,7 +34,9 @@ import {
   type Notification,
 } from "../../services/notificationService";
 import {
+  completeNotificationNavigationIntent,
   getNotificationDetail,
+  getReviewQueueAccessDeniedMessage,
   queueNotificationNavigationIntent,
   resolveNotificationDestination,
 } from "../../features/notifications";
@@ -97,6 +99,7 @@ export function NotificationBell({
   userId,
   role,
   onNavigate,
+  canOpenReviews,
   className = "",
   compact = false,
   alignToInbox = false,
@@ -105,6 +108,7 @@ export function NotificationBell({
   userId?: string;
   role?: string;
   onNavigate?: (section: string, page: string) => void | Promise<boolean | void>;
+  canOpenReviews?: boolean;
   className?: string;
   compact?: boolean;
   alignToInbox?: boolean;
@@ -477,6 +481,15 @@ export function NotificationBell({
     async (notification: Notification) => {
       const destination = role ? resolveNotificationDestination(notification, role) : null;
 
+      if (destination?.section === "reviews" && canOpenReviews === false) {
+        const message = getReviewQueueAccessDeniedMessage(role);
+        setReadError(message);
+        toastRef.current(message, "error");
+        return;
+      }
+
+      setReadError("");
+
       if (!notification.read) {
         try {
           await markRecentNotificationRead(userId || "", notification.id);
@@ -499,13 +512,19 @@ export function NotificationBell({
       }
 
       if (destination && onNavigate) {
-        const accepted = await onNavigate(destination.section, destination.page);
-        if (accepted === false) return;
         queueNotificationNavigationIntent(destination.intent, userId);
+        const accepted = await onNavigate(destination.section, destination.page);
+        if (accepted === false) {
+          completeNotificationNavigationIntent(
+            destination.intent.notificationId,
+            destination.intent,
+          );
+          return;
+        }
         closePanel();
       }
     },
-    [closePanel, onNavigate, role, userId],
+    [canOpenReviews, closePanel, onNavigate, role, userId],
   );
   openNotificationRef.current = openNotification;
 

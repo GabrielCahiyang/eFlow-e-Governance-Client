@@ -21,8 +21,9 @@ interface EflowTopBarProps {
   activePage?: string;
   activeSection?: string;
   onOpenMobileNavigation: () => void;
-  onPageSelect: (section: string, page: string) => void;
+  onPageSelect: (section: string, page: string) => void | Promise<boolean | void>;
   role: string;
+  canOpenReviews?: boolean;
   helpOpen: boolean;
   onHelpOpenChange: (open: boolean, trigger?: HTMLElement | null) => void;
   helpReturnFocusTarget?: HTMLElement | null;
@@ -111,6 +112,7 @@ export function EflowTopBar({
   onOpenMobileNavigation,
   onPageSelect,
   role,
+  canOpenReviews,
   helpOpen,
   onHelpOpenChange,
   helpReturnFocusTarget,
@@ -163,6 +165,7 @@ export function EflowTopBar({
           >
             <NotificationBell
               compact
+              canOpenReviews={canOpenReviews}
               onNavigate={onPageSelect}
               role={role}
               userId={user.id}

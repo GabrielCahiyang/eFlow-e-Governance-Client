@@ -502,6 +502,65 @@
   border: 1px solid color-mix(in srgb, var(--eflow-warning-text) 25%, transparent);
 }
 
+/* Floating Canvas Connection / Transition Error Tooltip Bar */
+.eflow-wf-canvas-error-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  max-width: min(640px, calc(100% - 28px));
+  padding: 9px 12px;
+  border-radius: var(--eflow-radius-surface);
+  border: 1px solid color-mix(in srgb, var(--eflow-negative-text) 40%, transparent);
+  background: var(--eflow-negative-bg);
+  color: var(--eflow-negative-text);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 10px 28px -8px rgba(153, 27, 27, 0.28);
+}
+
+.eflow-wf-canvas-error-bar__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--eflow-radius-control);
+  border: 1px solid color-mix(in srgb, var(--eflow-negative-text) 35%, transparent);
+  background: var(--eflow-surface);
+  color: var(--eflow-negative-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.eflow-wf-canvas-error-bar__action:hover {
+  background: color-mix(in srgb, var(--eflow-negative-bg) 55%, var(--eflow-surface));
+}
+
+.eflow-wf-canvas-error-bar__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  padding: 3px;
+  border-radius: var(--eflow-radius-sm);
+  color: var(--eflow-negative-text);
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.eflow-wf-canvas-error-bar__close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--eflow-negative-text) 12%, transparent);
+}
+
 /* Strict Active-Project Publish Lock Banner */
 .eflow-wf-lock-banner {
   display: flex;

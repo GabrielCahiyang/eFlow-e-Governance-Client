@@ -60,10 +60,13 @@ import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { useNavigationBlocker } from "../../../shared/navigationGuard";
 import { readableUiError } from "../../../shared/userFacingError";
 import {
+  CUSTOM_ROLES_CHANGED_EVENT,
   CustomRoleModal,
   type CustomRoleModalProps,
+  PERMISSIONS_CHANGED_EVENT,
   createCustomRole,
   fetchRolePermissions,
+  resolvePermissions,
   useRoleCatalog,
   type RolePermissionRow,
 } from "../../permissions";
@@ -72,6 +75,7 @@ import {
   WORKFLOW_NODE_WIDTH,
   WORKFLOW_SLA_MAX_HOURS,
   WORKFLOW_SLA_MIN_HOURS,
+  auditApproverRolePermissions,
   autoLayoutWorkflowNodes,
   formatConditionBranchLabel,
   formatSlaCompact,
@@ -83,8 +87,10 @@ import {
   resolveStaffForNode,
   serializeMonetarySignature,
   simulateWorkflowRoute,
+  validateWorkflowConnection,
   validateWorkflowGraph,
   type MonetaryConditionOp,
+  type WorkflowConnectionCheckResult,
 } from "../engine/graphValidator";
 import {
   analyzeWorkflowHealth,
@@ -162,7 +168,7 @@ function getEntityShortLabel(entityType: string): string {
 }
 
 function defaultEdgeLabel(edgeType: WorkflowEdgeType, sourceType?: WorkflowNodeType): string {
-  if (edgeType === "return_for_revision") return "Return";
+  if (edgeType === "return_for_revision") return "Request changes";
   if (edgeType === "reject") return "Reject";
   if (edgeType === "default") return "Otherwise";
   if (edgeType === "conditional") return "Matches rule";
@@ -212,6 +218,7 @@ export function WorkflowFlowBuilder() {
   const [direction, setDirection] = useState<WorkflowLayoutDirection>("TB");
   const [staff, setStaff] = useState<WorkflowStaffMember[]>([]);
   const [rolePermissionRows, setRolePermissionRows] = useState<RolePermissionRow[]>([]);
+  const [rolePermissionsLoaded, setRolePermissionsLoaded] = useState(false);
 
   // Undo/Redo history stack (in-memory, up to 30 snapshots)
   const [undoStack, setUndoStack] = useState<GraphSnapshot[]>([]);
@@ -264,6 +271,25 @@ export function WorkflowFlowBuilder() {
   const slaInputRef = useRef<HTMLInputElement | null>(null);
   const slaTipTimerRef = useRef<number | null>(null);
   const [condAmountRaw, setCondAmountRaw] = useState("");
+  const [canvasErrorTip, setCanvasErrorTip] = useState<{
+    message: string;
+    quickFix?: WorkflowConnectionCheckResult["suggestedQuickFix"];
+  } | null>(null);
+  const canvasErrorTimerRef = useRef<number | null>(null);
+
+  const showCanvasConnectionError = useCallback(
+    (
+      message: string,
+      quickFix?: WorkflowConnectionCheckResult["suggestedQuickFix"],
+    ) => {
+      setCanvasErrorTip({ message, quickFix });
+      if (canvasErrorTimerRef.current) window.clearTimeout(canvasErrorTimerRef.current);
+      canvasErrorTimerRef.current = window.setTimeout(() => {
+        setCanvasErrorTip(null);
+      }, 7500);
+    },
+    [],
+  );
 
   // Route simulator state (LEDIPO-only)
   const [simOpen, setSimOpen] = useState(false);
@@ -393,6 +419,7 @@ export function WorkflowFlowBuilder() {
       setEdges(nextEdges);
       setDirection(nextDirection);
       setDirty(true);
+      setCanvasErrorTip(null);
     },
     [nodes, edges, direction, pushHistory],
   );
@@ -426,16 +453,21 @@ export function WorkflowFlowBuilder() {
     async (preferBlueprintId?: string, preferVersionId?: string) => {
       setLoading(true);
       try {
-        const [bps, directory, lockStatus, monetaryLock] = await Promise.all([
+        const [bps, directory, lockStatus, monetaryLock, permRows] = await Promise.all([
           fetchWorkflowBlueprints(),
           fetchWorkflowStaffAndOffices(),
           fetchWorkflowPublishLock().catch(() => null),
           fetchBudgetMonetaryLockStatus().catch(() => null),
+          fetchRolePermissions().catch(() => null),
         ]);
         setBlueprints(bps);
         setStaff(directory.staff);
         if (lockStatus) setPublishLock(lockStatus);
         if (monetaryLock) setMonetaryLockStatus(monetaryLock);
+        if (permRows) {
+          setRolePermissionRows(permRows);
+          setRolePermissionsLoaded(true);
+        }
 
         const targetBp =
           bps.find((item) => item.id === (preferBlueprintId || selectedBlueprintId)) || bps[0];
@@ -475,6 +507,29 @@ export function WorkflowFlowBuilder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    const refreshRolePerms = () => {
+      void fetchRolePermissions()
+        .then((rows) => {
+          if (!active) return;
+          setRolePermissionRows(rows);
+          setRolePermissionsLoaded(true);
+        })
+        .catch(() => {
+          // Keep existing loaded permission rows on transient refresh failures.
+        });
+    };
+    window.addEventListener(PERMISSIONS_CHANGED_EVENT, refreshRolePerms);
+    window.addEventListener(CUSTOM_ROLES_CHANGED_EVENT, refreshRolePerms);
+    return () => {
+      active = false;
+      window.removeEventListener(PERMISSIONS_CHANGED_EVENT, refreshRolePerms);
+      window.removeEventListener(CUSTOM_ROLES_CHANGED_EVENT, refreshRolePerms);
+    };
+  }, []);
+
   // Protect unsaved draft changes when navigating away from Approval Flows
   useNavigationBlocker({
     label: "Approval flow draft",
@@ -507,6 +562,7 @@ export function WorkflowFlowBuilder() {
   useEffect(
     () => () => {
       if (slaTipTimerRef.current) window.clearTimeout(slaTipTimerRef.current);
+      if (canvasErrorTimerRef.current) window.clearTimeout(canvasErrorTimerRef.current);
     },
     [],
   );
@@ -697,6 +753,25 @@ export function WorkflowFlowBuilder() {
     }
   }, [selectedNode?.id, selectedNode?.nodeType, selectedNode?.configJson]);
 
+  const roleEffectivePermissions = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const entry of roleCatalog) {
+      if (entry.key === "admin") continue;
+      if (!entry.isBuiltIn) {
+        map.set(
+          entry.key,
+          resolvePermissions(entry.baseRole, rolePermissionRows, [], {
+            key: entry.key,
+            baseRole: entry.baseRole,
+          }),
+        );
+      } else {
+        map.set(entry.key, resolvePermissions(entry.key, rolePermissionRows, [], null));
+      }
+    }
+    return map;
+  }, [roleCatalog, rolePermissionRows]);
+
   const validation = useMemo(
     () =>
       validateWorkflowGraph(
@@ -716,6 +791,7 @@ export function WorkflowFlowBuilder() {
               }
             : undefined,
           officePettyCashCap: liveOfficePettyCashCap,
+          rolePermissions: rolePermissionsLoaded ? roleEffectivePermissions : undefined,
         },
       ),
     [
@@ -728,6 +804,8 @@ export function WorkflowFlowBuilder() {
       monetaryLocked,
       liveOfficePettyCashCap,
       publishedMonetarySignature,
+      rolePermissionsLoaded,
+      roleEffectivePermissions,
     ],
   );
 
@@ -1560,6 +1638,106 @@ export function WorkflowFlowBuilder() {
     updateNodeById(selectedNodeId, patch);
   };
 
+  const handleSelectApproverRoleForNode = async (
+    nodeId: string,
+    nextRole: string | null,
+    extraPatch?: Partial<WorkflowNodeRecord>,
+  ) => {
+    if (!isDraft || !nodeId) return;
+    if (nextRole && !isProjectSubRoleKey(nextRole) && nextRole !== "admin") {
+      let rowsForAudit = rolePermissionRows;
+      let loaded = rolePermissionsLoaded;
+      if (!loaded) {
+        try {
+          rowsForAudit = await fetchRolePermissions();
+          setRolePermissionRows(rowsForAudit);
+          setRolePermissionsLoaded(true);
+          loaded = true;
+        } catch {
+          // Fall back to default role resolution if permissions cannot be refreshed.
+        }
+      }
+      const catalogEntry = roleCatalog.find((entry) => entry.key === nextRole);
+      const effectivePerms = loaded
+        ? catalogEntry && !catalogEntry.isBuiltIn
+          ? resolvePermissions(catalogEntry.baseRole, rowsForAudit, [], {
+              key: catalogEntry.key,
+              baseRole: catalogEntry.baseRole,
+            })
+          : resolvePermissions(nextRole, rowsForAudit, [], null)
+        : roleEffectivePermissions.get(nextRole);
+      const roleLabel = roleLabelMap[nextRole] || catalogEntry?.label || nextRole;
+      const permAudit = auditApproverRolePermissions(
+        nextRole,
+        effectivePerms,
+        roleLabel,
+        selectedBlueprint?.entityType,
+      );
+      if (permAudit && !permAudit.hasRequiredAccess) {
+        const missingText = permAudit.missingItems
+          .map((item) => item.label)
+          .join(" and ");
+        const accepted = await confirm({
+          title: `Are you sure you want to assign "${roleLabel}" as an approver?`,
+          description: `Review Queues is currently ${permAudit.allowedCount}/${permAudit.totalCount} allowed for "${roleLabel}" (${missingText} denied). Users in this role won't be able to open Leader Reviews or approve requests from their notifications until an admin allows Review Queues in Roles & Access.`,
+          actionLabel: "Assign anyway",
+          cancelLabel: "Cancel",
+          tone: "return",
+          impact: (
+            <div className="space-y-1.5 text-[12px]">
+              <div className="flex items-center justify-between gap-2 font-semibold text-[var(--eflow-text)]">
+                <span>{permAudit.groupLabel}</span>
+                <span className="rounded bg-[var(--eflow-warning-bg)] px-1.5 py-0.5 text-[11px] text-[var(--eflow-warning-text)]">
+                  {permAudit.allowedCount}/{permAudit.totalCount} allowed
+                </span>
+              </div>
+              <ul className="m-0 list-none space-y-1 p-0">
+                {permAudit.requiredItems.map((item) => (
+                  <li
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-2.5 py-1.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="font-medium text-[var(--eflow-text)]">{item.label}</span>
+                      <span className="ml-1.5 text-[10.5px] uppercase tracking-wide text-[var(--eflow-text-muted)]">
+                        {item.kind}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                        item.allowed
+                          ? "bg-[var(--eflow-positive-bg)] text-[var(--eflow-positive-text)]"
+                          : "bg-[var(--eflow-negative-bg)] text-[var(--eflow-negative-text)]"
+                      }`}
+                    >
+                      {item.allowed ? "Allowed" : "Denied"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+        });
+        if (!accepted) return;
+      }
+    }
+
+    updateNodeById(nodeId, {
+      ...extraPatch,
+      targetRoleKey: nextRole,
+      scopeResolution: "same_office_as_requester",
+      specificOfficeId: null,
+      ...(isProjectSubRoleKey(nextRole)
+        ? { approvalPolicy: "any_one" as WorkflowApprovalPolicy }
+        : {}),
+    });
+  };
+
+  const handleSelectApproverRole = (nextRole: string | null) => {
+    if (!selectedNodeId) return Promise.resolve();
+    return handleSelectApproverRoleForNode(selectedNodeId, nextRole);
+  };
+
   const updateConditionThreshold = (amount: number | null, op: MonetaryConditionOp) => {
     if (!isDraft || !selectedNodeId) return;
     if (monetaryLocked) {
@@ -1619,6 +1797,21 @@ export function WorkflowFlowBuilder() {
       const existing = edges.find(
         (e) => e.sourceNodeId === sourceNodeId && e.edgeType === edgeType,
       );
+      const connCheck = validateWorkflowConnection({
+        sourceNodeId,
+        targetNodeId,
+        nodes,
+        edges: filtered,
+        entityType: selectedBlueprint?.entityType,
+        requestedEdgeType: edgeType,
+      });
+      if (!connCheck.allowed) {
+        showCanvasConnectionError(
+          connCheck.reason || "That transition is not allowed.",
+          connCheck.suggestedQuickFix,
+        );
+        return;
+      }
       const nextEdge: WorkflowEdgeRecord = {
         id: existing?.id || crypto.randomUUID(),
         versionId: selectedVersionId,
@@ -1640,21 +1833,27 @@ export function WorkflowFlowBuilder() {
       edges,
       direction,
       selectedVersionId,
+      selectedBlueprint?.entityType,
+      showCanvasConnectionError,
       commitGraph,
     ],
   );
 
   const addParallelBranch = (sourceNodeId: string, targetNodeId: string) => {
     if (!isDraft || !targetNodeId) return;
-    if (
-      edges.some(
-        (e) =>
-          e.sourceNodeId === sourceNodeId &&
-          e.targetNodeId === targetNodeId &&
-          e.edgeType === "approve",
-      )
-    ) {
-      toast("That branch transition already exists.", "info");
+    const connCheck = validateWorkflowConnection({
+      sourceNodeId,
+      targetNodeId,
+      nodes,
+      edges,
+      entityType: selectedBlueprint?.entityType,
+      requestedEdgeType: "approve",
+    });
+    if (!connCheck.allowed) {
+      showCanvasConnectionError(
+        connCheck.reason || "That parallel branch is not allowed.",
+        connCheck.suggestedQuickFix,
+      );
       return;
     }
     const nextEdge: WorkflowEdgeRecord = {
@@ -1676,6 +1875,24 @@ export function WorkflowFlowBuilder() {
   const updateSelectedEdge = (patch: Partial<WorkflowEdgeRecord>) => {
     if (!isDraft || !selectedEdgeId) return;
     const targetEdge = edges.find((e) => e.id === selectedEdgeId);
+    if (targetEdge && patch.edgeType && patch.edgeType !== targetEdge.edgeType) {
+      const connCheck = validateWorkflowConnection({
+        sourceNodeId: targetEdge.sourceNodeId,
+        targetNodeId: targetEdge.targetNodeId,
+        nodes,
+        edges,
+        entityType: selectedBlueprint?.entityType,
+        requestedEdgeType: patch.edgeType,
+        ignoreEdgeId: targetEdge.id,
+      });
+      if (!connCheck.allowed) {
+        showCanvasConnectionError(
+          connCheck.reason || "That transition type is not allowed for these stages.",
+          connCheck.suggestedQuickFix,
+        );
+        return;
+      }
+    }
     if (targetEdge && monetaryLocked) {
       const src = nodes.find((n) => n.id === targetEdge.sourceNodeId);
       const affectsMonetaryCondition =
@@ -2036,48 +2253,41 @@ export function WorkflowFlowBuilder() {
   const handleConnect = useCallback(
     (connection: Connection) => {
       if (!isDraft || !connection.source || !connection.target) return;
-      if (connection.source === connection.target) return;
       const srcNode = nodes.find((n) => n.id === connection.source);
       const tgtNode = nodes.find((n) => n.id === connection.target);
       if (!srcNode || !tgtNode) return;
 
-      let edgeType: WorkflowEdgeType = "approve";
-      let conditionJson: Record<string, unknown> | null = null;
-      if (tgtNode.nodeType === "start") {
-        edgeType = "return_for_revision";
-      } else if (tgtNode.nodeType === "terminal_rejected") {
-        edgeType = "reject";
-      } else if (srcNode.nodeType === "condition_gateway") {
-        const hasConditional = edges.some(
-          (e) => e.sourceNodeId === srcNode.id && e.edgeType === "conditional",
+      const requestedEdgeType: WorkflowEdgeType | undefined =
+        connection.sourceHandle === "return-source" ? "return_for_revision" : undefined;
+
+      const check = validateWorkflowConnection({
+        sourceNodeId: connection.source,
+        targetNodeId: connection.target,
+        nodes,
+        edges,
+        entityType: selectedBlueprint?.entityType,
+        requestedEdgeType,
+      });
+      if (!check.allowed || !check.edgeType) {
+        showCanvasConnectionError(
+          check.reason || "That connection is not allowed.",
+          check.suggestedQuickFix,
         );
-        if (!hasConditional) {
-          if (monetaryLocked) {
-            toast(
-              monetaryLockTooltip ||
-                "Office Budget is locked — Amount Check condition branches cannot be added.",
-              "info",
-            );
-            return;
-          }
-          const cond = getConditionAmount(srcNode);
-          edgeType = "conditional";
-          conditionJson = { field: "amount", op: cond.op, value: cond.amount };
-        } else {
-          edgeType = "default";
-        }
+        return;
       }
 
-      if (
-        edges.some(
-          (e) =>
-            e.sourceNodeId === connection.source &&
-            e.targetNodeId === connection.target &&
-            e.edgeType === edgeType,
-        )
-      ) {
-        toast("That transition already exists.", "info");
-        return;
+      const edgeType = check.edgeType;
+      let conditionJson: Record<string, unknown> | null = null;
+      if (srcNode.nodeType === "condition_gateway" && edgeType === "conditional") {
+        if (monetaryLocked) {
+          showCanvasConnectionError(
+            monetaryLockTooltip ||
+              "Office Budget is locked — Amount Check condition branches cannot be added.",
+          );
+          return;
+        }
+        const cond = getConditionAmount(srcNode);
+        conditionJson = { field: "amount", op: cond.op, value: cond.amount };
       }
 
       const gwCond = srcNode.nodeType === "condition_gateway" ? getConditionAmount(srcNode) : null;
@@ -2109,9 +2319,10 @@ export function WorkflowFlowBuilder() {
       nodes,
       edges,
       selectedVersionId,
+      selectedBlueprint?.entityType,
+      showCanvasConnectionError,
       commitGraph,
       direction,
-      toast,
     ],
   );
 
@@ -2119,6 +2330,7 @@ export function WorkflowFlowBuilder() {
     setNewRoleError(null);
     try {
       setRolePermissionRows(await fetchRolePermissions());
+      setRolePermissionsLoaded(true);
     } catch {
       setRolePermissionRows([]);
     }
@@ -2135,6 +2347,12 @@ export function WorkflowFlowBuilder() {
         existingRoles: roleCatalog,
       });
       await reloadRoleCatalog();
+      try {
+        setRolePermissionRows(await fetchRolePermissions());
+        setRolePermissionsLoaded(true);
+      } catch {
+        // Ignore transient permission refresh failure; event listener will resync.
+      }
       if (isDraft && selectedNode?.nodeType === "role_step") {
         updateSelectedNode({ targetRoleKey: created.key });
       }
@@ -2224,8 +2442,19 @@ export function WorkflowFlowBuilder() {
       if (fix.type === "add_return_loop") {
         const startNode = nodes.find((n) => n.nodeType === "start");
         if (!startNode) return;
-        setSingleTransitionTarget(fix.nodeId, "return_for_revision", startNode.id, "Send back");
-        toast('Added "Send back" revision path to Submission.', "success");
+        setSingleTransitionTarget(
+          fix.nodeId,
+          "return_for_revision",
+          startNode.id,
+          "Request changes",
+        );
+        toast(`Connected "Request changes" return path to "${startNode.label}".`, "success");
+        return;
+      }
+
+      if (fix.type === "rename_stage") {
+        updateNodeById(fix.nodeId, { label: fix.nextLabel });
+        toast(`Renamed stage to "${fix.nextLabel}".`, "success");
         return;
       }
 
@@ -2779,7 +3008,9 @@ export function WorkflowFlowBuilder() {
                 pending={busyAction === "publish"}
                 disabled={!validation.valid || publishBlockedByActiveWork || Boolean(busyAction)}
                 title={
-                  publishBlockedByActiveWork && publishLock
+                  !validation.valid && validation.errors[0]
+                    ? `Cannot publish: ${validation.errors[0].message}`
+                    : publishBlockedByActiveWork && publishLock
                     ? `Publish locked: ${publishLock.activeProjectCount} active ${
                         publishLock.activeProjectCount === 1 ? "project" : "projects"
                       }${
@@ -2828,6 +3059,78 @@ export function WorkflowFlowBuilder() {
           )}
         </div>
       </div>
+
+      {/* ── BLOCKING VALIDATION ERRORS BAR (Draft Mode — Prevents Publish) ── */}
+      {isDraft && !loading && validation.errors.length > 0 && (() => {
+        const primaryError = validation.errors[0];
+        const startNode = nodes.find((n) => n.nodeType === "start");
+        const canFixReturn =
+          Boolean(primaryError.nodeId && startNode) &&
+          (primaryError.code === "missing_return_path" || primaryError.code === "invalid_return");
+        return (
+          <div
+            className="eflow-wf-lock-banner"
+            role="alert"
+            aria-label="Blocking workflow validation errors"
+          >
+            <div className="eflow-wf-lock-banner__top">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <span className="font-semibold">
+                    Cannot publish — {validation.errors.length} blocking{" "}
+                    {validation.errors.length === 1 ? "error" : "errors"}:
+                  </span>{" "}
+                  <span>{primaryError.message}</span>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {canFixReturn && primaryError.nodeId && startNode && (
+                  <button
+                    type="button"
+                    className="eflow-wf-canvas-error-bar__action"
+                    onClick={() => {
+                      setSingleTransitionTarget(
+                        primaryError.nodeId!,
+                        "return_for_revision",
+                        startNode.id,
+                        "Request changes",
+                      );
+                      toast(
+                        `Connected "Request changes" return path to "${startNode.label}".`,
+                        "success",
+                      );
+                    }}
+                  >
+                    {primaryError.code === "invalid_return"
+                      ? `Fix Return → ${startNode.label}`
+                      : `Add Return → ${startNode.label}`}
+                  </button>
+                )}
+                {primaryError.nodeId && (
+                  <button
+                    type="button"
+                    className="eflow-wf-canvas-error-bar__action"
+                    onClick={() => focusCanvasNode(primaryError.nodeId!)}
+                  >
+                    Focus stage
+                  </button>
+                )}
+                {validation.errors.length > 1 && (
+                  <button
+                    type="button"
+                    className="eflow-wf-canvas-error-bar__action"
+                    onClick={() => setValidationOpen(true)}
+                  >
+                    View all ({validation.errors.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── RULE 6: OFFICE BUDGET MONETARY LOCK BANNER (Monetary Flows Only) ── */}
       {monetaryLocked && monetaryLockStatus && (
@@ -3010,7 +3313,13 @@ export function WorkflowFlowBuilder() {
               setHelperOpen(false);
               setAiBuilderOpen(false);
             }}
-            onUpdateNode={updateNodeById}
+            onUpdateNode={(nodeId, patch) => {
+              if ("targetRoleKey" in patch) {
+                void handleSelectApproverRoleForNode(nodeId, patch.targetRoleKey ?? null, patch);
+                return;
+              }
+              updateNodeById(nodeId, patch);
+            }}
             onSetPrimaryForwardTarget={(srcId, tgtId) =>
               setSingleTransitionTarget(srcId, "approve", tgtId)
             }
@@ -3024,6 +3333,45 @@ export function WorkflowFlowBuilder() {
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
           >
+            {/* Floating Canvas Connection / Transition Error Tooltip Bar */}
+            {canvasErrorTip && (
+              <div
+                className="eflow-wf-canvas-error-bar"
+                role="alert"
+                aria-live="assertive"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 font-medium">{canvasErrorTip.message}</span>
+                {canvasErrorTip.quickFix && isDraft && (
+                  <button
+                    type="button"
+                    className="eflow-wf-canvas-error-bar__action"
+                    onClick={() => {
+                      const fix = canvasErrorTip.quickFix!;
+                      setSingleTransitionTarget(
+                        fix.sourceNodeId,
+                        "return_for_revision",
+                        fix.startNodeId,
+                        "Request changes",
+                      );
+                      setCanvasErrorTip(null);
+                      toast('Connected "Request changes" return path to Submission.', "success");
+                    }}
+                  >
+                    {canvasErrorTip.quickFix.label}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  className="eflow-wf-canvas-error-bar__close"
+                  onClick={() => setCanvasErrorTip(null)}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {/* Published / Archived Read-Only Banner */}
             {!loading && versionMeta && !isDraft && (
               <div className="eflow-wf-canvas-banner">
@@ -3445,6 +3793,37 @@ export function WorkflowFlowBuilder() {
                     disabled={!isDraft}
                     onChange={(e) => updateSelectedNode({ label: e.target.value })}
                   />
+                  {(() => {
+                    const nameWarning = (warningsByNodeId.get(selectedNode.id) ?? []).find(
+                      (w) => w.code === "placeholder_stage_name" || w.code === "role_label_mismatch",
+                    );
+                    if (!nameWarning) return null;
+                    const assignedRoleName = selectedNode.targetRoleKey
+                      ? getProjectSubRoleMeta(selectedNode.targetRoleKey)?.label ||
+                        roleLabelMap[selectedNode.targetRoleKey] ||
+                        selectedNode.targetRoleKey
+                      : null;
+                    const suggestedLabel = assignedRoleName
+                      ? `${assignedRoleName} Review`.slice(0, 80)
+                      : null;
+                    return (
+                      <div className="mt-1 space-y-1.5 rounded-md border border-amber-300 bg-[var(--eflow-warning-bg)] p-2 text-[11px] text-[var(--eflow-warning-text)]">
+                        <div className="flex items-start gap-1.5">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{nameWarning.message}</span>
+                        </div>
+                        {isDraft && suggestedLabel && (
+                          <button
+                            type="button"
+                            className="eflow-wf-link-btn"
+                            onClick={() => updateSelectedNode({ label: suggestedLabel })}
+                          >
+                            Rename to “{suggestedLabel}”
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Submission Stage Routing */}
@@ -3481,6 +3860,17 @@ export function WorkflowFlowBuilder() {
                   const selectedSubMeta = selectedIsSubRole
                     ? getProjectSubRoleMeta(selectedNode.targetRoleKey)
                     : null;
+                  const selectedRolePermAudit =
+                    rolePermissionsLoaded &&
+                    selectedNode.targetRoleKey &&
+                    !selectedIsSubRole
+                      ? auditApproverRolePermissions(
+                          selectedNode.targetRoleKey,
+                          roleEffectivePermissions.get(selectedNode.targetRoleKey),
+                          roleLabelMap[selectedNode.targetRoleKey] || selectedNode.targetRoleKey,
+                          selectedBlueprint?.entityType,
+                        )
+                      : null;
                   return (
                   <>
                     <div className="eflow-wf-field">
@@ -3491,15 +3881,7 @@ export function WorkflowFlowBuilder() {
                           value={selectedNode.targetRoleKey || ""}
                           disabled={!isDraft}
                           onChange={(e) => {
-                            const nextRole = e.target.value || null;
-                            updateSelectedNode({
-                              targetRoleKey: nextRole,
-                              scopeResolution: "same_office_as_requester",
-                              specificOfficeId: null,
-                              ...(isProjectSubRoleKey(nextRole)
-                                ? { approvalPolicy: "any_one" as WorkflowApprovalPolicy }
-                                : {}),
-                            });
+                            void handleSelectApproverRole(e.target.value || null);
                           }}
                         >
                           <option value="">Select approver…</option>
@@ -3544,6 +3926,45 @@ export function WorkflowFlowBuilder() {
                         )}
                       </div>
                     </div>
+
+                    {selectedRolePermAudit && !selectedRolePermAudit.hasRequiredAccess && (
+                      <div
+                        role="alert"
+                        className="space-y-2 rounded-lg border border-amber-300 bg-[var(--eflow-warning-bg)] p-2.5 text-[11.5px] text-[var(--eflow-warning-text)]"
+                      >
+                        <div className="flex items-start gap-1.5 font-semibold">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            Review Queues {selectedRolePermAudit.allowedCount}/
+                            {selectedRolePermAudit.totalCount} allowed for “
+                            {selectedRolePermAudit.roleLabel}”
+                          </span>
+                        </div>
+                        <ul className="m-0 list-none space-y-1 p-0 text-[11px]">
+                          {selectedRolePermAudit.requiredItems.map((item) => (
+                            <li
+                              key={item.key}
+                              className="flex items-center justify-between gap-2 rounded border border-amber-200/70 bg-white/70 px-2 py-1 text-[var(--eflow-text)]"
+                            >
+                              <span className="truncate font-medium">{item.label}</span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                  item.allowed
+                                    ? "bg-[var(--eflow-positive-bg)] text-[var(--eflow-positive-text)]"
+                                    : "bg-[var(--eflow-negative-bg)] text-[var(--eflow-negative-text)]"
+                                }`}
+                              >
+                                {item.allowed ? "Allowed" : "Denied"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="m-0 leading-relaxed">
+                          Users in this role will get an access error on approval notifications
+                          until an admin allows Review Queues in <strong>Roles &amp; Access</strong>.
+                        </p>
+                      </div>
+                    )}
 
                     {selectedIsSubRole && selectedSubMeta ? (
                       <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5 text-[11.5px] text-[var(--eflow-text-secondary)]">
@@ -3779,27 +4200,94 @@ export function WorkflowFlowBuilder() {
                             )}
 
                           <div className="eflow-wf-field">
-                            <label htmlFor="wf-route-return">On Return for Revision →</label>
+                            <label htmlFor="wf-route-return">
+                              On Return for Revision →{" "}
+                              <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">
+                                *
+                              </span>
+                            </label>
                             <select
                               id="wf-route-return"
                               disabled={!isDraft}
                               value={returnEdge?.targetNodeId || ""}
+                              aria-invalid={
+                                !returnEdge ||
+                                (returnEdge &&
+                                  !inspectorReturnTargets.some(
+                                    (t) => t.id === returnEdge.targetNodeId,
+                                  )) ||
+                                undefined
+                              }
                               onChange={(e) =>
                                 setSingleTransitionTarget(
                                   selectedNode.id,
                                   "return_for_revision",
                                   e.target.value,
-                                  "Send back",
+                                  "Request changes",
                                 )
                               }
                             >
-                              <option value="">None (disable Return)</option>
+                              <option value="">None (blocks publish — required)</option>
                               {inspectorReturnTargets.map((n) => (
                                 <option key={n.id} value={n.id}>
                                   {n.label}
                                 </option>
                               ))}
+                              {returnEdge &&
+                                !inspectorReturnTargets.some(
+                                  (t) => t.id === returnEdge.targetNodeId,
+                                ) && (
+                                  <option value={returnEdge.targetNodeId}>
+                                    {nodes.find((n) => n.id === returnEdge.targetNodeId)?.label ||
+                                      "Invalid target"}{" "}
+                                    (Not allowed — must return to Submission)
+                                  </option>
+                                )}
                             </select>
+                            {(() => {
+                              const startNode = nodes.find((n) => n.nodeType === "start");
+                              const returnErr = (errorsByNodeId.get(selectedNode.id) ?? []).find(
+                                (e) =>
+                                  e.code === "missing_return_path" || e.code === "invalid_return",
+                              );
+                              if (!returnErr) return null;
+                              return (
+                                <div
+                                  role="alert"
+                                  className="mt-1 space-y-1.5 rounded-md border border-red-300 bg-[var(--eflow-negative-bg)] p-2 text-[11px] text-[var(--eflow-negative-text)]"
+                                >
+                                  <div className="flex items-start gap-1.5">
+                                    <AlertTriangle
+                                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{returnErr.message}</span>
+                                  </div>
+                                  {isDraft && startNode && (
+                                    <button
+                                      type="button"
+                                      className="eflow-wf-canvas-error-bar__action"
+                                      onClick={() => {
+                                        setSingleTransitionTarget(
+                                          selectedNode.id,
+                                          "return_for_revision",
+                                          startNode.id,
+                                          "Request changes",
+                                        );
+                                        toast(
+                                          `Connected "Request changes" return path to "${startNode.label}".`,
+                                          "success",
+                                        );
+                                      }}
+                                    >
+                                      {returnErr.code === "invalid_return"
+                                        ? `Fix Return → ${startNode.label}`
+                                        : `Add Return → ${startNode.label}`}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           {entityCapabilities.allowRejection && inspectorRejectTargets.length > 0 && (

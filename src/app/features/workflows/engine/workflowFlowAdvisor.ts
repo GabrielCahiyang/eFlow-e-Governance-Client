@@ -16,6 +16,7 @@ export type WorkflowAdvisorQuickFix =
   | { type: "remove_node"; nodeId: string; label: string }
   | { type: "switch_any_one"; nodeId: string; label: string }
   | { type: "add_return_loop"; nodeId: string; label: string }
+  | { type: "rename_stage"; nodeId: string; nextLabel: string; label: string }
   | { type: "apply_default_sla"; nodeIds: string[]; hours: number; label: string }
   | { type: "add_accounting_stage"; label: string }
   | { type: "set_recommended_hook"; nodeId: string; hook: string; label: string };
@@ -319,22 +320,88 @@ export function analyzeWorkflowHealth(input: {
     }
   }
 
-  // 8. Missing Return-for-Revision loop
-  if (roleSteps.length > 0 && returnEdges.length === 0) {
+  // 7b. Approver role missing Review Queues permissions in Roles & Access
+  for (const warn of validation?.warnings ?? []) {
+    if (warn.code !== "approver_missing_review_permissions") continue;
+    const roleName = getRoleDisplayName(warn.roleKey, roleLabels);
     findings.push({
-      id: "missing-return-loop",
+      id: `missing-review-perms-${warn.nodeId || warn.roleKey || findings.length}`,
       category: "weird",
-      severity: "medium",
-      title: "No 'Send back for revision' path",
-      detail:
-        "Reviewers currently have no way to return work for minor corrections without restarting or rejecting it. Add a Return for Revision path back to Submission.",
-      nodeId: roleSteps[0].id,
-      quickFix: {
-        type: "add_return_loop",
-        nodeId: roleSteps[0].id,
-        label: "Add Send back path",
-      },
+      severity: "high",
+      title: `${roleName} lacks Review Queues access`,
+      detail: warn.message,
+      nodeId: warn.nodeId,
     });
+  }
+
+  // 8. Smart stage naming checks (placeholder or misleading role-specific stage names)
+  for (const step of roleSteps) {
+    const trimmed = step.label.trim();
+    const roleName = getRoleDisplayName(step.targetRoleKey, roleLabels);
+    const suggestedName = `${roleName} Review`.slice(0, 80);
+    if (/^new approval stage$/i.test(trimmed) || /\(copy\)\s*$/i.test(trimmed)) {
+      findings.push({
+        id: `placeholder-name-${step.id}`,
+        category: "optimization",
+        severity: "low",
+        title: `Rename placeholder stage "${step.label}"`,
+        detail: `Give this stage a clear operational name so approvers and notifications identify the exact step (e.g. "${suggestedName}").`,
+        nodeId: step.id,
+        quickFix: step.targetRoleKey
+          ? {
+              type: "rename_stage",
+              nodeId: step.id,
+              nextLabel: suggestedName,
+              label: `Rename to "${suggestedName}"`,
+            }
+          : undefined,
+      });
+    } else if (
+      (step.targetRoleKey &&
+        step.targetRoleKey !== "head" &&
+        /\boffice\s+head\b|\bhead\s+(review|approval)\b/i.test(trimmed)) ||
+      (step.targetRoleKey &&
+        step.targetRoleKey !== "accounting_staff" &&
+        /\baccounting\b/i.test(trimmed))
+    ) {
+      findings.push({
+        id: `role-label-mismatch-${step.id}`,
+        category: "weird",
+        severity: "medium",
+        title: `Stage name doesn't match role (${roleName})`,
+        detail: `"${step.label}" routes to ${roleName}, which can confuse approvers and audit logs. Rename it to match the assigned role.`,
+        nodeId: step.id,
+        quickFix: {
+          type: "rename_stage",
+          nodeId: step.id,
+          nextLabel: suggestedName,
+          label: `Rename to "${suggestedName}"`,
+        },
+      });
+    }
+  }
+
+  // 8b. Per-stage missing Return-for-Revision fallback when validation wasn't passed in
+  if (!validation) {
+    const returnSources = new Set(returnEdges.map((e) => e.sourceNodeId));
+    for (const step of roleSteps) {
+      if (!returnSources.has(step.id)) {
+        findings.push({
+          id: `missing-return-loop-${step.id}`,
+          category: "weird",
+          severity: "high",
+          title: `"${step.label}" has no Return for Revision path`,
+          detail:
+            "Reviewers at this stage have no way to return work for revisions and would be forced to approve. Add a Return for Revision transition back to Submission.",
+          nodeId: step.id,
+          quickFix: {
+            type: "add_return_loop",
+            nodeId: step.id,
+            label: 'Add "Request changes" path',
+          },
+        });
+      }
+    }
   }
 
   // 9. Pointless "All Required" quorum on single-holder sub-role or 1-officer LEDIPO role

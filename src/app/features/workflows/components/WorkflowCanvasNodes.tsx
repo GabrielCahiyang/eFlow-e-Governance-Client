@@ -197,6 +197,15 @@ export function WorkflowStepNode({
               Fix
             </span>
           )}
+          {!data.hasError && data.hasWarning && data.runtimeState === "none" && (
+            <span
+              className="eflow-wf-pill eflow-wf-pill--warning"
+              title={data.issueTooltip || "Advisory warning"}
+            >
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+              Check
+            </span>
+          )}
           {data.runtimeState === "done" && (
             <span className="eflow-wf-pill eflow-wf-pill--positive">Done</span>
           )}

@@ -25,6 +25,7 @@ import {
   useOfficeWorkload,
   WorkloadStatusTag,
 } from '../../workload';
+import { resolveAccountRoleDisplay, useRoleCatalog } from '../../permissions';
 
 export function OfficeMembersEditor({
   office,
@@ -69,6 +70,7 @@ export function OfficeMembersEditor({
   const [reviewed, setReviewed] = useState(false);
   const [inspectUserId, setInspectUserId] = useState<string | null>(null);
   const officeWorkload = useOfficeWorkload(office.office_id);
+  const { roleCatalog } = useRoleCatalog();
 
   useEffect(() => {
     let active = true;
@@ -120,11 +122,15 @@ export function OfficeMembersEditor({
 
   const people = profiles
     .filter(
-      (p) =>
-        p.org_id === office.office_id &&
-        (p.is_active || initial.includes(p.id) || p.id === projectLeadId) &&
-        p.role !== 'admin' &&
-        `${p.full_name} ${p.email}`.toLowerCase().includes(query.trim().toLowerCase()),
+      (p) => {
+        const roleLabel = resolveAccountRoleDisplay(p.role, p.custom_role_key, roleCatalog).label;
+        return (
+          p.org_id === office.office_id &&
+          (p.is_active || initial.includes(p.id) || p.id === projectLeadId) &&
+          p.role !== 'admin' &&
+          `${p.full_name} ${p.email} ${roleLabel}`.toLowerCase().includes(query.trim().toLowerCase())
+        );
+      },
     )
     .sort((a, b) => a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }));
 
@@ -316,6 +322,7 @@ export function OfficeMembersEditor({
           const included = effectiveSelected.includes(p.id);
           const officeHead = p.id === actorId;
           const memberLoad = officeWorkload.byUserId.get(p.id);
+          const roleLabel = resolveAccountRoleDisplay(p.role, p.custom_role_key, roleCatalog).label;
           return (
             <div className="po-member-access-row" data-selected={included || undefined} key={p.id}>
               <label className="po-member-access-person">
@@ -341,8 +348,8 @@ export function OfficeMembersEditor({
                   <strong>{p.full_name}</strong>
                   <small>{p.email}</small>
                 </span>
-                <span className="po-member-account-role">
-                  {p.role === 'head' ? 'Head' : p.role === 'accounting_staff' ? 'Accounting Staff' : 'Member'}
+                <span className="po-member-account-role" title={roleLabel}>
+                  {roleLabel}
                 </span>
               </label>
               <div className="po-member-workload-cell">

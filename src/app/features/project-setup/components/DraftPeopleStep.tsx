@@ -10,6 +10,7 @@ import {
   WorkloadStatusTag,
   type MemberWorkloadSummary,
 } from '../../workload';
+import { resolveAccountRoleDisplay, useRoleCatalog } from '../../permissions';
 
 export function DraftPeopleStep({
   profiles,
@@ -42,6 +43,7 @@ export function DraftPeopleStep({
 }) {
   const [query, setQuery] = useState('');
   const [inspectUserId, setInspectUserId] = useState<string | null>(null);
+  const { roleCatalog } = useRoleCatalog();
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -61,11 +63,12 @@ export function DraftPeopleStep({
   const people = useMemo(
     () =>
       normalizedQuery
-        ? officeProfiles.filter((person) =>
-            `${person.full_name} ${person.email}`.toLowerCase().includes(normalizedQuery),
-          )
+        ? officeProfiles.filter((person) => {
+            const roleLabel = resolveAccountRoleDisplay(person.role, person.custom_role_key, roleCatalog).label;
+            return `${person.full_name} ${person.email} ${roleLabel}`.toLowerCase().includes(normalizedQuery);
+          })
         : officeProfiles,
-    [officeProfiles, normalizedQuery],
+    [officeProfiles, normalizedQuery, roleCatalog],
   );
 
   const effectiveSelectedIds = useMemo(() => {
@@ -130,6 +133,7 @@ export function DraftPeopleStep({
               const isHead = Boolean(officeHeadId && person.id === officeHeadId) || person.role === 'head';
               const included = isLead || selectedIds.includes(person.id);
               const memberLoad = workloadByUser.get(person.id);
+              const roleLabel = resolveAccountRoleDisplay(person.role, person.custom_role_key, roleCatalog).label;
               return (
                 <div className="po-member-access-row" data-selected={included || undefined} key={person.id}>
                   <label className="po-member-access-person">
@@ -152,12 +156,8 @@ export function DraftPeopleStep({
                       <strong>{person.full_name}</strong>
                       <small>{person.email}</small>
                     </span>
-                    <span className="po-member-account-role">
-                      {person.role === 'head'
-                        ? 'Head'
-                        : person.role === 'accounting_staff'
-                          ? 'Accounting Staff'
-                          : 'Member'}
+                    <span className="po-member-account-role" title={roleLabel}>
+                      {roleLabel}
                     </span>
                   </label>
                   <div className="po-member-workload-cell">

@@ -216,6 +216,7 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressUpdate[]>([]);
   const [pendingWorkflows, setPendingWorkflows] = useState<PendingWorkflowApproval[]>([]);
+  const [pendingWorkflowsLoaded, setPendingWorkflowsLoaded] = useState(false);
   const [taskWorkflowStates, setTaskWorkflowStates] = useState<
     Record<string, WorkflowActiveEntityState>
   >({});
@@ -229,17 +230,27 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
   useEffect(() => {
     if (isAdmin || !user?.id) {
       setPendingWorkflows([]);
+      setPendingWorkflowsLoaded(true);
       return;
     }
     let active = true;
     const loadWorkflows = () => {
-      if (typeof fetchMyPendingWorkflowApprovals !== "function") return;
+      if (typeof fetchMyPendingWorkflowApprovals !== "function") {
+        if (active) setPendingWorkflowsLoaded(true);
+        return;
+      }
       void fetchMyPendingWorkflowApprovals()
         .then((items) => {
-          if (active) setPendingWorkflows(Array.isArray(items) ? items : []);
+          if (active) {
+            setPendingWorkflows(Array.isArray(items) ? items : []);
+            setPendingWorkflowsLoaded(true);
+          }
         })
         .catch(() => {
-          if (active) setPendingWorkflows([]);
+          if (active) {
+            setPendingWorkflows([]);
+            setPendingWorkflowsLoaded(true);
+          }
         });
     };
     loadWorkflows();
@@ -497,9 +508,38 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
       intent.kind === "subtask_review" ||
       intent.kind === "budget" ||
       intent.kind === "project_approval" ||
-      intent.kind === "project_completion_review",
+      intent.kind === "project_completion_review" ||
+      intent.kind === "workflow",
     (intent) => {
       if (tasksLoading || projectsLoading) return false;
+      if (intent.kind === "workflow") {
+        if ((intent.financialRecordId || intent.financialRecordType) && canReviewBudget) {
+          setCashReviewFocus(null);
+          setBudgetFocus(intent);
+          setReviewKind("budget");
+          return true;
+        }
+        if (intent.entityId) {
+          setSubtaskFocus(intent);
+          setReviewKind("subtasks");
+          return false;
+        }
+        if (intent.taskId) {
+          const match = queue.find((task) => task.id === intent.taskId);
+          if (!match && !pendingWorkflowsLoaded) return false;
+          setReviewKind("tasks");
+          if (match) setSelectedId(match.id);
+          return true;
+        }
+        if (intent.projectId) {
+          setProjectApprovalFocusId(intent.projectId);
+          setCompletionReviewFocusId(intent.projectId);
+          setReviewKind("tasks");
+          return true;
+        }
+        setReviewKind("tasks");
+        return true;
+      }
       if (intent.kind === "project_approval") {
         setProjectApprovalFocusId(intent.projectId);
         setCompletionReviewFocusId(undefined);
@@ -526,7 +566,7 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
       }
       return true;
     },
-    [canReviewBudget, projectsLoading, queue, setReviewKind, tasksLoading],
+    [canReviewBudget, pendingWorkflowsLoaded, projectsLoading, queue, setReviewKind, tasksLoading],
   );
 
   const selectedWorkflowState = selected ? taskWorkflowStates[selected.id] ?? null : null;
@@ -659,7 +699,9 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center rounded-[5px] border border-[#0d544f]/20 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-[#0d544f]">
-                          {item.nodeLabel}
+                          {item.nodeLabel === "Office Head Review" && item.targetRoleKey !== "head"
+                            ? "Approver Review"
+                            : item.nodeLabel}
                         </span>
                         <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                           {flowLabel}
@@ -889,7 +931,7 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
                               <GitBranch size={13} aria-hidden="true" />
-                              {activeSelectedWorkflowToken.nodeLabel}
+                              Approver Review
                               <span className="font-normal text-muted-foreground">
                                 · {activeSelectedWorkflowToken.workflowName}
                               </span>

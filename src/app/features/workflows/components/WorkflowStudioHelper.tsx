@@ -1007,6 +1007,9 @@ export function WorkflowStudioHelper({
           {/* Blocking Structural Errors */}
           {validation.errors.map((err, idx) => {
             const stageName = err.nodeId ? nodeLabelById.get(err.nodeId) : undefined;
+            const canQuickFixReturn =
+              Boolean(err.nodeId) &&
+              (err.code === "missing_return_path" || err.code === "invalid_return");
             return (
               <div
                 key={`err-${idx}`}
@@ -1034,6 +1037,36 @@ export function WorkflowStudioHelper({
                 <p className="m-0 text-[12px] leading-snug text-[var(--eflow-text)]">
                   {err.message}
                 </p>
+                {canQuickFixReturn && err.nodeId && (
+                  <div className="pt-1 flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!isDraft}
+                      title={
+                        isDraft
+                          ? "Wire Return for Revision directly back to Submission"
+                          : "Create or open a Draft version to apply quick fixes"
+                      }
+                      onClick={() =>
+                        onApplyQuickFix({
+                          type: "add_return_loop",
+                          nodeId: err.nodeId!,
+                          label:
+                            err.code === "invalid_return"
+                              ? "Fix Return → Submission"
+                              : 'Add "Request changes" path',
+                        })
+                      }
+                    >
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                      {err.code === "invalid_return"
+                        ? "Fix Return → Submission"
+                        : 'Add "Request changes" path'}
+                    </Button>
+                  </div>
+                )}
               </div>
             );
           })}
