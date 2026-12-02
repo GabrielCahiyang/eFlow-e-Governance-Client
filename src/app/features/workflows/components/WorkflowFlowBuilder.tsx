@@ -858,10 +858,11 @@ export function WorkflowFlowBuilder() {
     return simulateWorkflowRoute(nodes, edges, staff, {
       amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
       officeId: null,
+      entityType: selectedBlueprint?.entityType,
       requesterRoleKey: simRequesterRole || null,
       roleLabels: roleLabelMap,
     });
-  }, [simOpen, simAmountRaw, simRequesterRole, nodes, edges, staff, roleLabelMap]);
+  }, [simOpen, simAmountRaw, simRequesterRole, nodes, edges, staff, roleLabelMap, selectedBlueprint?.entityType]);
 
   const incomingCountMap = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1437,10 +1438,13 @@ export function WorkflowFlowBuilder() {
       const sodEsc = node.nodeType === "role_step" && !isSubRole ? getNodeSodEscalation(node) : null;
       let escalationBadge: string | null = null;
       if (sodEsc && sodEsc.mode === "auto") {
-        const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, edges);
-        escalationBadge = autoTarget
-          ? `Auto → ${autoTarget.targetNodeLabel}`
-          : "Auto (no next stage)";
+        const autoTarget = resolveNodeAutoEscalationTarget(
+          node,
+          nodes,
+          edges,
+          selectedBlueprint?.entityType,
+        );
+        escalationBadge = autoTarget ? autoTarget.shortBadge : "Auto (Office Head is root)";
       } else if (sodEsc && sodEsc.mode === "manual") {
         const escLabel = sodEsc.roleKey
           ? getProjectSubRoleMeta(sodEsc.roleKey)?.label ||
@@ -1518,6 +1522,7 @@ export function WorkflowFlowBuilder() {
     monetaryLockTooltip,
     roleLabelMap,
     incomingCountMap,
+    selectedBlueprint?.entityType,
     entityCapabilities.rejectionSummary,
     approvedTerminalCount,
     direction,
@@ -1747,6 +1752,9 @@ export function WorkflowFlowBuilder() {
     const existingEsc = getNodeSodEscalation(existingNode);
     const nextConfig: Record<string, unknown> = { ...existingCfg };
     if (isProjectSubRoleKey(nextRole)) {
+      delete nextConfig.sod_escalation_mode;
+      delete nextConfig.sod_escalation_role_key;
+    } else if (nextRole === "head" && existingEsc.mode === "auto") {
       delete nextConfig.sod_escalation_mode;
       delete nextConfig.sod_escalation_role_key;
     } else if (existingEsc.mode === "manual" && existingEsc.roleKey && existingEsc.roleKey === nextRole) {
@@ -4022,12 +4030,23 @@ export function WorkflowFlowBuilder() {
                           const isSingleOfficer = selectedNodeAssignees.length === 1;
                           const soleOfficer = isSingleOfficer ? selectedNodeAssignees[0] : null;
                           const escalationRequired = isSingleOfficer && !isHeadRole;
-                          const autoTarget = resolveNodeAutoEscalationTarget(selectedNode, nodes, edges);
-                          const autoTargetRoleLabel = autoTarget
-                            ? getProjectSubRoleMeta(autoTarget.targetRoleKey)?.label ||
-                              roleLabelMap[autoTarget.targetRoleKey] ||
-                              autoTarget.targetRoleKey
-                            : null;
+                          const autoTarget = resolveNodeAutoEscalationTarget(
+                            selectedNode,
+                            nodes,
+                            edges,
+                            selectedBlueprint?.entityType,
+                          );
+                          const headRootStaff = resolveStaffForNode(
+                            {
+                              nodeType: "role_step",
+                              targetRoleKey: "head",
+                              scopeResolution: selectedNode.scopeResolution,
+                              specificOfficeId: selectedNode.specificOfficeId,
+                            },
+                            staff,
+                            null,
+                            soleOfficer?.id ?? null,
+                          );
                           const autoTargetStaff =
                             autoTarget && !isProjectSubRoleKey(autoTarget.targetRoleKey)
                               ? resolveStaffForNode(
@@ -4045,6 +4064,7 @@ export function WorkflowFlowBuilder() {
                           const manualOptions = assignableRoles.filter(
                             (r) => r.key !== selectedNode.targetRoleKey && r.key !== "admin",
                           );
+                          const canUseProjectLeadManual = entityCapabilities.allowedSubRoles.includes("project_lead");
                           const canUseNearestLeadManual = entityCapabilities.allowedSubRoles.includes("nearest_lead");
                           const manualStaff =
                             escConfig.mode === "manual" &&
@@ -4121,7 +4141,12 @@ export function WorkflowFlowBuilder() {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={!isDraft}
+                                  disabled={!isDraft || isHeadRole}
+                                  title={
+                                    isHeadRole
+                                      ? "Office Head is the root authority for all flows"
+                                      : undefined
+                                  }
                                   aria-pressed={escConfig.mode === "auto"}
                                   onClick={() => updateEscalation("auto")}
                                 >
@@ -4160,9 +4185,14 @@ export function WorkflowFlowBuilder() {
                                     }
                                   >
                                     <option value="">Select escalation role…</option>
+                                    {canUseProjectLeadManual && (
+                                      <option value="project_lead">
+                                        Project Lead (Dynamic → Office Head fallback)
+                                      </option>
+                                    )}
                                     {canUseNearestLeadManual && (
                                       <option value="nearest_lead">
-                                        Nearest Work Lead (Dynamic)
+                                        Nearest Work Lead (Dynamic → Office Head fallback)
                                       </option>
                                     )}
                                     {manualOptions.map((role) => {
@@ -4200,20 +4230,21 @@ export function WorkflowFlowBuilder() {
                                   <span>{escError.message}</span>
                                 </div>
                               ) : escConfig.mode === "auto" && autoTarget ? (
-                                <div className="mt-1.5 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2 text-[11px] leading-relaxed text-[var(--eflow-text-secondary)]">
-                                  <strong className="text-[var(--eflow-text)]">
+                                <div className="mt-1.5 rounded-md border border-[#0d544f]/20 bg-teal-50/40 p-2 text-[11px] leading-relaxed text-[var(--eflow-text-secondary)]">
+                                  <strong className="text-[#0d544f]">
                                     Auto → {autoTarget.targetNodeLabel}
-                                  </strong>{" "}
-                                  ({autoTargetRoleLabel}
+                                  </strong>
                                   {autoTargetStaff.length > 0
-                                    ? `: ${autoTargetStaff.map((p) => p.fullName).join(", ")}`
-                                    : ""}
-                                  ). If{" "}
+                                    ? ` (${autoTargetStaff.map((p) => p.fullName).join(", ")})`
+                                    : headRootStaff.length > 0
+                                      ? ` (Root: ${headRootStaff.map((p) => p.fullName).join(", ")})`
+                                      : ""}
+                                  . If{" "}
                                   {soleOfficer
                                     ? soleOfficer.fullName
                                     : "the only available officer"}{" "}
-                                  submits their own item, this stage automatically escalates to{" "}
-                                  <strong>{autoTarget.targetNodeLabel}</strong>.
+                                  submits their own item, this stage automatically{" "}
+                                  {autoTarget.explanation}
                                 </div>
                               ) : escConfig.mode === "manual" && escConfig.roleKey ? (
                                 <div className="mt-1.5 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2 text-[11px] leading-relaxed text-[var(--eflow-text-secondary)]">
@@ -4225,12 +4256,14 @@ export function WorkflowFlowBuilder() {
                                   </strong>
                                   {manualStaff.length > 0
                                     ? ` (${manualStaff.map((p) => p.fullName).join(", ")})`
-                                    : ""}
+                                    : isProjectSubRoleKey(escConfig.roleKey) && headRootStaff.length > 0
+                                      ? ` (Office Head fallback: ${headRootStaff.map((p) => p.fullName).join(", ")})`
+                                      : ""}
                                   . Used only if the primary approver submits their own item and cannot self-approve.
                                 </div>
                               ) : isHeadRole && escConfig.mode === "none" ? (
                                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--eflow-text-muted)]">
-                                  Optional for Office Head (top office authority). Switch to Manual only if you want to specify a backup role.
+                                  Office Head is the root authority for all flows. Leave on None, or switch to Manual only if you want to delegate to a specific role.
                                 </p>
                               ) : null}
                             </div>

@@ -332,28 +332,36 @@ export interface WorkflowGraphValidationOptions {
 }
 
 export interface ResolvedAutoEscalationTarget {
-  targetNodeId: string;
+  targetNodeId: string | null;
   targetNodeLabel: string;
+  shortBadge: string;
   targetRoleKey: string;
-  source: "next_stage";
+  source: "project_lead_then_head" | "nearest_lead_then_head" | "next_stage" | "root_head";
+  explanation: string;
 }
 
 /**
- * Resolves the deterministic Auto-Escalation target for a static role_step:
- * strictly the next downstream approval stage in THIS flow with a different non-Admin role.
- * NEVER guesses a random custom role or falls back to an uninvolved role.
+ * Resolves the deterministic Auto-Escalation target for a static non-Head role_step
+ * ("Office Head is the root to all"):
+ *   - task_submission / project_closeout -> Project Lead -> Office Head (root)
+ *   - subtask_submission / petty_cash_request -> Nearest Work Lead -> Office Head (root)
+ *   - project_opening / project_funding / office_petty_cash -> Next stage -> Office Head (root)
+ * Office Head is the root authority, so Auto returns null for targetRoleKey === "head".
  */
 export function resolveNodeAutoEscalationTarget(
   node: Pick<WorkflowNodeRecord, "id" | "nodeType" | "targetRoleKey">,
   nodes: readonly WorkflowNodeRecord[],
   edges: readonly WorkflowEdgeRecord[],
+  entityType?: string | null,
 ): ResolvedAutoEscalationTarget | null {
   const primaryRole = node.targetRoleKey?.trim() || "";
-  if (node.nodeType !== "role_step" || !primaryRole) return null;
+  if (node.nodeType !== "role_step" || !primaryRole || primaryRole === "head") return null;
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const visited = new Set<string>([node.id]);
   let currId = node.id;
+  let firstNextNode: WorkflowNodeRecord | null = null;
+  let firstNextRole = "";
 
   for (let depth = 0; depth < 8; depth += 1) {
     const outgoing = edges
@@ -385,12 +393,9 @@ export function resolveNodeAutoEscalationTarget(
       nextRole !== "admin" &&
       nextRole !== primaryRole
     ) {
-      return {
-        targetNodeId: nextNode.id,
-        targetNodeLabel: nextNode.label,
-        targetRoleKey: nextRole,
-        source: "next_stage",
-      };
+      firstNextNode = nextNode;
+      firstNextRole = nextRole;
+      break;
     }
     if (nextNode.nodeType === "terminal_approved" || nextNode.nodeType === "terminal_rejected") {
       break;
@@ -398,7 +403,59 @@ export function resolveNodeAutoEscalationTarget(
     currId = nextNode.id;
   }
 
-  return null;
+  if (entityType === "task_submission" || entityType === "project_closeout") {
+    return {
+      targetNodeId: firstNextNode && firstNextRole === "project_lead" ? firstNextNode.id : null,
+      targetNodeLabel: "Project Lead → Office Head",
+      shortBadge: "Auto → Project Lead / Head",
+      targetRoleKey: "project_lead",
+      source: "project_lead_then_head",
+      explanation:
+        entityType === "task_submission"
+          ? "escalates to the Project Lead — or to Office Head (root) if the submitter is also the Project Lead or no project lead is assigned."
+          : "escalates to the Project Lead — or to Office Head (root) if the submitter is the Project Lead.",
+    };
+  }
+
+  if (entityType === "subtask_submission" || entityType === "petty_cash_request") {
+    return {
+      targetNodeId: firstNextNode && firstNextRole === "nearest_lead" ? firstNextNode.id : null,
+      targetNodeLabel:
+        entityType === "subtask_submission"
+          ? "Nearest Lead → Office Head"
+          : "Task/Project Lead → Office Head",
+      shortBadge:
+        entityType === "subtask_submission"
+          ? "Auto → Nearest Lead / Head"
+          : "Auto → Lead / Head",
+      targetRoleKey: "nearest_lead",
+      source: "nearest_lead_then_head",
+      explanation:
+        entityType === "subtask_submission"
+          ? "escalates up the work lead chain (Parent Subtask → Task → Project Lead) — or to Office Head (root) if they lead the chain."
+          : "escalates to the Task/Project Lead — or to Office Head (root) if none applies.",
+    };
+  }
+
+  if (firstNextNode) {
+    return {
+      targetNodeId: firstNextNode.id,
+      targetNodeLabel: firstNextNode.label,
+      shortBadge: `Auto → ${firstNextNode.label}`,
+      targetRoleKey: firstNextRole,
+      source: "next_stage",
+      explanation: `escalates to "${firstNextNode.label}" — with Office Head as the root fallback.`,
+    };
+  }
+
+  return {
+    targetNodeId: null,
+    targetNodeLabel: "Office Head",
+    shortBadge: "Auto → Office Head",
+    targetRoleKey: "head",
+    source: "root_head",
+    explanation: "escalates directly to Office Head (root authority for all flows).",
+  };
 }
 
 /** Preserves all 4 numeric threshold operators without collapsing gt/lte into gte/lt. */
@@ -1159,35 +1216,77 @@ export function validateWorkflowGraph(
               message: `Only 1 active LEDIPO officer matches "${node.label}". Set Self-Submission Escalation to Auto or Manual, or assign a second officer to "${roleName}".`,
             });
           } else if (escConfig.mode === "auto") {
-            const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, validEdges);
-            if (!autoTarget) {
+            if (node.targetRoleKey === "head") {
               errors.push({
                 code: "invalid_escalation_config",
                 nodeId: node.id,
                 field: "sodEscalation",
-                message: `Auto escalation on "${node.label}" requires a next approval stage in this flow. Add a next stage (e.g. Office Head Review) or switch to Manual and pick who should approve.`,
+                message: `Office Head is the root authority for all flows and cannot use Auto escalation on "${node.label}". Use None, or switch to Manual to delegate to a specific role.`,
               });
-            } else if (staff.length > 0 && !isProjectSubRoleKey(autoTarget.targetRoleKey)) {
-              const targetStaff = resolveStaffForNode(
-                {
-                  nodeType: "role_step",
-                  targetRoleKey: autoTarget.targetRoleKey,
-                  scopeResolution: node.scopeResolution,
-                  specificOfficeId: node.specificOfficeId,
-                },
-                staff,
-                null,
-                soleOfficerId,
+            } else {
+              const autoTarget = resolveNodeAutoEscalationTarget(
+                node,
+                nodes,
+                validEdges,
+                entityType,
               );
-              if (targetStaff.length === 0) {
-                const targetRoleLabel =
-                  roleLabels[autoTarget.targetRoleKey] || autoTarget.targetRoleKey;
+              const headStaff =
+                staff.length > 0
+                  ? resolveStaffForNode(
+                      {
+                        nodeType: "role_step",
+                        targetRoleKey: "head",
+                        scopeResolution: node.scopeResolution,
+                        specificOfficeId: node.specificOfficeId,
+                      },
+                      staff,
+                      null,
+                      soleOfficerId,
+                    )
+                  : [];
+
+              if (!autoTarget) {
                 errors.push({
                   code: "invalid_escalation_config",
                   nodeId: node.id,
                   field: "sodEscalation",
-                  message: `Auto escalation target "${targetRoleLabel}" for "${node.label}" has no active independent LEDIPO officers.`,
+                  message: `Auto escalation on "${node.label}" could not resolve a fallback authority. Switch to Manual and pick who should approve.`,
                 });
+              } else if (
+                staff.length > 0 &&
+                (isProjectSubRoleKey(autoTarget.targetRoleKey) ||
+                  autoTarget.targetRoleKey === "head")
+              ) {
+                if (headStaff.length === 0) {
+                  errors.push({
+                    code: "invalid_escalation_config",
+                    nodeId: node.id,
+                    field: "sodEscalation",
+                    message: `Auto escalation on "${node.label}" needs an active Office Head as the root fallback, but no active Office Head was found.`,
+                  });
+                }
+              } else if (staff.length > 0) {
+                const targetStaff = resolveStaffForNode(
+                  {
+                    nodeType: "role_step",
+                    targetRoleKey: autoTarget.targetRoleKey,
+                    scopeResolution: node.scopeResolution,
+                    specificOfficeId: node.specificOfficeId,
+                  },
+                  staff,
+                  null,
+                  soleOfficerId,
+                );
+                if (targetStaff.length === 0 && headStaff.length === 0) {
+                  const targetRoleLabel =
+                    roleLabels[autoTarget.targetRoleKey] || autoTarget.targetRoleKey;
+                  errors.push({
+                    code: "invalid_escalation_config",
+                    nodeId: node.id,
+                    field: "sodEscalation",
+                    message: `Auto escalation target "${targetRoleLabel}" for "${node.label}" has no active independent LEDIPO officers.`,
+                  });
+                }
               }
             }
           } else if (escConfig.mode === "manual") {
@@ -1208,7 +1307,29 @@ export function validateWorkflowGraph(
                 field: "sodEscalationRoleKey",
                 message: `Manual escalation role on "${node.label}" must be a different non-Admin operational role.`,
               });
-            } else if (staff.length > 0 && escConfig.roleKey !== "nearest_lead") {
+            } else if (staff.length > 0 && isProjectSubRoleKey(escConfig.roleKey)) {
+              const headStaff = resolveStaffForNode(
+                {
+                  nodeType: "role_step",
+                  targetRoleKey: "head",
+                  scopeResolution: node.scopeResolution,
+                  specificOfficeId: node.specificOfficeId,
+                },
+                staff,
+                null,
+                soleOfficerId,
+              );
+              if (headStaff.length === 0) {
+                const escRoleLabel =
+                  getProjectSubRoleMeta(escConfig.roleKey)?.label || escConfig.roleKey;
+                errors.push({
+                  code: "invalid_escalation_config",
+                  nodeId: node.id,
+                  field: "sodEscalationRoleKey",
+                  message: `Selected escalation role "${escRoleLabel}" on "${node.label}" requires an active Office Head fallback.`,
+                });
+              }
+            } else if (staff.length > 0) {
               const escStaff = resolveStaffForNode(
                 {
                   nodeType: "role_step",
@@ -1550,6 +1671,7 @@ export function simulateWorkflowRoute(
   input: {
     amount: number;
     officeId: string | null;
+    entityType?: string | null;
     requesterRoleKey?: string | null;
     roleLabels?: Record<string, string>;
     officeNameMap?: Record<string, string>;
@@ -1641,9 +1763,20 @@ export function simulateWorkflowRoute(
           stepNote = subMeta?.description;
         }
       } else if (reqKey && reqKey === node.targetRoleKey) {
-        excludedRequesterCount = 1;
-        sodBlockedNodeIds.push(node.id);
-        stepNote = `SoD clash: Submitter holds ${subMeta?.label || node.targetRoleKey} and cannot approve their own item.`;
+        if (node.targetRoleKey === "subtask_lead") {
+          escalatedToLabel = "Escalates → Task/Project Lead → Office Head";
+          stepNote = "Submitter is Subtask Lead; climbs to Parent/Task/Project Lead or Office Head (root).";
+        } else if (node.targetRoleKey === "task_lead") {
+          escalatedToLabel = "Escalates → Project Lead → Office Head";
+          stepNote = "Submitter is Task Lead; climbs to Project Lead or Office Head (root).";
+        } else if (node.targetRoleKey === "project_lead") {
+          escalatedToLabel = "Escalates → Office Head";
+          stepNote = "Submitter is Project Lead; automatically climbs to Office Head (root).";
+        } else {
+          excludedRequesterCount = 1;
+          sodBlockedNodeIds.push(node.id);
+          stepNote = `SoD clash: Submitter holds ${subMeta?.label || node.targetRoleKey} and cannot approve their own item.`;
+        }
       } else {
         stepNote = subMeta?.description;
       }
@@ -1654,7 +1787,23 @@ export function simulateWorkflowRoute(
     ) {
       const esc = getNodeSodEscalation(node);
       if (esc.mode === "auto") {
-        const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, edges);
+        const autoTarget = resolveNodeAutoEscalationTarget(
+          node,
+          nodes,
+          edges,
+          input.entityType,
+        );
+        const headStaff = resolveStaffForNode(
+          {
+            nodeType: "role_step",
+            targetRoleKey: "head",
+            scopeResolution: node.scopeResolution,
+            specificOfficeId: node.specificOfficeId,
+          },
+          staff,
+          input.officeId,
+          simulatedRequester?.id ?? null,
+        );
         if (autoTarget) {
           const targetLabel =
             autoTarget.targetNodeLabel ||
@@ -1662,7 +1811,7 @@ export function simulateWorkflowRoute(
             input.roleLabels?.[autoTarget.targetRoleKey] ||
             autoTarget.targetRoleKey;
           const escStaff = isProjectSubRoleKey(autoTarget.targetRoleKey)
-            ? []
+            ? headStaff
             : resolveStaffForNode(
                 {
                   nodeType: "role_step",
@@ -1674,26 +1823,38 @@ export function simulateWorkflowRoute(
                 input.officeId,
                 simulatedRequester?.id ?? null,
               );
-          if (isProjectSubRoleKey(autoTarget.targetRoleKey) || escStaff.length > 0) {
-            sodAssignees = escStaff;
-            escalatedToLabel = `Auto → ${targetLabel}`;
-            stepNote = `Auto-escalates to next stage "${targetLabel}" when the sole officer submits their own item.`;
+          const resolvedStaff = escStaff.length > 0 ? escStaff : headStaff;
+          if (resolvedStaff.length > 0) {
+            sodAssignees = resolvedStaff;
+            escalatedToLabel = autoTarget.shortBadge;
+            stepNote = `When the sole officer submits their own item, Auto ${autoTarget.explanation}`;
           } else {
             sodBlockedNodeIds.push(node.id);
-            stepNote = `Auto-escalation target "${targetLabel}" has 0 independent officers.`;
+            stepNote = `Auto-escalation target "${targetLabel}" has 0 independent officers (and no active Office Head fallback).`;
           }
         } else {
           sodBlockedNodeIds.push(node.id);
           stepNote =
-            "Auto escalation requires a next approval stage in this flow, or switch to Manual.";
+            "Office Head is the root authority for all flows — Auto escalation cannot climb above Head.";
         }
       } else if (esc.mode === "manual" && esc.roleKey) {
         const escLabel =
           getProjectSubRoleMeta(esc.roleKey)?.label ||
           input.roleLabels?.[esc.roleKey] ||
           esc.roleKey;
+        const headStaff = resolveStaffForNode(
+          {
+            nodeType: "role_step",
+            targetRoleKey: "head",
+            scopeResolution: node.scopeResolution,
+            specificOfficeId: node.specificOfficeId,
+          },
+          staff,
+          input.officeId,
+          simulatedRequester?.id ?? null,
+        );
         const escStaff = isProjectSubRoleKey(esc.roleKey)
-          ? []
+          ? headStaff
           : resolveStaffForNode(
               {
                 nodeType: "role_step",
@@ -1705,9 +1866,11 @@ export function simulateWorkflowRoute(
               input.officeId,
               simulatedRequester?.id ?? null,
             );
-        if (esc.roleKey === "nearest_lead" || escStaff.length > 0) {
+        if (escStaff.length > 0) {
           sodAssignees = escStaff;
-          escalatedToLabel = `Manual → ${escLabel}`;
+          escalatedToLabel = isProjectSubRoleKey(esc.roleKey)
+            ? `Manual → ${escLabel} / Head`
+            : `Manual → ${escLabel}`;
           stepNote = `Escalates to your selected role "${escLabel}" when the sole officer submits their own item.`;
         } else {
           sodBlockedNodeIds.push(node.id);

@@ -611,7 +611,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       /Project Lead/i,
     );
 
-    // If Project Lead submits, Project Lead stage flags SoD clash while Nearest Lead climbs to Office Head
+    // If Project Lead submits, both Nearest Lead and Project Lead climb cleanly to root Office Head (no deadlock)
     const simProjectLead = simulateWorkflowRoute(nodes, edges, SAMPLE_STAFF, {
       amount: 0,
       officeId: null,
@@ -620,7 +620,10 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(simProjectLead.steps.find((s) => s.nodeId === "near")?.escalatedToLabel).toMatch(
       /Office Head/i,
     );
-    expect(simProjectLead.sodBlockedNodeIds).toEqual(["pl"]);
+    expect(simProjectLead.steps.find((s) => s.nodeId === "pl")?.escalatedToLabel).toMatch(
+      /Office Head/i,
+    );
+    expect(simProjectLead.sodBlockedNodeIds).toEqual([]);
   });
 
   it("detects useless blocks, inverted hierarchy, missing Accounting SoD, and answers live Helper Q&A", () => {
@@ -1032,29 +1035,86 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       expect.objectContaining({ code: "single_approver_sod_risk", nodeId: "b" }),
     );
 
-    // 3. Auto mode with NO next approval stage is a BLOCKING ERROR (never guesses a random custom role)
-    const bagongAutoNoNext = validateWorkflowGraph(
+    // 3. 1-stage task flow with Auto mode WORKS (Project Lead -> Office Head root) with 0 errors!
+    const bagong1StageAutoNodes = [
+      start,
+      makeNode("b", "role_step", {
+        label: "Bagong Role Review",
+        targetRoleKey: "bagong_role",
+        configJson: { sod_escalation_mode: "auto" },
+      }),
+      done,
+    ];
+    const bagong1StageEdges = [
+      makeEdge("e1", "start", "b", "approve"),
+      makeEdge("e2", "b", "done", "approve"),
+      makeEdge("e3", "b", "start", "return_for_revision"),
+    ];
+    const bagong1StageAuto = validateWorkflowGraph(
+      bagong1StageAutoNodes,
+      bagong1StageEdges,
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(bagong1StageAuto.valid).toBe(true);
+    expect(bagong1StageAuto.errors).toEqual([]);
+
+    const oneStageAutoSim = simulateWorkflowRoute(
+      bagong1StageAutoNodes,
+      bagong1StageEdges,
+      ledipoStaff,
+      {
+        amount: 0,
+        officeId: "org-ledipo",
+        entityType: "task_submission",
+        requesterRoleKey: "bagong_role",
+        roleLabels: labels,
+      },
+    );
+    expect(oneStageAutoSim.sodBlockedNodeIds).toEqual([]);
+    const oneStageAutoStep = oneStageAutoSim.steps.find((s) => s.nodeId === "b");
+    expect(oneStageAutoStep?.escalatedToLabel).toBe("Auto → Project Lead / Head");
+    expect(oneStageAutoStep?.assignees.map((a) => a.fullName)).toEqual(["James Adrian Denoy"]);
+
+    // 3b. Office Head is root authority: Auto on Office Head is blocked; Auto without any active Office Head is blocked
+    const headAutoBlocked = validateWorkflowGraph(
       [
         start,
-        makeNode("b", "role_step", {
-          label: "Bagong Role Review",
-          targetRoleKey: "bagong_role",
+        makeNode("h", "role_step", {
+          label: "Office Head Review",
+          targetRoleKey: "head",
           configJson: { sod_escalation_mode: "auto" },
         }),
         done,
       ],
       [
-        makeEdge("e1", "start", "b", "approve"),
-        makeEdge("e2", "b", "done", "approve"),
-        makeEdge("e3", "b", "start", "return_for_revision"),
+        makeEdge("e1", "start", "h", "approve"),
+        makeEdge("e2", "h", "done", "approve"),
+        makeEdge("e3", "h", "start", "return_for_revision"),
       ],
       ledipoStaff,
       labels,
       [],
       "task_submission",
     );
-    expect(bagongAutoNoNext.valid).toBe(false);
-    expect(bagongAutoNoNext.errors).toContainEqual(
+    expect(headAutoBlocked.valid).toBe(false);
+    expect(headAutoBlocked.errors).toContainEqual(
+      expect.objectContaining({ code: "invalid_escalation_config", nodeId: "h" }),
+    );
+
+    const noHeadStaff = ledipoStaff.filter((p) => p.role !== "head");
+    const autoNoHeadFallback = validateWorkflowGraph(
+      bagong1StageAutoNodes,
+      bagong1StageEdges,
+      noHeadStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(autoNoHeadFallback.valid).toBe(false);
+    expect(autoNoHeadFallback.errors).toContainEqual(
       expect.objectContaining({ code: "invalid_escalation_config", nodeId: "b" }),
     );
 
@@ -1069,11 +1129,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
         }),
         done,
       ],
-      [
-        makeEdge("e1", "start", "b", "approve"),
-        makeEdge("e2", "b", "done", "approve"),
-        makeEdge("e3", "b", "start", "return_for_revision"),
-      ],
+      bagong1StageEdges,
       ledipoStaff,
       labels,
       [],
@@ -1115,6 +1171,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     const manualSim = simulateWorkflowRoute(twoStageManualNodes, twoStageEdges, ledipoStaff, {
       amount: 0,
       officeId: "org-ledipo",
+      entityType: "task_submission",
       requesterRoleKey: "bagong_role",
       roleLabels: labels,
     });
@@ -1123,7 +1180,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     expect(manualStage1?.escalatedToLabel).toBe("Manual → Accounting Staff");
     expect(manualStage1?.assignees.map((a) => a.fullName)).toEqual(["Kurt Dichosa"]);
 
-    // 5. Auto mode WITH next stage (Office Head Review) passes & simulates Auto -> Office Head Review
+    // 5. Auto mode on 2-stage task flow passes & simulates Auto -> Project Lead / Head (root Office Head)
     const twoStageAutoNodes = twoStageManualNodes.map((n) =>
       n.id === "b" ? { ...n, configJson: { sod_escalation_mode: "auto" } } : n,
     );
@@ -1141,12 +1198,40 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     const autoSim = simulateWorkflowRoute(twoStageAutoNodes, twoStageEdges, ledipoStaff, {
       amount: 0,
       officeId: "org-ledipo",
+      entityType: "task_submission",
       requesterRoleKey: "bagong_role",
       roleLabels: labels,
     });
     expect(autoSim.sodBlockedNodeIds).toEqual([]);
     const autoStage1 = autoSim.steps.find((s) => s.nodeId === "b");
-    expect(autoStage1?.escalatedToLabel).toBe("Auto → Office Head Review");
+    expect(autoStage1?.escalatedToLabel).toBe("Auto → Project Lead / Head");
     expect(autoStage1?.assignees.map((a) => a.fullName)).toEqual(["James Adrian Denoy"]);
+
+    // 6. Auto mode on non-task 1-stage flow (project_opening) escalates straight to Office Head root
+    const openingAuto = validateWorkflowGraph(
+      bagong1StageAutoNodes,
+      bagong1StageEdges,
+      ledipoStaff,
+      labels,
+      [],
+      "project_opening",
+    );
+    expect(openingAuto.valid).toBe(true);
+    const openingSim = simulateWorkflowRoute(
+      bagong1StageAutoNodes,
+      bagong1StageEdges,
+      ledipoStaff,
+      {
+        amount: 0,
+        officeId: "org-ledipo",
+        entityType: "project_opening",
+        requesterRoleKey: "bagong_role",
+        roleLabels: labels,
+      },
+    );
+    expect(openingSim.sodBlockedNodeIds).toEqual([]);
+    expect(openingSim.steps.find((s) => s.nodeId === "b")?.escalatedToLabel).toBe(
+      "Auto → Office Head",
+    );
   });
 });

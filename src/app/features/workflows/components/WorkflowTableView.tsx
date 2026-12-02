@@ -21,6 +21,7 @@ import {
   formatConditionOpSymbol,
   formatSlaCompact,
   getTopologicalFlowOrder,
+  resolveNodeAutoEscalationTarget,
   resolveStaffForNode,
 } from "../engine/graphValidator";
 import {
@@ -334,16 +335,24 @@ export function WorkflowTableView({
                               {(() => {
                                 const esc = getNodeSodEscalation(node);
                                 if (esc.mode === "none") return null;
+                                const autoTarget =
+                                  esc.mode === "auto"
+                                    ? resolveNodeAutoEscalationTarget(node, nodes, edges, entityType)
+                                    : null;
                                 const escLabel =
                                   esc.mode === "auto"
-                                    ? "Auto-escalate"
+                                    ? autoTarget?.shortBadge || "Auto → Office Head"
                                     : esc.roleKey
-                                      ? `Escalate → ${getProjectSubRoleMeta(esc.roleKey)?.label || roleLabelMap[esc.roleKey] || esc.roleKey}`
-                                      : "Manual escalate";
+                                      ? `Manual → ${getProjectSubRoleMeta(esc.roleKey)?.label || roleLabelMap[esc.roleKey] || esc.roleKey}`
+                                      : "Manual (pick role)";
                                 return (
                                   <span
                                     className="eflow-wf-pill eflow-wf-pill--info"
-                                    title="Self-submission escalation (Separation of Duties)"
+                                    title={
+                                      autoTarget
+                                        ? `Self-submission escalation: ${autoTarget.explanation}`
+                                        : "Self-submission escalation (Separation of Duties)"
+                                    }
                                   >
                                     ↗ {escLabel}
                                   </span>
