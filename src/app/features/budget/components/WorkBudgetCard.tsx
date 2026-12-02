@@ -18,7 +18,6 @@ import { getCurrentFiscalYear } from "../constants";
 import { useDepartmentBudget } from "../hooks/useDepartmentBudget";
 import { useTaskFundingContext } from "../hooks/useTaskFundingContext";
 import type { PettyCashRequest, WorkCashAssignment } from "../types";
-import { peso } from "./budgetUi";
 import {
   SubtaskBudgetButton,
   SubtaskBudgetDistributionInline,
@@ -41,7 +40,13 @@ import {
   submitSubtaskCashClearance,
 } from "../services/workCashAssignmentService";
 import { readableUiError } from "../../../shared/userFacingError";
-import { sumCentavos } from "../../../shared/currency";
+import {
+  formatPeso,
+  gtCentavos,
+  lteCentavos,
+  sumByCentavos,
+  sumCentavos,
+} from "../../../shared/currency";
 import { useToast } from "../../../components/ui/Toast";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
 
@@ -184,7 +189,7 @@ export function WorkBudgetCard({
     () => Array.from(releasedByAllocationLine.entries()),
     [releasedByAllocationLine],
   );
-  const hasCashOnHandTask = !subtask && cashPools.totals.cashOnHandTask > 0;
+  const hasCashOnHandTask = !subtask && gtCentavos(cashPools.totals.cashOnHandTask, 0);
   const hasAssignableCashPool =
     cashPools.taskCashReleases.some((p) => p.isCurrentHolder && p.acknowledged) ||
     cashPools.officePettyCashReleases.some((p) => p.isCurrentHolder);
@@ -229,23 +234,18 @@ export function WorkBudgetCard({
           (context.cap?.id || context.taskAllocationId),
       )
     : [];
-  const temporaryHeld = poolRequests
-    .filter((request) => TEMPORARY_HOLD_STATES.has(request.status))
-    .reduce(
-      (sum, request) =>
-        sum + (request.approvedAmount ?? request.requestedAmount),
-      0,
-    );
-  const approvedCash = poolRequests
-    .filter((request) => APPROVED_CASH_STATES.has(request.status))
-    .reduce(
-      (sum, request) =>
-        sum + (request.approvedAmount ?? request.requestedAmount),
-      0,
-    );
-  const settledSpending = poolRequests
-    .filter((request) => request.status === "settled")
-    .reduce((sum, request) => sum + (request.actualSpent || 0), 0);
+  const temporaryHeld = sumByCentavos(
+    poolRequests.filter((request) => TEMPORARY_HOLD_STATES.has(request.status)),
+    (request) => request.approvedAmount ?? request.requestedAmount,
+  );
+  const approvedCash = sumByCentavos(
+    poolRequests.filter((request) => APPROVED_CASH_STATES.has(request.status)),
+    (request) => request.approvedAmount ?? request.requestedAmount,
+  );
+  const settledSpending = sumByCentavos(
+    poolRequests.filter((request) => request.status === "settled"),
+    (request) => request.actualSpent || 0,
+  );
   const correctionWaiting = requests.some((request) =>
     ["leader_changes_requested", "department_changes_requested"].includes(
       request.status,
@@ -271,7 +271,7 @@ export function WorkBudgetCard({
   );
   const fundingStep = subtask && !funding.error && !budget.error ? (
     fundingChecking ? 'Checking funding access…'
-      : subtaskAssignedCashTotal > 0 ? null
+      : gtCentavos(subtaskAssignedCashTotal, 0) ? null
       : hasUnacknowledgedCash ? 'Acknowledge receipt of the released cash first before recording expenses.'
       : hasReleasedCash ? 'Use Record expenses on your cash release. Enter the amount spent and attach the receipts.'
       : !context?.funded ? (
@@ -286,10 +286,10 @@ export function WorkBudgetCard({
             ? 'Allocate a budget to this subtask before requesting cash.'
             : 'Ask the task lead to allocate a budget to this subtask before requesting cash.'
       )
-      : !requests.length && canRequest && context.available > 0 ? 'Request the amount you need. The cash recipient can record expenses after the cash is released.'
+      : !requests.length && canRequest && gtCentavos(context.available, 0) ? 'Request the amount you need. The cash recipient can record expenses after the cash is released.'
       : !requests.length && (readOnly || !canRequestForWork) ? 'An assigned contributor or the Task Lead can request cash. The recipient records expenses after release.'
       : !requests.length && budget.summary?.status !== 'locked' ? 'Cash requests open once the Office Budget is locked.'
-      : !requests.length && context.available <= 0 ? 'There is no requestable balance for this subtask.'
+      : !requests.length && lteCentavos(context.available, 0) ? 'There is no requestable balance for this subtask.'
       : requests.some(request => (APPROVED_CASH_STATES.has(request.status) || TEMPORARY_HOLD_STATES.has(request.status) || correctionWaiting)) ? 'Check Cash requests below for status and any action due.'
       : null
   ) : null;
@@ -312,7 +312,7 @@ export function WorkBudgetCard({
     if (assignmentActionBusy) return;
     const ok = await confirmation.confirm({
       title: "Return unused cash?",
-      description: `Return ${peso.format(assignment.unspentAmount)} in unused cash from ${assignment.subtaskId ? assignment.subtaskTitle || "this subtask" : task.title} back to the unassigned cash pool.`,
+      description: `Return ${formatPeso(assignment.unspentAmount)} in unused cash from ${assignment.subtaskId ? assignment.subtaskTitle || "this subtask" : task.title} back to the unassigned cash pool.`,
       actionLabel: "Return unused",
     });
     if (!ok) return;
@@ -341,10 +341,10 @@ export function WorkBudgetCard({
       title: assignment.receipts.length > 0 ? "Submit receipts to Accounting?" : "Return unused cash?",
       description:
         assignment.receipts.length > 0
-          ? assignment.unspentAmount > 0
-            ? `Submit logged receipts to Accounting and return ${peso.format(assignment.unspentAmount)} in unused cash to the pool.`
+          ? gtCentavos(assignment.unspentAmount, 0)
+            ? `Submit logged receipts to Accounting and return ${formatPeso(assignment.unspentAmount)} in unused cash to the pool.`
             : "Submit logged receipts to Accounting for review."
-          : `Return ${peso.format(assignment.unspentAmount)} in unused cash to the pool with ₱0.00 spent.`,
+          : `Return ${formatPeso(assignment.unspentAmount)} in unused cash to the pool with ₱0.00 spent.`,
       actionLabel: assignment.receipts.length > 0 ? "Submit to Accounting" : "Return unused",
     });
     if (!ok) return;
@@ -404,7 +404,7 @@ export function WorkBudgetCard({
       context.distribution &&
       (subtask
         ? subtaskRows.some((item) => item.id === subtask.id)
-        : subtaskRows.length > 0 || (context.distribution.allocated ?? 0) > 0),
+        : subtaskRows.length > 0 || gtCentavos(context.distribution.allocated ?? 0, 0)),
   );
   const fundingSources = context?.lines ?? [];
   const activeSection =
@@ -416,9 +416,12 @@ export function WorkBudgetCard({
   const approvedTotal = context?.cap?.amount || context?.taskBudget || 0;
   const releasedTotal = context?.distribution?.released ?? approvedCash;
   const spentTotal = context?.distribution?.spent ?? settledSpending;
-  const taskLoggedReceiptsTotal = cashPools.assignments
-    .filter((a) => a.status === "active" && a.sourceKind === "task_cash_release")
-    .reduce((sum, a) => sum + a.recordedSpent, 0);
+  const taskLoggedReceiptsTotal = sumByCentavos(
+    cashPools.assignments.filter(
+      (a) => a.status === "active" && a.sourceKind === "task_cash_release",
+    ),
+    (a) => a.recordedSpent,
+  );
   const pettyCashRequestBlocked = Boolean(
     readOnly ||
       taskFinished ||
@@ -431,8 +434,8 @@ export function WorkBudgetCard({
     orgId &&
       (!readOnly ||
         !task.archivedAt ||
-        cashPools.totals.officePettyCashOnHand > 0 ||
-        cashPools.totals.officePettyCashAssigned > 0),
+        gtCentavos(cashPools.totals.officePettyCashOnHand, 0) ||
+        gtCentavos(cashPools.totals.officePettyCashAssigned, 0)),
   );
   const separatePettyCashSection = canShowSeparatePettyCash && (
     <section
@@ -514,7 +517,7 @@ export function WorkBudgetCard({
           const canAddReceipt =
             completionSubmitted &&
             assignment.canLogReceipt &&
-            assignment.unspentAmount > 0 &&
+            gtCentavos(assignment.unspentAmount, 0) &&
             ["open", "changes_requested"].includes(reviewStatus);
           const canAdjustOrRecall =
             ["open", "changes_requested"].includes(reviewStatus);
@@ -522,7 +525,7 @@ export function WorkBudgetCard({
             canAddReceipt ||
             canSubmitDirect ||
             (canAssignMoney && canAdjustOrRecall) ||
-            (assignment.canRecall && canAdjustOrRecall && assignment.unspentAmount > 0);
+            (assignment.canRecall && canAdjustOrRecall && gtCentavos(assignment.unspentAmount, 0));
           return (
             <li
               key={assignment.id}
@@ -564,17 +567,17 @@ export function WorkBudgetCard({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] tabular-nums text-muted-foreground">
                   <span className="whitespace-nowrap">
-                    Assigned <strong className="text-foreground">{peso.format(assignment.amount)}</strong>
+                    Assigned <strong className="text-foreground">{formatPeso(assignment.amount)}</strong>
                   </span>
                   <span className="whitespace-nowrap">
-                    Spent {peso.format(assignment.recordedSpent)}
+                    Spent {formatPeso(assignment.recordedSpent)}
                   </span>
                   <span className="whitespace-nowrap">
-                    Left <strong className="text-foreground">{peso.format(assignment.unspentAmount)}</strong>
+                    Left <strong className="text-foreground">{formatPeso(assignment.unspentAmount)}</strong>
                   </span>
-                  {(assignment.returnedToPoolAmount ?? 0) > 0 && (
+                  {gtCentavos(assignment.returnedToPoolAmount ?? 0, 0) && (
                     <span className="whitespace-nowrap text-emerald-800">
-                      Returned {peso.format(assignment.returnedToPoolAmount || 0)} to pool
+                      Returned {formatPeso(assignment.returnedToPoolAmount || 0)} to pool
                     </span>
                   )}
                 </div>
@@ -621,10 +624,10 @@ export function WorkBudgetCard({
                       {assignmentActionBusy === `submit:${assignment.id}`
                         ? "Submitting…"
                         : assignment.receipts.length > 0
-                          ? assignment.unspentAmount > 0
-                            ? `Send to Accounting & return ${peso.format(assignment.unspentAmount)}`
+                          ? gtCentavos(assignment.unspentAmount, 0)
+                            ? `Send to Accounting & return ${formatPeso(assignment.unspentAmount)}`
                             : "Send receipts to Accounting"
-                          : `Return unused ${peso.format(assignment.unspentAmount)} (₱0 spent)`}
+                          : `Return unused ${formatPeso(assignment.unspentAmount)} (₱0 spent)`}
                     </button>
                   )}
                   {canAssignMoney && canAdjustOrRecall && (
@@ -643,7 +646,7 @@ export function WorkBudgetCard({
                       Adjust
                     </button>
                   )}
-                  {assignment.canRecall && canAdjustOrRecall && assignment.unspentAmount > 0 && !canSubmitDirect && (
+                  {assignment.canRecall && canAdjustOrRecall && gtCentavos(assignment.unspentAmount, 0) && !canSubmitDirect && (
                     <button
                       type="button"
                       disabled={Boolean(assignmentActionBusy)}
@@ -683,7 +686,7 @@ export function WorkBudgetCard({
                       >
                         <ReceiptText size={10} aria-hidden="true" />
                         <span>
-                          {rcpt.vendor} · {peso.format(rcpt.amount)}
+                          {rcpt.vendor} · {formatPeso(rcpt.amount)}
                         </span>
                       </button>
                       {rcpt.canDelete && (
@@ -718,7 +721,7 @@ export function WorkBudgetCard({
   const showRequestsInAll = requests.length > 0;
   const showDistributionInAll = activeAssignments.length > 0;
   const showSubtasksInAll = Boolean(
-    hasSubtaskSection && (!subtask || Boolean(context?.cap) || subtaskAssignedCashTotal <= 0),
+    hasSubtaskSection && (!subtask || Boolean(context?.cap) || lteCentavos(subtaskAssignedCashTotal, 0)),
   );
   const showSourcesInAll = Boolean(fundingSources.length > 0 && !subtask);
 
@@ -880,29 +883,29 @@ export function WorkBudgetCard({
             </div>
           ) : subtask ? (
             <div className="space-y-1 pl-8">
-              {subtaskAssignedCashTotal > 0 ? (
+              {gtCentavos(subtaskAssignedCashTotal, 0) ? (
                 <>
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <strong className="text-[18px] font-semibold tabular-nums text-emerald-900">
-                      {peso.format(subtaskAssignedCashTotal)}
+                      {formatPeso(subtaskAssignedCashTotal)}
                     </strong>
                     <span className="text-[12.5px] font-medium text-emerald-800">
                       cash on hand
                     </span>
-                    {subtaskAssignedPettyCash > 0 && (
+                    {gtCentavos(subtaskAssignedPettyCash, 0) && (
                       <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-indigo-800">
-                        {peso.format(subtaskAssignedPettyCash)} petty cash
+                        {formatPeso(subtaskAssignedPettyCash)} petty cash
                       </span>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] tabular-nums text-muted-foreground">
-                    <span>Spent {peso.format(subtaskAssignedReceiptsTotal)}</span>
+                    <span>Spent {formatPeso(subtaskAssignedReceiptsTotal)}</span>
                     <span>·</span>
-                    <span>Left {peso.format(subtaskAssignedUnspentTotal)}</span>
+                    <span>Left {formatPeso(subtaskAssignedUnspentTotal)}</span>
                     {context?.cap && (
                       <>
                         <span>·</span>
-                        <span>Cap {peso.format(context.cap.amount)}</span>
+                        <span>Cap {formatPeso(context.cap.amount)}</span>
                       </>
                     )}
                   </div>
@@ -910,7 +913,7 @@ export function WorkBudgetCard({
               ) : context?.funded ? (
                 <div className="flex flex-wrap items-baseline gap-1.5">
                   <strong className="text-[18px] font-semibold tabular-nums text-foreground">
-                    {peso.format(context.cap ? context.available : 0)}
+                    {formatPeso(context.cap ? context.available : 0)}
                   </strong>
                   <span className="text-[12.5px] text-muted-foreground">
                     {context.cap
@@ -928,18 +931,18 @@ export function WorkBudgetCard({
             <div className="space-y-1 pl-8">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <strong className="text-[18px] font-semibold tabular-nums text-emerald-900">
-                  {peso.format(cashPools.totals.cashOnHandTask)}
+                  {formatPeso(cashPools.totals.cashOnHandTask)}
                 </strong>
                 <span className="text-[12.5px] font-medium text-emerald-800">
                   cash on hand
                 </span>
-                {cashPools.totals.officePettyCashOnHand > 0 ? (
+                {gtCentavos(cashPools.totals.officePettyCashOnHand, 0) ? (
                   <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-indigo-800">
-                    + {peso.format(cashPools.totals.officePettyCashOnHand)} office petty cash on hand
+                    + {formatPeso(cashPools.totals.officePettyCashOnHand)} office petty cash on hand
                   </span>
-                ) : cashPools.totals.officePettyCashAssigned > 0 ? (
+                ) : gtCentavos(cashPools.totals.officePettyCashAssigned, 0) ? (
                   <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-indigo-800">
-                    + {peso.format(cashPools.totals.officePettyCashAssigned)} petty cash
+                    + {formatPeso(cashPools.totals.officePettyCashAssigned)} petty cash
                   </span>
                 ) : null}
               </div>
@@ -950,7 +953,7 @@ export function WorkBudgetCard({
                       key={lineId}
                       className="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-900"
                     >
-                      {info.name} {peso.format(info.released)}
+                      {info.name} {formatPeso(info.released)}
                     </span>
                   ))}
                 </div>
@@ -959,14 +962,14 @@ export function WorkBudgetCard({
           ) : context?.funded ? (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pl-8">
               <strong className="text-[18px] font-semibold tabular-nums text-foreground">
-                {peso.format(context.available)}
+                {formatPeso(context.available)}
               </strong>
               <span className="text-[12.5px] text-muted-foreground">
                 available from the task budget
               </span>
-              {cashPools.totals.officePettyCashAssigned > 0 && (
+              {gtCentavos(cashPools.totals.officePettyCashAssigned, 0) && (
                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-indigo-800">
-                  + {peso.format(cashPools.totals.officePettyCashAssigned)} petty cash
+                  + {formatPeso(cashPools.totals.officePettyCashAssigned)} petty cash
                 </span>
               )}
             </div>
@@ -974,8 +977,8 @@ export function WorkBudgetCard({
             <div className="pl-8 text-[12px] text-muted-foreground">
               {funding.error
                 ? "Funding unavailable right now"
-                : cashPools.totals.officePettyCashAssigned > 0
-                  ? `${peso.format(cashPools.totals.officePettyCashAssigned)} office petty cash assigned`
+                : gtCentavos(cashPools.totals.officePettyCashAssigned, 0)
+                  ? `${formatPeso(cashPools.totals.officePettyCashAssigned)} office petty cash assigned`
                   : "No approved project budget for this task"}
             </div>
           )}
@@ -996,7 +999,7 @@ export function WorkBudgetCard({
           )}
           {canManageBudgets &&
             (subtask
-              ? Boolean(context?.cap) || subtaskAssignedCashTotal <= 0
+              ? Boolean(context?.cap) || lteCentavos(subtaskAssignedCashTotal, 0)
               : hasSubtaskSection) && (
               <SubtaskBudgetButton
                 hasAllocation={!!context?.cap}
@@ -1018,7 +1021,7 @@ export function WorkBudgetCard({
             !requestOpen &&
             !correction &&
             context &&
-            context.available > 0 && (
+            gtCentavos(context.available, 0) && (
               <button
                 type="button"
                 disabled={!canRequest}
@@ -1093,16 +1096,16 @@ export function WorkBudgetCard({
                 label="Cash on hand"
                 value={cashPools.totals.cashOnHandTask}
                 note={
-                  cashPools.totals.cashOnHandAssigned > 0
-                    ? `${peso.format(cashPools.totals.cashOnHandUnassigned)} free · ${peso.format(cashPools.totals.cashOnHandAssigned)} assigned`
+                  gtCentavos(cashPools.totals.cashOnHandAssigned, 0)
+                    ? `${formatPeso(cashPools.totals.cashOnHandUnassigned)} free · ${formatPeso(cashPools.totals.cashOnHandAssigned)} assigned`
                     : "All unassigned"
                 }
               />
               <SummaryCell
                 label="Unrequested"
                 value={cashPools.totals.unrequestedBudget}
-                tone={temporaryHeld > 0 ? "amber" : "neutral"}
-                note={temporaryHeld > 0 ? `${peso.format(temporaryHeld)} on hold` : "Not yet requested"}
+                tone={gtCentavos(temporaryHeld, 0) ? "amber" : "neutral"}
+                note={gtCentavos(temporaryHeld, 0) ? `${formatPeso(temporaryHeld)} on hold` : "Not yet requested"}
               />
             </>
           ) : (
@@ -1110,8 +1113,8 @@ export function WorkBudgetCard({
               <SummaryCell
                 label="Pending holds"
                 value={temporaryHeld}
-                tone={temporaryHeld > 0 ? "amber" : "neutral"}
-                note={temporaryHeld > 0 ? "Held, not spent yet" : "No pending holds"}
+                tone={gtCentavos(temporaryHeld, 0) ? "amber" : "neutral"}
+                note={gtCentavos(temporaryHeld, 0) ? "Held, not spent yet" : "No pending holds"}
               />
               <SummaryCell
                 label="Cash released"
@@ -1123,8 +1126,8 @@ export function WorkBudgetCard({
             label="Actual spent"
             value={spentTotal}
             note={
-              taskLoggedReceiptsTotal > 0
-                ? `Settled · ${peso.format(taskLoggedReceiptsTotal)} logged`
+              gtCentavos(taskLoggedReceiptsTotal, 0)
+                ? `Settled · ${formatPeso(taskLoggedReceiptsTotal)} logged`
                 : "Settled receipts"
             }
           />
@@ -1140,9 +1143,9 @@ export function WorkBudgetCard({
         </p>
       )}
 
-      {activeSection === "all" && temporaryHeld > 0 && (
+      {activeSection === "all" && gtCentavos(temporaryHeld, 0) && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
-          Pending cash requests temporarily hold <strong>{peso.format(temporaryHeld)}</strong> until approved or cancelled — this is not released or spent money yet.
+          Pending cash requests temporarily hold <strong>{formatPeso(temporaryHeld)}</strong> until approved or cancelled — this is not released or spent money yet.
         </p>
       )}
       {activeSection === "all" && correctionWaiting && (
@@ -1332,26 +1335,26 @@ function FundingSourceList({
               {line.category} · {line.particular} · {line.fundSource}
             </span>
             <span className="shrink-0 text-right tabular-nums">
-              {releasedAmount > 0 ? (
+              {gtCentavos(releasedAmount, 0) ? (
                 <>
                   <strong className="block text-emerald-800">
-                    {peso.format(releasedAmount)} released
+                    {formatPeso(releasedAmount)} released
                   </strong>
                   <span className="text-[11px] text-muted-foreground">
-                    {peso.format(line.available)} unrequested · of {peso.format(line.amount)} approved
+                    {formatPeso(line.available)} unrequested · of {formatPeso(line.amount)} approved
                   </span>
                 </>
               ) : (
                 <>
                   <strong
                     className={`block ${
-                      line.available > 0 ? "text-[var(--eflow-primary)]" : "text-muted-foreground"
+                      gtCentavos(line.available, 0) ? "text-[var(--eflow-primary)]" : "text-muted-foreground"
                     }`}
                   >
-                    {peso.format(line.available)} available
+                    {formatPeso(line.available)} available
                   </strong>
                   <span className="text-[11px] text-muted-foreground">
-                    of {peso.format(line.amount)} approved
+                    of {formatPeso(line.amount)} approved
                   </span>
                 </>
               )}
@@ -1382,7 +1385,7 @@ function SummaryCell({
           tone === "amber" ? "text-amber-900" : "text-foreground"
         }`}
       >
-        {peso.format(value)}
+        {formatPeso(value)}
       </dd>
       {note && <div className="mt-0.5 text-[10.5px] text-muted-foreground">{note}</div>}
     </div>

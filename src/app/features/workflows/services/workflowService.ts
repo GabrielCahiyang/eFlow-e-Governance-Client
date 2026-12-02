@@ -3,8 +3,11 @@ import type {
   GraphValidationResult,
   PendingWorkflowApproval,
   WorkflowActionLogRecord,
+  WorkflowActiveEntityState,
   WorkflowApprovalPolicy,
   WorkflowBlueprint,
+  WorkflowBudgetLockEntry,
+  WorkflowBudgetMonetaryLockStatus,
   WorkflowEdgeRecord,
   WorkflowEdgeType,
   WorkflowInstanceDetail,
@@ -17,6 +20,7 @@ import type {
   WorkflowPublishLockStatus,
   WorkflowScopeResolution,
   WorkflowStaffMember,
+  WorkflowSyncedThreshold,
   WorkflowVersionGraph,
   WorkflowVersionStatus,
   WorkflowVersionSummary,
@@ -508,6 +512,133 @@ export async function fetchWorkflowPublishLock(): Promise<WorkflowPublishLockSta
   };
 }
 
+function normalizeSyncedThresholdMap(
+  raw: unknown,
+): Record<string, WorkflowSyncedThreshold[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, WorkflowSyncedThreshold[]> = {};
+  for (const [key, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    result[key] = list
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => {
+        const rawOp = String(item.op || "gte");
+        const op: WorkflowSyncedThreshold["op"] =
+          rawOp === "gt" || rawOp === "gte" || rawOp === "lt" || rawOp === "lte"
+            ? rawOp
+            : "gte";
+        return {
+          nodeKey: String(item.nodeKey || ""),
+          label: String(item.label || ""),
+          field: String(item.field || "amount"),
+          op,
+          value: Number(item.value) || 0,
+        };
+      });
+  }
+  return result;
+}
+
+function mapBudgetLockEntry(row: Record<string, any>): WorkflowBudgetLockEntry {
+  return {
+    budgetId: String(row.budgetId || ""),
+    orgId: String(row.orgId || ""),
+    orgName: String(row.orgName || "Office"),
+    fiscalYear: Number(row.fiscalYear) || new Date().getFullYear(),
+    status: String(row.status || "draft"),
+    lockedAt: typeof row.lockedAt === "string" ? row.lockedAt : null,
+    pettyCashLimit: Number(row.pettyCashLimit) || 30000,
+    perReceiptLimit: Number(row.perReceiptLimit) || 5000,
+    allowReceiptLimitOverride: Boolean(row.allowReceiptLimitOverride),
+    liquidationDueDays: Number(row.liquidationDueDays) || 15,
+    approvalFlowThresholds: normalizeSyncedThresholdMap(row.approvalFlowThresholds),
+    lastWorkflowThresholdSyncAt:
+      typeof row.lastWorkflowThresholdSyncAt === "string"
+        ? row.lastWorkflowThresholdSyncAt
+        : null,
+    lastWorkflowThresholdSyncSummary:
+      typeof row.lastWorkflowThresholdSyncSummary === "string"
+        ? row.lastWorkflowThresholdSyncSummary
+        : null,
+  };
+}
+
+export async function fetchBudgetMonetaryLockStatus(): Promise<WorkflowBudgetMonetaryLockStatus> {
+  const { data, error } = await supabase.rpc("wf_budget_monetary_lock_status");
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") {
+      return {
+        locked: false,
+        fiscalYear: new Date().getFullYear(),
+        lockedBudgets: [],
+        unlockedBudgets: [],
+        officePettyCashCap: 30000,
+        perReceiptLimit: 5000,
+        allowReceiptLimitOverride: false,
+        liquidationDueDays: 15,
+        publishedThresholds: {},
+      };
+    }
+    throw error;
+  }
+  const payload = (data || {}) as Record<string, any>;
+  return {
+    locked: Boolean(payload.locked),
+    fiscalYear: Number(payload.fiscalYear) || new Date().getFullYear(),
+    lockedBudgets: Array.isArray(payload.lockedBudgets)
+      ? payload.lockedBudgets.map((r: Record<string, any>) => mapBudgetLockEntry(r))
+      : [],
+    unlockedBudgets: Array.isArray(payload.unlockedBudgets)
+      ? payload.unlockedBudgets.map((r: Record<string, any>) => mapBudgetLockEntry(r))
+      : [],
+    officePettyCashCap: Number(payload.officePettyCashCap) || 30000,
+    perReceiptLimit: Number(payload.perReceiptLimit) || 5000,
+    allowReceiptLimitOverride: Boolean(payload.allowReceiptLimitOverride),
+    liquidationDueDays: Number(payload.liquidationDueDays) || 15,
+    publishedThresholds: normalizeSyncedThresholdMap(payload.publishedThresholds),
+  };
+}
+
+export async function fetchActiveEntityStates(
+  entityType: string,
+  entityIds: readonly string[],
+): Promise<Record<string, WorkflowActiveEntityState>> {
+  const unique = Array.from(new Set(entityIds.filter(Boolean)));
+  if (unique.length === 0) return {};
+  const { data, error } = await supabase.rpc("wf_active_entity_states", {
+    p_entity_type: entityType,
+    p_entity_ids: unique,
+  });
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") return {};
+    throw error;
+  }
+  const payload = (data || {}) as Record<string, Record<string, any>>;
+  const result: Record<string, WorkflowActiveEntityState> = {};
+  for (const [entityId, row] of Object.entries(payload)) {
+    if (!row || typeof row !== "object") continue;
+    result[entityId] = {
+      instanceId: String(row.instanceId || ""),
+      workflowKey: String(row.workflowKey || ""),
+      workflowName: String(row.workflowName || "Approval Flow"),
+      instanceStatus: (row.instanceStatus as WorkflowInstanceStatus) || "in_progress",
+      tokenId: row.tokenId ? String(row.tokenId) : null,
+      nodeId: row.nodeId ? String(row.nodeId) : null,
+      nodeLabel: row.nodeLabel ? String(row.nodeLabel) : null,
+      targetRoleKey: row.targetRoleKey ? String(row.targetRoleKey) : null,
+      targetRoleLabel: row.targetRoleLabel ? String(row.targetRoleLabel) : null,
+      approvalPolicy: (row.approvalPolicy as WorkflowApprovalPolicy) || "any_one",
+      approvalsRecorded: Number(row.approvalsRecorded) || 0,
+      approvalsRequired: Number(row.approvalsRequired) || 1,
+      dueAt: typeof row.dueAt === "string" ? row.dueAt : null,
+      canAct: Boolean(row.canAct),
+      canReturn: Boolean(row.canReturn),
+      canReject: Boolean(row.canReject),
+    };
+  }
+  return result;
+}
+
 export async function publishWorkflowVersion(
   versionId: string,
   allowUnstaffed = false,
@@ -515,6 +646,7 @@ export async function publishWorkflowVersion(
   published: boolean;
   requiresConfirmation?: boolean;
   warnings: Array<{ code: string; message: string }>;
+  monetarySyncedToUnlockedBudgets?: boolean;
 }> {
   const { data, error } = await supabase.rpc("wf_publish_version", {
     p_version_id: versionId,
@@ -527,6 +659,7 @@ export async function publishWorkflowVersion(
     published: Boolean(payload.published),
     requiresConfirmation: Boolean(payload.requires_confirmation),
     warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+    monetarySyncedToUnlockedBudgets: Boolean(payload.monetary_synced_to_unlocked_budgets),
   };
 }
 
@@ -556,6 +689,9 @@ export async function fetchMyPendingWorkflowApprovals(): Promise<PendingWorkflow
     nodeLabel: String(item.node_label),
     targetRoleKey: item.target_role_key ? String(item.target_role_key) : null,
     targetRoleLabel: String(item.target_role_label || ""),
+    approvalPolicy: (item.approval_policy as WorkflowApprovalPolicy) || "any_one",
+    approvalsRecorded: Number(item.approvals_recorded) || 0,
+    approvalsRequired: Number(item.approvals_required) || 1,
     contextSnapshot:
       item.context_snapshot && typeof item.context_snapshot === "object"
         ? (item.context_snapshot as Record<string, unknown>)

@@ -188,11 +188,79 @@ export interface PendingWorkflowApproval {
   nodeLabel: string;
   targetRoleKey: string | null;
   targetRoleLabel: string;
+  approvalPolicy?: WorkflowApprovalPolicy;
+  approvalsRecorded?: number;
+  approvalsRequired?: number;
   contextSnapshot: Record<string, unknown>;
   enteredAt: string;
   dueAt: string | null;
   canReturn: boolean;
   canReject: boolean;
+}
+
+export interface WorkflowSyncedThreshold {
+  nodeKey: string;
+  label: string;
+  field: string;
+  op: "gt" | "gte" | "lt" | "lte";
+  value: number;
+}
+
+export interface WorkflowBudgetLockEntry {
+  budgetId: string;
+  orgId: string;
+  orgName: string;
+  fiscalYear: number;
+  status: string;
+  lockedAt?: string | null;
+  pettyCashLimit: number;
+  perReceiptLimit: number;
+  allowReceiptLimitOverride: boolean;
+  liquidationDueDays: number;
+  approvalFlowThresholds: Record<string, WorkflowSyncedThreshold[]>;
+  lastWorkflowThresholdSyncAt?: string | null;
+  lastWorkflowThresholdSyncSummary?: string | null;
+}
+
+export interface WorkflowBudgetMonetaryLockStatus {
+  locked: boolean;
+  fiscalYear: number;
+  lockedBudgets: WorkflowBudgetLockEntry[];
+  unlockedBudgets: WorkflowBudgetLockEntry[];
+  officePettyCashCap: number;
+  perReceiptLimit: number;
+  allowReceiptLimitOverride: boolean;
+  liquidationDueDays: number;
+  publishedThresholds: Record<string, WorkflowSyncedThreshold[]>;
+}
+
+export interface WorkflowActiveEntityState {
+  instanceId: string;
+  workflowKey: string;
+  workflowName: string;
+  instanceStatus: WorkflowInstanceStatus;
+  tokenId: string | null;
+  nodeId: string | null;
+  nodeLabel: string | null;
+  targetRoleKey: string | null;
+  targetRoleLabel: string | null;
+  approvalPolicy: WorkflowApprovalPolicy;
+  approvalsRecorded: number;
+  approvalsRequired: number;
+  dueAt: string | null;
+  canAct: boolean;
+  canReturn: boolean;
+  canReject: boolean;
+}
+
+export const MONETARY_WORKFLOW_ENTITY_TYPES = new Set<string>([
+  "petty_cash_request",
+  "office_petty_cash",
+  "project_funding",
+]);
+
+export function isMonetaryWorkflowEntityType(entityType: string | null | undefined): boolean {
+  return Boolean(entityType && MONETARY_WORKFLOW_ENTITY_TYPES.has(entityType));
 }
 
 export interface WorkflowActionLogRecord {
@@ -335,7 +403,7 @@ export const WORKFLOW_ACTION_HOOK_OPTIONS = [
 ] as const;
 
 export const WORKFLOW_ENTITY_TYPE_OPTIONS = [
-  { value: "petty_cash_request", label: "Cash Advance / Liquidation" },
+  { value: "petty_cash_request", label: "Task Cash Request" },
   { value: "office_petty_cash", label: "Office Petty Cash" },
   { value: "project_funding", label: "Project Funding Approval" },
   { value: "project_opening", label: "Project Opening Approval" },
@@ -359,10 +427,10 @@ const CAPABILITIES_BY_ENTITY: Record<string, WorkflowEntityCapabilities> = {
   petty_cash_request: {
     allowAmountCheck: true,
     allowRejection: true,
-    rejectionSummary: "Denies cash advance",
+    rejectionSummary: "Denies cash request",
     rejectionDescription:
-      "Permanently declines the cash advance request, releases any reserved budget hold, and notifies the requester.",
-    allowedSubRoles: ["project_lead"],
+      "Permanently declines the task cash request, releases any reserved budget hold, and notifies the requester.",
+    allowedSubRoles: ["nearest_lead", "task_lead", "project_lead"],
     allowedActionHooks: ["", "release_cash_and_post_ledger"],
     recommendedActionHook: "release_cash_and_post_ledger",
   },

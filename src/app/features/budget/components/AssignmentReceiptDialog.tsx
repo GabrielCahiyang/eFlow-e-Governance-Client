@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, Upload, X } from "lucide-react";
-import { BoundedTextInput } from "../../../components/ui/BoundedInput";
+import { BoundedTextarea, BoundedTextInput } from "../../../components/ui/BoundedInput";
+import { DateInput } from "../../../components/ui/DateInput";
 import { Modal, ModalButton } from "../../../components/ui/Modal";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { useToast } from "../../../components/ui/Toast";
@@ -8,7 +9,10 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { getPhilippineCalendarDate, historicalDateError } from "../../../shared/calendarDates";
 import { attachmentError } from "../../../shared/fileValidation";
 import { readableUiError } from "../../../shared/userFacingError";
+import { loadOfficeCash } from "../../office-petty-cash/services/officeCash";
+import { DEFAULT_PER_RECEIPT_LIMIT, getCurrentFiscalYear } from "../constants";
 import { toCents } from "../selectors/subtaskDistribution";
+import { fetchBudgetSections } from "../services/budgetSectionService";
 import {
   recordAssignmentReceipt,
   submitSubtaskCashClearance,
@@ -16,11 +20,15 @@ import {
 import type { ReceiptItem, WorkCashAssignment } from "../types";
 import { peso } from "./budgetUi";
 
-const OFFICE_PETTY_MAX_RECEIPT = 5000;
+const OVERRIDE_REASON_MIN_LENGTH = 10;
+const OVERRIDE_REASON_MAX_LENGTH = 300;
 
 export interface AssignmentReceiptDialogProps {
   assignment: WorkCashAssignment;
   workTitle: string;
+  perReceiptLimit?: number;
+  allowReceiptLimitOverride?: boolean;
+  allowReceiptOverride?: boolean;
   onSaved: () => Promise<void>;
   onClose: () => void;
 }
@@ -28,23 +36,107 @@ export interface AssignmentReceiptDialogProps {
 export function AssignmentReceiptDialog({
   assignment,
   workTitle,
+  perReceiptLimit,
+  allowReceiptLimitOverride,
+  allowReceiptOverride,
   onSaved,
   onClose,
 }: AssignmentReceiptDialogProps) {
-  const { user } = useAuth();
+  const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const actor = user?.id ?? "";
   const isOfficeCash = assignment.sourceKind === "office_petty_cash";
   const today = getPhilippineCalendarDate();
-  const maxAllowed = isOfficeCash
-    ? Math.min(assignment.unspentAmount, OFFICE_PETTY_MAX_RECEIPT)
-    : assignment.unspentAmount;
+  const policyOrgId = assignment.sourceOrgId || userProfile?.org_id || "";
+  const overrideReasonId = useId();
+
+  const [loadedPolicy, setLoadedPolicy] = useState<{
+    perReceiptLimit?: number;
+    allowReceiptLimitOverride?: boolean;
+  } | null>(null);
+
+  const hasExplicitLimit =
+    typeof perReceiptLimit === "number" &&
+    Number.isFinite(perReceiptLimit) &&
+    perReceiptLimit > 0;
+  const hasExplicitOverride =
+    allowReceiptLimitOverride !== undefined || allowReceiptOverride !== undefined;
+
+  useEffect(() => {
+    if ((hasExplicitLimit && hasExplicitOverride) || !policyOrgId) return;
+    let active = true;
+    const loadPolicy = async () => {
+      try {
+        if (isOfficeCash) {
+          const snap = await loadOfficeCash(policyOrgId).catch(() => null);
+          if (active && snap) {
+            setLoadedPolicy({
+              perReceiptLimit: snap.receiptLimit,
+              allowReceiptLimitOverride: snap.allowReceiptOverride,
+            });
+            return;
+          }
+        }
+        const sections = await fetchBudgetSections(
+          policyOrgId,
+          getCurrentFiscalYear(),
+        ).catch(() => null);
+        if (
+          active &&
+          sections &&
+          (sections.perReceiptLimit !== undefined ||
+            sections.allowReceiptLimitOverride !== undefined)
+        ) {
+          setLoadedPolicy({
+            perReceiptLimit: sections.perReceiptLimit,
+            allowReceiptLimitOverride: sections.allowReceiptLimitOverride,
+          });
+          return;
+        }
+        if (!isOfficeCash) {
+          const snap = await loadOfficeCash(policyOrgId).catch(() => null);
+          if (active && snap) {
+            setLoadedPolicy({
+              perReceiptLimit: snap.receiptLimit,
+              allowReceiptLimitOverride: snap.allowReceiptOverride,
+            });
+          }
+        }
+      } catch {
+        // Keep safe defaults if Office Budget policy cannot be loaded.
+      }
+    };
+    void loadPolicy();
+    return () => {
+      active = false;
+    };
+  }, [hasExplicitLimit, hasExplicitOverride, isOfficeCash, policyOrgId]);
+
+  const effectivePerReceiptLimit = hasExplicitLimit
+    ? perReceiptLimit!
+    : loadedPolicy?.perReceiptLimit !== undefined &&
+        Number.isFinite(loadedPolicy.perReceiptLimit) &&
+        loadedPolicy.perReceiptLimit > 0
+      ? loadedPolicy.perReceiptLimit
+      : DEFAULT_PER_RECEIPT_LIMIT;
+
+  const effectiveAllowReceiptOverride = hasExplicitOverride
+    ? Boolean(allowReceiptLimitOverride ?? allowReceiptOverride)
+    : Boolean(loadedPolicy?.allowReceiptLimitOverride ?? false);
+
+  const maxAllowed =
+    !effectiveAllowReceiptOverride && effectivePerReceiptLimit > 0
+      ? Math.min(assignment.unspentAmount, effectivePerReceiptLimit)
+      : assignment.unspentAmount;
 
   const [vendor, setVendor] = useState("");
   const [receiptNumber, setReceiptNumber] = useState("");
   const [receiptDate, setReceiptDate] = useState(today);
+  const [receiptDateInvalid, setReceiptDateInvalid] = useState(false);
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
+  const [overrideTouched, setOverrideTouched] = useState(false);
   const [allocationLineId, setAllocationLineId] = useState(
     assignment.fundingLines[0]?.allocationLineId || "",
   );
@@ -75,11 +167,36 @@ export function AssignmentReceiptDialog({
   };
 
   const hasFundingLines = !isOfficeCash && assignment.fundingLines.length > 0;
+  const enteredNum = /^\d+(?:\.\d{1,2})?$/.test(amount.trim()) ? Number(amount.trim()) : 0;
+  const exceedsPerReceiptLimit =
+    effectivePerReceiptLimit > 0 &&
+    Number.isFinite(enteredNum) &&
+    enteredNum > 0 &&
+    toCents(enteredNum) > toCents(effectivePerReceiptLimit);
+  const showOverrideField = exceedsPerReceiptLimit && effectiveAllowReceiptOverride;
+
+  const overrideReasonError = useMemo(() => {
+    if (!showOverrideField) return "";
+    const trimmedOverride = overrideReason.trim();
+    if (!trimmedOverride) {
+      return `Enter a written override reason explaining why this receipt exceeds the ${peso.format(effectivePerReceiptLimit)} Office Budget limit.`;
+    }
+    if (trimmedOverride.length < OVERRIDE_REASON_MIN_LENGTH) {
+      return `Override reason must be at least ${OVERRIDE_REASON_MIN_LENGTH} characters.`;
+    }
+    if (trimmedOverride.length > OVERRIDE_REASON_MAX_LENGTH) {
+      return `Override reason must be ${OVERRIDE_REASON_MAX_LENGTH} characters or less.`;
+    }
+    return "";
+  }, [showOverrideField, overrideReason, effectivePerReceiptLimit]);
 
   const validationError = useMemo(() => {
     if (!vendor.trim()) return "Enter the vendor or payee name.";
     if (isOfficeCash && !receiptNumber.trim()) {
       return "Enter the OR / receipt number for office petty cash.";
+    }
+    if (receiptDateInvalid) {
+      return "Enter a valid receipt date in MM/DD/YYYY format.";
     }
     const dateErr = historicalDateError(receiptDate, "Receipt date");
     if (dateErr) return dateErr;
@@ -91,12 +208,19 @@ export function AssignmentReceiptDialog({
     if (!Number.isFinite(num) || num <= 0) {
       return "Enter a receipt amount greater than ₱0.00.";
     }
-    if (isOfficeCash && toCents(num) > toCents(OFFICE_PETTY_MAX_RECEIPT)) {
-      return `Office petty cash receipts cannot exceed ${peso.format(OFFICE_PETTY_MAX_RECEIPT)} per receipt.`;
+    if (
+      effectivePerReceiptLimit > 0 &&
+      toCents(num) > toCents(effectivePerReceiptLimit) &&
+      !effectiveAllowReceiptOverride
+    ) {
+      return isOfficeCash
+        ? `Office petty cash receipts cannot exceed the ${peso.format(effectivePerReceiptLimit)} single-receipt limit set in Office Budget.`
+        : `Receipt exceeds the ${peso.format(effectivePerReceiptLimit)} single-receipt limit set in Office Budget.`;
     }
     if (toCents(num) > toCents(assignment.unspentAmount)) {
       return `Receipt exceeds the ${peso.format(assignment.unspentAmount)} remaining on this assignment.`;
     }
+    if (overrideReasonError) return overrideReasonError;
     if (!description.trim()) return "Describe what was purchased.";
     if (hasFundingLines && !allocationLineId) {
       return "Choose the approved funding account for this expense.";
@@ -111,9 +235,13 @@ export function AssignmentReceiptDialog({
     vendor,
     isOfficeCash,
     receiptNumber,
+    receiptDateInvalid,
     receiptDate,
     amount,
+    effectivePerReceiptLimit,
+    effectiveAllowReceiptOverride,
     assignment.unspentAmount,
+    overrideReasonError,
     description,
     hasFundingLines,
     allocationLineId,
@@ -124,6 +252,7 @@ export function AssignmentReceiptDialog({
     event?.preventDefault();
     if (inFlight.current || busy || !actor) return;
     if (!recordedReceiptId.current) {
+      if (showOverrideField) setOverrideTouched(true);
       if (validationError) {
         setError(validationError);
         return;
@@ -134,6 +263,16 @@ export function AssignmentReceiptDialog({
     const numericAmount = Math.round(Number(amount) * 100) / 100;
     const parsedQty = Number(quantity);
     const safeQty = Number.isFinite(parsedQty) && parsedQty > 0 ? Math.round(parsedQty * 1000) / 1000 : 1;
+    const trimmedDesc = description.trim();
+    const trimmedOverride = overrideReason.trim();
+    const finalDescription =
+      showOverrideField && trimmedOverride
+        ? (() => {
+            const suffix = ` [Override: ${trimmedOverride}]`;
+            if (suffix.length >= 300) return suffix.trim().slice(0, 300);
+            return `${trimmedDesc.slice(0, Math.max(0, 300 - suffix.length)).trimEnd()}${suffix}`;
+          })()
+        : trimmedDesc;
 
     const items: ReceiptItem[] | undefined = hasFundingLines && allocationLineId
       ? [
@@ -142,8 +281,8 @@ export function AssignmentReceiptDialog({
             allocationLineId,
             quantity: safeQty,
             unit: unit.trim() || "lot",
-            particular: description.trim(),
-            purpose: `${workTitle} — ${description.trim()}`.slice(0, 200),
+            particular: trimmedDesc,
+            purpose: `${workTitle} — ${finalDescription}`.slice(0, 200),
             amount: numericAmount,
           },
         ]
@@ -161,7 +300,7 @@ export function AssignmentReceiptDialog({
           vendor: vendor.trim(),
           receiptNumber: receiptNumber.trim() || undefined,
           receiptDate,
-          description: description.trim(),
+          description: finalDescription,
           amount: numericAmount,
           items,
           file: file!,
@@ -173,7 +312,7 @@ export function AssignmentReceiptDialog({
         await submitSubtaskCashClearance({
           taskId: assignment.taskId,
           subtaskId: assignment.subtaskId ?? null,
-          note: description.trim(),
+          note: finalDescription,
         });
       }
       await onSaved();
@@ -199,12 +338,19 @@ export function AssignmentReceiptDialog({
     }
   };
 
-  const enteredNum = /^\d+(?:\.\d{1,2})?$/.test(amount.trim()) ? Number(amount.trim()) : 0;
   const leftoverAfterThisReceipt = Math.max(
     0,
     Math.round((assignment.unspentAmount - (Number.isFinite(enteredNum) ? enteredNum : 0)) * 100) / 100,
   );
   const fieldsLocked = busy || receiptRecorded;
+  const amountLimitInlineError =
+    exceedsPerReceiptLimit && !effectiveAllowReceiptOverride
+      ? isOfficeCash
+        ? `Exceeds the ${peso.format(effectivePerReceiptLimit)} Office Budget single-receipt limit.`
+        : `Exceeds the ${peso.format(effectivePerReceiptLimit)} single-receipt limit set in Office Budget.`
+      : undefined;
+  const visibleOverrideError =
+    overrideTouched || overrideReason.length > 0 ? overrideReasonError || undefined : undefined;
 
   return (
     <Modal
@@ -254,7 +400,11 @@ export function AssignmentReceiptDialog({
         <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11.5px] text-blue-950">
           This receipt automatically rolls up into{" "}
           <strong>{assignment.sourceLabel}</strong>’s liquidation package so Accounting settles everything in one pass.
-          {isOfficeCash ? " Office petty cash receipts are capped at ₱5,000.00 each." : ""}
+          {effectivePerReceiptLimit > 0
+            ? effectiveAllowReceiptOverride
+              ? ` Office Budget single-receipt limit is ${peso.format(effectivePerReceiptLimit)} (receipts above this amount require a written override reason).`
+              : ` Receipts are capped at ${peso.format(effectivePerReceiptLimit)} each per Office Budget policy.`
+            : ""}
         </p>
 
         {error && (
@@ -298,14 +448,17 @@ export function AssignmentReceiptDialog({
 
           <label className="grid gap-1 text-[12px] font-medium text-foreground">
             <span>Receipt date *</span>
-            <input
-              type="date"
+            <DateInput
+              aria-label="Receipt date"
               required
               max={today}
               disabled={fieldsLocked}
               value={receiptDate}
+              hasError={receiptDateInvalid}
+              errorMessage={receiptDateInvalid ? "Enter a valid receipt date in MM/DD/YYYY format." : undefined}
+              onInvalidTextChange={setReceiptDateInvalid}
               onChange={(e) => setReceiptDate(e.target.value)}
-              className="h-9 rounded-lg border border-border bg-background px-3 text-[12.5px]"
+              className="h-9 rounded-lg text-[12.5px]"
             />
           </label>
 
@@ -315,7 +468,10 @@ export function AssignmentReceiptDialog({
               required
               value={amount}
               min={0.01}
-              max={maxAllowed}
+              max={Math.max(maxAllowed, assignment.unspentAmount)}
+              availableMax={maxAllowed}
+              showCeilingHint
+              externalError={amountLimitInlineError}
               disabled={fieldsLocked}
               onValueChange={(raw) => {
                 setAmount(raw);
@@ -325,6 +481,35 @@ export function AssignmentReceiptDialog({
             />
           </label>
         </div>
+
+        {showOverrideField && (
+          <div className="rounded-lg border border-amber-300/80 bg-amber-50/60 p-3">
+            <label
+              htmlFor={overrideReasonId}
+              className="block text-[12px] font-medium text-amber-950"
+            >
+              Override reason (required above {peso.format(effectivePerReceiptLimit)}) *
+            </label>
+            <BoundedTextarea
+              id={overrideReasonId}
+              disabled={fieldsLocked}
+              aria-required="true"
+              maxLength={OVERRIDE_REASON_MAX_LENGTH}
+              value={overrideReason}
+              error={visibleOverrideError}
+              hint={`Explain why this receipt exceeds the ${peso.format(effectivePerReceiptLimit)} Office Budget single-receipt limit (10–300 characters).`}
+              onBlur={() => setOverrideTouched(true)}
+              onChange={(e) => {
+                setOverrideTouched(true);
+                setOverrideReason(e.target.value);
+                setError("");
+              }}
+              rows={2}
+              placeholder="e.g. Bulk supply purchase approved by Office Head under a single official receipt."
+              className="mt-1 min-h-[64px] w-full rounded-lg border border-amber-300 bg-background px-3 py-2 text-[12.5px]"
+            />
+          </div>
+        )}
 
         <label className="grid gap-1 text-[12px] font-medium text-foreground">
           <span>What was purchased *</span>

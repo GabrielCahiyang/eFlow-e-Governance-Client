@@ -65,9 +65,7 @@ describe("budget design-system presentation", () => {
     expect(readFileSync("src/app/features/budget/components/BudgetFundingHierarchy.tsx", "utf8")).toContain("eflow-budget-funding-task-row");
     expect(readFileSync("src/app/features/budget/components/OfficeBudgetWorkspace.tsx", "utf8")).not.toContain("<DirectWorkFunding");
     expect(budgetViewCss).not.toContain("border-radius:99px");
-    for (const source of [approvalQueue, readFileSync("src/app/features/budget/components/ApprovalThresholdDialog.tsx", "utf8")]) {
-      expect(source).not.toMatch(/Tier 1|Tier 2|Fast-Track/);
-    }
+    expect(approvalQueue).not.toMatch(/Tier 1|Tier 2|Fast-Track/);
     for (const source of [approvalQueue, accountingTrail, operationalSignals, tabSkeleton, reviewInbox]) {
       expect(source).not.toContain("rounded-full");
     }

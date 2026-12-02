@@ -5,6 +5,7 @@ import {
   Clock3,
   Copy,
   GitBranch,
+  Lock,
   Play,
   Plus,
   Search,
@@ -17,6 +18,7 @@ import {
 import { Button } from "../../../components/ui/button";
 import { formatPeso } from "../../../shared/currency";
 import {
+  formatConditionOpSymbol,
   formatSlaCompact,
   getTopologicalFlowOrder,
   resolveStaffForNode,
@@ -62,6 +64,8 @@ export interface WorkflowTableViewProps {
   assignableRoles: ReadonlyArray<{ key: string; label: string }>;
   roleLabelMap: Record<string, string>;
   isDraft: boolean;
+  monetaryLocked?: boolean;
+  monetaryLockTooltip?: string;
   selectedNodeId: string | null;
   errorsByNodeId: Map<string, GraphValidationIssue[]>;
   warningsByNodeId: Map<string, GraphValidationIssue[]>;
@@ -85,6 +89,8 @@ export function WorkflowTableView({
   assignableRoles,
   roleLabelMap,
   isDraft,
+  monetaryLocked = false,
+  monetaryLockTooltip,
   selectedNodeId,
   errorsByNodeId,
   warningsByNodeId,
@@ -326,10 +332,35 @@ export function WorkflowTableView({
                           )}
                         </div>
                       ) : node.nodeType === "condition_gateway" ? (
-                        <span className="eflow-wf-pill eflow-wf-pill--warning tabular-nums">
-                          {node.configJson?.op === "lt" ? "Amount < " : "Amount ≥ "}
-                          {formatPeso(Number(node.configJson?.value) || 0)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const rawAmt = Number(node.configJson?.value);
+                            const hasAmt = Number.isFinite(rawAmt) && rawAmt > 0;
+                            return (
+                              <span
+                                className={`eflow-wf-pill tabular-nums ${
+                                  hasAmt ? "eflow-wf-pill--warning" : "eflow-wf-pill--negative"
+                                }`}
+                              >
+                                {hasAmt
+                                  ? `Amount ${formatConditionOpSymbol(node.configJson?.op)} ${formatPeso(rawAmt)}`
+                                  : "Set ₱ threshold"}
+                              </span>
+                            );
+                          })()}
+                          {monetaryLocked && (
+                            <span
+                              className="eflow-wf-pill eflow-wf-pill--neutral"
+                              title={
+                                monetaryLockTooltip ||
+                                "Office Budget is locked — ₱ threshold is read-only"
+                              }
+                            >
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              Locked
+                            </span>
+                          )}
+                        </div>
                       ) : node.nodeType === "start" ? (
                         <span className="text-[var(--eflow-text-muted)]">Request Submitter</span>
                       ) : (
@@ -485,8 +516,14 @@ export function WorkflowTableView({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              disabled={monetaryLocked && node.nodeType === "condition_gateway"}
                               aria-label={`Duplicate ${node.label}`}
-                              title="Duplicate stage"
+                              title={
+                                monetaryLocked && node.nodeType === "condition_gateway"
+                                  ? monetaryLockTooltip ||
+                                    "Unlock Office Budget to duplicate Amount Check"
+                                  : "Duplicate stage"
+                              }
                               onClick={() => onDuplicateNode(node.id)}
                             >
                               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -502,8 +539,14 @@ export function WorkflowTableView({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              disabled={monetaryLocked && node.nodeType === "condition_gateway"}
                               aria-label={`Delete ${node.label}`}
-                              title="Delete stage"
+                              title={
+                                monetaryLocked && node.nodeType === "condition_gateway"
+                                  ? monetaryLockTooltip ||
+                                    "Unlock Office Budget to delete Amount Check"
+                                  : "Delete stage"
+                              }
                               className="text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]"
                               onClick={() => onDeleteNode(node.id)}
                             >

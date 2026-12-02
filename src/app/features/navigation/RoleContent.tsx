@@ -1,8 +1,9 @@
 import { lazyFeature } from "../../shared/lazyFeature";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { WorkspaceShell } from "../../components/ui/workspace";
 import { Settings } from "@vibe/icons";
 import { useAuth } from "../../contexts/AuthContext";
+import { isAdminRole } from "../../shared/roles";
 import {
   getNavigationPermission,
   isAdministrativeNavigationSection,
@@ -11,6 +12,10 @@ import { AccessDenied } from "./AccessDenied";
 import { ProjectWorkspaceSkeleton } from "../../components/workflow/ProjectWorkspaceSkeleton";
 import { getRoleNavigation } from "./roleNavigation";
 import { isAccountingSection } from "../../components/Layout/coreWorkflowNavigation";
+import {
+  WORKFLOWS_CHANGED_EVENT,
+  fetchMyPendingWorkflowApprovals,
+} from "../workflows";
 
 const PersonalWorkWorkspace = lazyFeature(
   () =>
@@ -258,7 +263,65 @@ export function RoleContent({
   leadershipLoading = false,
   onNavigate,
 }: RoleContentProps) {
-  const { can, permissionsLoading } = useAuth();
+  const { can, permissionsLoading, user } = useAuth();
+  const isAdmin = isAdminRole(role);
+  const canFn = typeof can === "function" ? can : () => false;
+
+  const [workflowReviewState, setWorkflowReviewState] = useState<{
+    actorKey: string;
+    hasPending: boolean;
+  }>({ actorKey: "", hasPending: false });
+
+  const workflowActorKey = user?.id ? `${user.id}:${role}` : "";
+  const hasExplicitReviewPermission =
+    !isAdmin && (canFn("navigation.reviews") || canFn("tasks.verify"));
+  const needsWorkflowReviewCheck =
+    activeSection === "reviews" &&
+    !isAdmin &&
+    !permissionsLoading &&
+    !hasLeadingWork &&
+    !hasExplicitReviewPermission &&
+    Boolean(workflowActorKey);
+
+  useEffect(() => {
+    if (!needsWorkflowReviewCheck || !workflowActorKey) return;
+    let active = true;
+    const checkPendingApprovals = () => {
+      if (typeof fetchMyPendingWorkflowApprovals !== "function") {
+        if (active) {
+          setWorkflowReviewState({ actorKey: workflowActorKey, hasPending: false });
+        }
+        return;
+      }
+      void fetchMyPendingWorkflowApprovals()
+        .then((items) => {
+          if (!active) return;
+          setWorkflowReviewState({
+            actorKey: workflowActorKey,
+            hasPending: Array.isArray(items) && items.length > 0,
+          });
+        })
+        .catch(() => {
+          if (active) {
+            setWorkflowReviewState({ actorKey: workflowActorKey, hasPending: false });
+          }
+        });
+    };
+    checkPendingApprovals();
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, checkPendingApprovals);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, checkPendingApprovals);
+    };
+  }, [needsWorkflowReviewCheck, workflowActorKey]);
+
+  const workflowReviewLoading =
+    needsWorkflowReviewCheck && workflowReviewState.actorKey !== workflowActorKey;
+  const hasPendingWorkflowReviewAccess =
+    !isAdmin &&
+    workflowReviewState.actorKey === workflowActorKey &&
+    workflowReviewState.hasPending;
+
   if (!["admin", "head", "accounting_staff", "member"].includes(role))
     return (
       <PageFrame>
@@ -275,7 +338,7 @@ export function RoleContent({
         activePage={activePage}
       />
     );
-  if (activeSection === "dashboard" && role !== "admin")
+  if (activeSection === "dashboard" && !isAdmin)
     return (
       <Suspense
         fallback={
@@ -296,7 +359,7 @@ export function RoleContent({
       </Suspense>
     );
   if (activeSection === "personal_work") {
-    if (role === "admin" || (!can("navigation.tasks") && !hasLeadingWork))
+    if (isAdmin || (!canFn("navigation.tasks") && !hasLeadingWork))
       return (
         <PageFrame>
           <AccessDenied permission="navigation.tasks" />
@@ -322,7 +385,7 @@ export function RoleContent({
       </Suspense>
     );
   }
-  if (activeSection === "inbox" && role !== "admin")
+  if (activeSection === "inbox" && !isAdmin)
     return (
       <Suspense
         fallback={
@@ -344,7 +407,7 @@ export function RoleContent({
       </Suspense>
     );
   const isProjectsWorkspace = activeSection === "projects";
-  if (role === "admin" && activeSection === "announcements") {
+  if (isAdmin && activeSection === "announcements") {
     return (
       <Suspense
         fallback={
@@ -362,7 +425,7 @@ export function RoleContent({
     );
   }
   if (
-    role === "admin" &&
+    isAdmin &&
     activeSection !== "settings" &&
     activeSection !== "users" &&
     !isAdministrativeNavigationSection(activeSection)
@@ -395,14 +458,19 @@ export function RoleContent({
   const activeNavigationItem = getRoleNavigation(role).navItems.find(
     (item) => item.id === activeSection,
   );
+  const hasExplicitAccountingActionPermission =
+    !isAdmin &&
+    ((activeSection === "accounting_releases" &&
+      (canFn("accounting.release_cash") ||
+        canFn("accounting.settle_liquidation"))) ||
+      (activeSection === "accounting_journal" &&
+        canFn("accounting.post_journal")));
   const hasExplicitRequiredPermission = Boolean(
-    requiredPermission && can(requiredPermission),
+    (requiredPermission && canFn(requiredPermission)) ||
+      (activeSection === "reviews" && hasExplicitReviewPermission) ||
+      hasExplicitAccountingActionPermission,
   );
-  if (
-    activeNavigationItem?.requiresLeadership &&
-    leadershipLoading &&
-    !hasExplicitRequiredPermission
-  )
+  if (workflowReviewLoading)
     return (
       <RoleLoading
         role={role}
@@ -411,9 +479,27 @@ export function RoleContent({
       />
     );
   if (
+    activeNavigationItem?.requiresLeadership &&
+    leadershipLoading &&
+    !hasExplicitRequiredPermission &&
+    !hasPendingWorkflowReviewAccess
+  )
+    return (
+      <RoleLoading
+        role={role}
+        activeSection={activeSection}
+        activePage={activePage}
+      />
+    );
+  const hasContextualReviewAccess = Boolean(
+    (hasLeadingWork && activeNavigationItem?.requiresLeadership) ||
+      (activeSection === "reviews" && hasPendingWorkflowReviewAccess),
+  );
+  if (
     (activeNavigationItem?.requiresLeadership &&
       !hasLeadingWork &&
-      !hasExplicitRequiredPermission) ||
+      !hasExplicitRequiredPermission &&
+      !hasPendingWorkflowReviewAccess) ||
     (activeNavigationItem?.requiresHead && role !== "head")
   )
     return (
@@ -421,13 +507,10 @@ export function RoleContent({
         <AccessDenied permission={requiredPermission || "navigation.tasks"} />
       </PageFrame>
     );
-  const hasContextualLeadershipAccess = Boolean(
-    hasLeadingWork && activeNavigationItem?.requiresLeadership,
-  );
   if (
     requiredPermission &&
-    !can(requiredPermission) &&
-    !hasContextualLeadershipAccess
+    !hasExplicitRequiredPermission &&
+    !hasContextualReviewAccess
   ) {
     return (
       <PageFrame padded={false}>
@@ -436,7 +519,7 @@ export function RoleContent({
     );
   }
 
-  if (role !== "admin" && isAdministrativeNavigationSection(activeSection)) {
+  if (!isAdmin && isAdministrativeNavigationSection(activeSection)) {
     return (
       <Suspense
         fallback={
@@ -458,7 +541,7 @@ export function RoleContent({
     );
   }
 
-  if (role !== "admin" && isAccountingSection(activeSection)) {
+  if (!isAdmin && isAccountingSection(activeSection)) {
     return (
       <Suspense
         fallback={
@@ -502,9 +585,14 @@ export function RoleContent({
       break;
     case "member":
     case "accounting_staff":
-      content = ["budget", "team", "intelligence"].includes(activeSection) ? (
+      content =
+        ["budget", "team", "intelligence"].includes(activeSection) ||
+        (activeSection === "reviews" && hasExplicitReviewPermission) ? (
         <PageFrame padded={!isProjectsWorkspace}>
-          <HeadContent activeSection={activeSection} activePage={activePage} />
+          <HeadContent
+            activeSection={activeSection}
+            activePage={activeSection === "reviews" ? "For Review" : activePage}
+          />
         </PageFrame>
       ) : (
         <PageFrame padded={!isProjectsWorkspace}>

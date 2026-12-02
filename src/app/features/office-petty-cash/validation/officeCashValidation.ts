@@ -1,27 +1,32 @@
 import { getPhilippineCalendarDate, isCalendarDate } from '../../../shared/calendarDates';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
+import {
+  formatCentavos,
+  formatPeso,
+  fromCentavos,
+  hasAtMostTwoDecimals,
+  toCentavos,
+} from '../../../shared/currency';
 import type { OfficeCashRequest, OfficeReceipt } from '../types';
 
 export const OFFICE_PETTY_CASH_CEILING = 30000;
 export const OFFICE_PETTY_RECEIPT_LIMIT = 5000;
+export const OFFICE_PETTY_LIQUIDATION_DUE_DAYS = 15;
 export const OFFICE_PETTY_MAX_RECEIPTS = 30;
+export const OFFICE_PETTY_OVERRIDE_MIN_LEN = 10;
+export const OFFICE_PETTY_OVERRIDE_MAX_LEN = 300;
 
-const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
-
-export function toCents(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round(value * 100);
-}
+export const toCents = toCentavos;
 
 export function computeReturnedAmount(
   request: Pick<OfficeCashRequest, 'amount' | 'spent' | 'returned_amount'>,
 ): number {
   if (typeof request.returned_amount === 'number' && Number.isFinite(request.returned_amount)) {
-    return Math.max(0, toCents(request.returned_amount) / 100);
+    return fromCentavos(Math.max(0, toCentavos(request.returned_amount)));
   }
-  const releasedCents = Math.max(0, toCents(request.amount));
-  const spentCents = Math.max(0, toCents(request.spent ?? 0));
-  return Math.max(0, releasedCents - spentCents) / 100;
+  const releasedCents = Math.max(0, toCentavos(request.amount));
+  const spentCents = Math.max(0, toCentavos(request.spent ?? 0));
+  return fromCentavos(Math.max(0, releasedCents - spentCents));
 }
 
 export interface LiquidationDueStatus {
@@ -58,6 +63,8 @@ export interface OfficeReceiptItemError {
   number: string;
   date: string;
   amount: string;
+  exceedsReceiptLimit: boolean;
+  overrideReason: string;
   description: string;
   path: string;
   duplicate: string;
@@ -72,6 +79,11 @@ export interface OfficeReceiptsValidationResult {
   releasedAmount: number;
   receiptTotal: number;
   unusedCash: number;
+  ceiling: number;
+  receiptLimit: number;
+  allowReceiptOverride: boolean;
+  liquidationDueDays: number;
+  overReceiptLimitBlocked: boolean;
   exceedsReleased: boolean;
   requiresCashReturn: boolean;
   transactionDateError: string;
@@ -85,10 +97,6 @@ export interface OfficeReceiptsValidationResult {
   isValid: boolean;
 }
 
-function hasAtMostTwoDecimals(value: number): boolean {
-  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
-}
-
 export function validateOfficeReceiptsSubmission(input: {
   releasedAmount: number;
   assignedAmount?: number;
@@ -98,15 +106,38 @@ export function validateOfficeReceiptsSubmission(input: {
   refundReceiptNumber: string;
   refundDate: string;
   todayManila?: string;
+  ceiling?: number;
+  receiptLimit?: number;
+  allowReceiptOverride?: boolean;
+  liquidationDueDays?: number;
 }): OfficeReceiptsValidationResult {
   const today = input.todayManila ?? getPhilippineCalendarDate();
-  const releasedCents = Math.max(0, toCents(input.releasedAmount));
+  const ceiling =
+    input.ceiling !== undefined && Number.isFinite(input.ceiling) && input.ceiling > 0
+      ? input.ceiling
+      : OFFICE_PETTY_CASH_CEILING;
+  const receiptLimit =
+    input.receiptLimit !== undefined &&
+    Number.isFinite(input.receiptLimit) &&
+    input.receiptLimit > 0
+      ? input.receiptLimit
+      : OFFICE_PETTY_RECEIPT_LIMIT;
+  const allowReceiptOverride = Boolean(input.allowReceiptOverride);
+  const liquidationDueDays =
+    input.liquidationDueDays !== undefined &&
+    Number.isFinite(input.liquidationDueDays) &&
+    input.liquidationDueDays > 0
+      ? Math.round(input.liquidationDueDays)
+      : OFFICE_PETTY_LIQUIDATION_DUE_DAYS;
+  const receiptLimitCents = toCentavos(receiptLimit);
+
+  const releasedCents = Math.max(0, toCentavos(input.releasedAmount));
   const assignedCents =
     input.assignedAmount !== undefined
-      ? Math.max(0, toCents(input.assignedAmount))
+      ? Math.max(0, toCentavos(input.assignedAmount))
       : releasedCents;
   const receiptTotalCents = input.receipts.reduce(
-    (sum, receipt) => sum + (Number.isFinite(receipt.amount) && receipt.amount > 0 ? toCents(receipt.amount) : 0),
+    (sum, receipt) => sum + (Number.isFinite(receipt.amount) && receipt.amount > 0 ? toCentavos(receipt.amount) : 0),
     0,
   );
   const overReleasedCents = receiptTotalCents > releasedCents ? receiptTotalCents - releasedCents : 0;
@@ -144,20 +175,22 @@ export function validateOfficeReceiptsSubmission(input: {
 
   const totalError =
     overReleasedCents > 0
-      ? `Receipt total (${peso.format(receiptTotalCents / 100)}) exceeds the released cash (${peso.format(releasedCents / 100)}) by ${peso.format(overReleasedCents / 100)}.`
+      ? `Receipt total (${formatCentavos(receiptTotalCents)}) exceeds the released cash (${formatCentavos(releasedCents)}) by ${formatCentavos(overReleasedCents)}.`
       : overAssignedCents > 0
-        ? `Receipt total (${peso.format(receiptTotalCents / 100)}) exceeds the ${peso.format(assignedCents / 100)} assigned to tasks/subtasks. Return the unassigned balance as unused cash.`
+        ? `Receipt total (${formatCentavos(receiptTotalCents)}) exceeds the ${formatCentavos(assignedCents)} assigned to tasks/subtasks. Return the unassigned balance as unused cash.`
         : '';
   if (totalError) blockingErrors.push(totalError);
 
   const seenFingerprints = new Set<string>();
   const seenPaths = new Set<string>();
+  let overReceiptLimitBlocked = false;
 
   const receipts: OfficeReceiptItemError[] = input.receipts.map((receipt, index) => {
     const label = `Receipt ${index + 1}`;
     const vendorTrimmed = receipt.vendor.trim();
     const numberTrimmed = receipt.number.trim();
     const descTrimmed = (receipt.description ?? '').trim();
+    const overrideTrimmed = (receipt.overrideReason ?? '').trim();
 
     const vendor = !vendorTrimmed
       ? 'Enter the vendor or payee name.'
@@ -181,13 +214,31 @@ export function validateOfficeReceiptsSubmission(input: {
             ? 'Receipt date cannot be after the transaction date.'
             : '';
 
+    const amountValid = Number.isFinite(receipt.amount) && receipt.amount > 0 && hasAtMostTwoDecimals(receipt.amount);
+    const exceedsReceiptLimit = amountValid && toCentavos(receipt.amount) > receiptLimitCents;
+
+    if (exceedsReceiptLimit && !allowReceiptOverride) {
+      overReceiptLimitBlocked = true;
+    }
+
     const amount = !Number.isFinite(receipt.amount) || receipt.amount <= 0
       ? 'Enter a receipt amount greater than zero.'
       : !hasAtMostTwoDecimals(receipt.amount)
         ? 'Receipt amount can have at most two decimal places.'
-        : receipt.amount > OFFICE_PETTY_RECEIPT_LIMIT
-          ? `Each receipt must be at most ${peso.format(OFFICE_PETTY_RECEIPT_LIMIT)}.`
+        : exceedsReceiptLimit && !allowReceiptOverride
+          ? `Each receipt must be at most ${formatPeso(receiptLimit)} (Office Budget single-receipt limit).`
           : '';
+
+    const overrideReason =
+      exceedsReceiptLimit && allowReceiptOverride
+        ? !overrideTrimmed
+          ? `Enter a written override reason explaining why this receipt exceeds the ${formatPeso(receiptLimit)} Office Budget limit.`
+          : overrideTrimmed.length < OFFICE_PETTY_OVERRIDE_MIN_LEN
+            ? `Override reason must be at least ${OFFICE_PETTY_OVERRIDE_MIN_LEN} characters.`
+            : overrideTrimmed.length > OFFICE_PETTY_OVERRIDE_MAX_LEN
+              ? `Override reason must be ${OFFICE_PETTY_OVERRIDE_MAX_LEN} characters or less.`
+              : ''
+        : '';
 
     const description = descTrimmed.length > 300 ? 'Description must be 300 characters or less.' : '';
     const path = !receipt.path ? 'Attach a receipt PDF or image (JPG, PNG, WebP).' : '';
@@ -209,7 +260,7 @@ export function validateOfficeReceiptsSubmission(input: {
       }
     }
 
-    for (const msg of [vendor, number, date, amount, description, path, duplicate]) {
+    for (const msg of [vendor, number, date, amount, overrideReason, description, path, duplicate]) {
       if (msg) blockingErrors.push(`${label}: ${msg}`);
     }
 
@@ -218,10 +269,14 @@ export function validateOfficeReceiptsSubmission(input: {
       number,
       date,
       amount,
+      exceedsReceiptLimit,
+      overrideReason,
       description,
       path,
       duplicate,
-      hasError: Boolean(vendor || number || date || amount || description || path || duplicate),
+      hasError: Boolean(
+        vendor || number || date || amount || overrideReason || description || path || duplicate,
+      ),
     };
   });
 
@@ -252,9 +307,14 @@ export function validateOfficeReceiptsSubmission(input: {
     receiptTotalCents,
     unusedCents,
     overReleasedCents,
-    releasedAmount: releasedCents / 100,
-    receiptTotal: receiptTotalCents / 100,
-    unusedCash: unusedCents / 100,
+    releasedAmount: fromCentavos(releasedCents),
+    receiptTotal: fromCentavos(receiptTotalCents),
+    unusedCash: fromCentavos(unusedCents),
+    ceiling,
+    receiptLimit,
+    allowReceiptOverride,
+    liquidationDueDays,
+    overReceiptLimitBlocked,
     exceedsReleased,
     requiresCashReturn,
     transactionDateError,

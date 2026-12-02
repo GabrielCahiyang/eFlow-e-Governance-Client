@@ -139,6 +139,7 @@ type DraftStrings = {
   dueSoonBusinessDays: string;
   weightActiveProjectLead: string;
   weightPlanningProjectLead: string;
+  weightProjectMember: string;
   weightTaskLead: string;
   weightTaskContributor: string;
   weightSubtaskLead: string;
@@ -159,6 +160,9 @@ function toDraftStrings(cfg: WorkloadThresholds): DraftStrings {
     dueSoonBusinessDays: String(cfg.dueSoonBusinessDays),
     weightActiveProjectLead: String(cfg.weightActiveProjectLead),
     weightPlanningProjectLead: String(cfg.weightPlanningProjectLead),
+    weightProjectMember: String(
+      cfg.weightProjectMember ?? DEFAULT_WORKLOAD_THRESHOLDS.weightProjectMember,
+    ),
     weightTaskLead: String(cfg.weightTaskLead),
     weightTaskContributor: String(cfg.weightTaskContributor),
     weightSubtaskLead: String(cfg.weightSubtaskLead),
@@ -212,6 +216,7 @@ function validateDraft(d: DraftStrings): Record<string, string> {
 
   checkDec('weightActiveProjectLead', 'Active project lead weight', 0.5, 100);
   checkDec('weightPlanningProjectLead', 'Planning project lead weight', 0, 100);
+  checkDec('weightProjectMember', 'Project member weight', 0, 50);
   checkDec('weightTaskLead', 'Task lead weight', 0.5, 100);
   checkDec('weightTaskContributor', 'Task contributor weight', 0, 100);
   checkDec('weightSubtaskLead', 'Subtask lead weight', 0, 100);
@@ -336,6 +341,7 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
         dueSoonBusinessDays: Number(draft.dueSoonBusinessDays),
         weightActiveProjectLead: Number(draft.weightActiveProjectLead),
         weightPlanningProjectLead: Number(draft.weightPlanningProjectLead),
+        weightProjectMember: Number(draft.weightProjectMember),
         weightTaskLead: Number(draft.weightTaskLead),
         weightTaskContributor: Number(draft.weightTaskContributor),
         weightSubtaskLead: Number(draft.weightSubtaskLead),
@@ -644,6 +650,17 @@ export function WorkloadMaintenance({ embedded = false }: { embedded?: boolean }
                   error={fieldErrors.weightPlanningProjectLead}
                   disabled={saving}
                   onChange={(value) => setDraft((prev) => ({ ...prev, weightPlanningProjectLead: value }))}
+                />
+                <ThresholdNumberField
+                  label="Project Member Weight"
+                  value={draft.weightProjectMember}
+                  min={0}
+                  max={50}
+                  suffix="pts"
+                  hint="Non-lead project team member"
+                  error={fieldErrors.weightProjectMember}
+                  disabled={saving}
+                  onChange={(value) => setDraft((prev) => ({ ...prev, weightProjectMember: value }))}
                 />
                 <ThresholdNumberField
                   label="Task Lead"

@@ -1,9 +1,10 @@
 import dagre from "@dagrejs/dagre";
-import { formatPeso, toCentavos } from "../../../shared/currency";
+import { formatPeso, fromCentavos, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import {
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
+  isMonetaryWorkflowEntityType,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type GraphValidationResult,
@@ -21,6 +22,119 @@ export const WORKFLOW_NODE_WIDTH = 248;
 export const WORKFLOW_NODE_HEIGHT = 96;
 export const WORKFLOW_SLA_MIN_HOURS = 1;
 export const WORKFLOW_SLA_MAX_HOURS = 2160;
+
+export type MonetaryConditionOp = "gte" | "gt" | "lte" | "lt";
+
+export interface MonetaryEdgeSignatureEntry {
+  field: string;
+  op: string;
+  value: number | null;
+}
+
+export interface MonetaryGatewaySignatureEntry {
+  field: string;
+  op: string;
+  value: number | null;
+  conditionalEdges: MonetaryEdgeSignatureEntry[];
+}
+
+export interface WorkflowGraphValidationOptions {
+  budgetMonetaryLock?: {
+    locked: boolean;
+    fiscalYear?: number;
+    officePettyCashCap?: number;
+    baselineNodes?: readonly WorkflowNodeRecord[];
+    baselineEdges?: readonly WorkflowEdgeRecord[];
+    publishedMonetarySignature?: string;
+  };
+  officePettyCashCap?: number;
+}
+
+/** Preserves all 4 numeric threshold operators without collapsing gt/lte into gte/lt. */
+export function normalizeConditionOp(raw: unknown): MonetaryConditionOp {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (s === "gt" || s === "gte" || s === "lt" || s === "lte") return s;
+  return "gte";
+}
+
+export function formatConditionOpSymbol(op: unknown): "≥" | ">" | "≤" | "<" {
+  const norm = normalizeConditionOp(op);
+  if (norm === "gt") return ">";
+  if (norm === "lt") return "<";
+  if (norm === "lte") return "≤";
+  return "≥";
+}
+
+export function formatConditionBranchLabel(op: unknown, amount: number): string {
+  const norm = normalizeConditionOp(op);
+  const peso = formatPeso(amount);
+  if (norm === "gt") return `Over ${peso}`;
+  if (norm === "lt") return `Under ${peso}`;
+  if (norm === "lte") return `Up to ${peso}`;
+  return `At least ${peso}`;
+}
+
+function parseRoundedMonetaryValue(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const text = typeof raw === "number" ? String(raw) : String(raw).trim();
+  if (!/^-?[0-9]+(?:\.[0-9]+)?$/.test(text)) return null;
+  const num = Number(text);
+  if (!Number.isFinite(num)) return null;
+  return fromCentavos(toCentavos(num));
+}
+
+/**
+ * Canonical monetary signature matching Postgres `wf_extract_monetary_signature`:
+ * extracts every `condition_gateway` node's normalized `field`, `op`, rounded 2-decimal `value`,
+ * and its outgoing `conditional` edges sorted deterministically.
+ */
+export function extractMonetarySignature(
+  nodes: readonly WorkflowNodeRecord[],
+  edges: readonly WorkflowEdgeRecord[],
+): MonetaryGatewaySignatureEntry[] {
+  const entries: MonetaryGatewaySignatureEntry[] = [];
+
+  for (const node of nodes) {
+    if (node.nodeType !== "condition_gateway") continue;
+    const field = String(node.configJson?.field ?? "").trim() || "amount";
+    const op = String(node.configJson?.op ?? "").trim() || "gte";
+    const value = parseRoundedMonetaryValue(node.configJson?.value);
+
+    const conditionalEdges: MonetaryEdgeSignatureEntry[] = edges
+      .filter((e) => e.sourceNodeId === node.id && e.edgeType === "conditional")
+      .map((e) => {
+        const cond = (e.conditionJson ?? {}) as Record<string, unknown>;
+        return {
+          field: String(cond.field ?? "").trim() || "amount",
+          op: String(cond.op ?? "").trim() || "gte",
+          value: parseRoundedMonetaryValue(cond.value),
+        };
+      })
+      .sort((a, b) => {
+        if (a.field !== b.field) return a.field.localeCompare(b.field);
+        if (a.op !== b.op) return a.op.localeCompare(b.op);
+        return (a.value ?? -1) - (b.value ?? -1);
+      });
+
+    entries.push({ field, op, value, conditionalEdges });
+  }
+
+  entries.sort((a, b) => {
+    if (a.field !== b.field) return a.field.localeCompare(b.field);
+    if (a.op !== b.op) return a.op.localeCompare(b.op);
+    if ((a.value ?? -1) !== (b.value ?? -1)) return (a.value ?? -1) - (b.value ?? -1);
+    return JSON.stringify(a.conditionalEdges).localeCompare(JSON.stringify(b.conditionalEdges));
+  });
+
+  return entries;
+}
+
+export function serializeMonetarySignature(
+  nodes: readonly WorkflowNodeRecord[],
+  edges: readonly WorkflowEdgeRecord[],
+): string {
+  return JSON.stringify(extractMonetarySignature(nodes, edges));
+}
 
 /** Evaluates a structured condition rule against a runtime/simulation context without eval(). */
 export function evaluateConditionRule(
@@ -128,9 +242,18 @@ export function validateWorkflowGraph(
   roleLabels: Record<string, string> = {},
   _offices: readonly WorkflowOfficeOption[] = [],
   entityType?: string,
+  options?: WorkflowGraphValidationOptions,
 ): GraphValidationResult {
   const errors: GraphValidationIssue[] = [];
   const warnings: GraphValidationIssue[] = [];
+
+  const officePettyCashCap =
+    options?.budgetMonetaryLock?.officePettyCashCap &&
+    options.budgetMonetaryLock.officePettyCashCap > 0
+      ? options.budgetMonetaryLock.officePettyCashCap
+      : options?.officePettyCashCap && options.officePettyCashCap > 0
+        ? options.officePettyCashCap
+        : 30000;
 
   if (nodes.length === 0) {
     return {
@@ -143,6 +266,29 @@ export function validateWorkflowGraph(
       ],
       warnings: [],
     };
+  }
+
+  // Rule 6 Monetary Lock check (client-side parity with Postgres wf_validate_version)
+  if (isMonetaryWorkflowEntityType(entityType) && options?.budgetMonetaryLock?.locked) {
+    const baselineSig =
+      options.budgetMonetaryLock.publishedMonetarySignature ??
+      (options.budgetMonetaryLock.baselineNodes
+        ? serializeMonetarySignature(
+            options.budgetMonetaryLock.baselineNodes,
+            options.budgetMonetaryLock.baselineEdges ?? [],
+          )
+        : null);
+    if (baselineSig !== null) {
+      const currentSig = serializeMonetarySignature(nodes, edges);
+      if (currentSig !== baselineSig) {
+        const fy = options.budgetMonetaryLock.fiscalYear ?? new Date().getFullYear();
+        errors.push({
+          code: "budget_monetary_lock",
+          nodeId: nodes.find((n) => n.nodeType === "condition_gateway")?.id,
+          message: `Money thresholds and Amount Check rules are locked while the FY ${fy} Office Budget is locked. You can still edit approver roles, stages, and SLAs.`,
+        });
+      }
+    }
   }
 
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -375,7 +521,21 @@ export function validateWorkflowGraph(
     if (node.nodeType === "condition_gateway") {
       const condEdges = outgoingForward.filter((edge) => edge.edgeType === "conditional");
       const defaultEdges = outgoingForward.filter((edge) => edge.edgeType === "default");
-      const rawThreshold = Number(node.configJson?.value);
+      const rawValField = node.configJson?.value;
+      const rawThreshold =
+        rawValField === "" || rawValField === null || rawValField === undefined
+          ? Number.NaN
+          : Number(rawValField);
+      const rawOp = String(node.configJson?.op ?? "gte").trim().toLowerCase();
+
+      if (!["gt", "gte", "lt", "lte"].includes(rawOp)) {
+        errors.push({
+          code: "invalid_condition",
+          nodeId: node.id,
+          field: "op",
+          message: `Amount Check "${node.label}" has an unsupported operator "${rawOp}".`,
+        });
+      }
 
       if (
         !Number.isFinite(rawThreshold) ||
@@ -388,6 +548,16 @@ export function validateWorkflowGraph(
           field: "amount",
           message: `Amount Check "${node.label}" needs a threshold above ₱0.00.`,
         });
+      } else if (
+        entityType === "office_petty_cash" &&
+        toCentavos(rawThreshold) > toCentavos(officePettyCashCap)
+      ) {
+        errors.push({
+          code: "exceeds_petty_cash_cap",
+          nodeId: node.id,
+          field: "amount",
+          message: `Amount Check "${node.label}" (${formatPeso(rawThreshold)}) exceeds the Office Petty Cash Revolving Fund Cap (${formatPeso(officePettyCashCap)}) set in Office Budget.`,
+        });
       }
       if (condEdges.length === 0) {
         errors.push({
@@ -395,6 +565,28 @@ export function validateWorkflowGraph(
           nodeId: node.id,
           message: `Amount Check "${node.label}" needs a matching rule branch.`,
         });
+      } else {
+        for (const ce of condEdges) {
+          const ceCond = (ce.conditionJson ?? {}) as Record<string, unknown>;
+          const ceVal =
+            ceCond.value === "" || ceCond.value === null || ceCond.value === undefined
+              ? Number.NaN
+              : Number(ceCond.value);
+          if (
+            entityType === "office_petty_cash" &&
+            Number.isFinite(ceVal) &&
+            toCentavos(ceVal) > toCentavos(officePettyCashCap) &&
+            !(Number.isFinite(rawThreshold) && toCentavos(rawThreshold) > toCentavos(officePettyCashCap))
+          ) {
+            errors.push({
+              code: "exceeds_petty_cash_cap",
+              nodeId: node.id,
+              edgeId: ce.id,
+              field: "amount",
+              message: `Amount Check "${node.label}" branch (${formatPeso(ceVal)}) exceeds the Office Petty Cash Revolving Fund Cap (${formatPeso(officePettyCashCap)}).`,
+            });
+          }
+        }
       }
       if (defaultEdges.length === 0) {
         errors.push({
@@ -629,8 +821,8 @@ export function insertNodeOnEdge(
 
   if (newNode.nodeType === "condition_gateway") {
     const rawVal = Number(newNode.configJson?.value);
-    const amount = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 50000;
-    const op = newNode.configJson?.op === "lt" ? "lt" : "gte";
+    const amount = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 5000;
+    const op = normalizeConditionOp(newNode.configJson?.op);
     const approvedNode =
       nodes.find((n) => n.nodeType === "terminal_approved" && n.id !== targetEdge.targetNodeId) ||
       nodes.find((n) => n.nodeType === "terminal_approved");
@@ -646,7 +838,7 @@ export function insertNodeOnEdge(
         sourceNodeId: newNode.id,
         targetNodeId: targetEdge.targetNodeId,
         edgeType: "conditional",
-        label: `${op === "lt" ? "Under" : "At least"} ${formatPeso(amount)}`,
+        label: formatConditionBranchLabel(op, amount),
         priority: 10,
         conditionJson: { field: "amount", op, value: amount },
       },

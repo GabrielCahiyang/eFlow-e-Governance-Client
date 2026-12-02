@@ -42,8 +42,8 @@ export function isAccountingSection(sectionId: string): boolean {
   return ACCOUNTING_SECTION_IDS.has(sectionId);
 }
 
-/** Accounting nav group — appended after employee items for accounting_staff. */
-const ACCOUNTING_NAV_ITEMS: CoreRoleNavItem[] = [
+/** Accounting nav group — base for accounting_staff and delegated to any non-Admin role granted accounting permissions. */
+export const ACCOUNTING_NAV_ITEMS: CoreRoleNavItem[] = [
   {
     id: "accounting_overview",
     icon: <Dashboard size={16} />,
@@ -284,7 +284,15 @@ export function getCoreSidebarContent(
     }
   | undefined {
   const config = getCoreRoleNavigation(role);
-  const item = config?.navItems.find((entry) => entry.id === section);
+  let item = config?.navItems.find((entry) => entry.id === section);
+  if (
+    !item &&
+    role !== "admin" &&
+    role !== "super_admin" &&
+    isAccountingSection(section)
+  ) {
+    item = ACCOUNTING_NAV_ITEMS.find((entry) => entry.id === section);
+  }
   if (!item) return undefined;
 
   return {

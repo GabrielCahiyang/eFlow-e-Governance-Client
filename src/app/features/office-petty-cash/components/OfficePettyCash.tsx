@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Banknote, Plus, RefreshCw } from 'lucide-react';
+import { Banknote, Clock3, Plus, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
+import { isAdminRole } from '../../../shared/roles';
 import { useToast } from '../../../components/ui/Toast';
 import { readableUiError } from '../../../shared/userFacingError';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
@@ -8,6 +9,10 @@ import { Modal } from '../../../components/ui/Modal';
 import { ActionBlockerGroup, type ActionBlockerItem } from '../../../components/ui/action-blockers';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { StatusPill } from '../../../components/ui/workspace/StatusPill';
+import {
+  advanceWorkflowToken,
+  WORKFLOWS_CHANGED_EVENT,
+} from '../../workflows/services/workflowService';
 import { OfficeCashDialog, actionLabels } from './OfficeCashDialog';
 import { OfficeCashReturnBadge } from './OfficeCashReturnBadge';
 import { computeReturnedAmount, getLiquidationDueStatus } from '../validation/officeCashValidation';
@@ -62,16 +67,20 @@ function formatCommandToast(command: OfficeCashCommand): string {
 function PettyCashRequestsTable({
   requests,
   actor,
-  head,
-  accountant,
+  role,
+  isAdmin,
+  canReleaseAny,
+  hasPerm,
   disabled,
   onStartAction,
   onOpenReceiptError,
 }: {
   requests: OfficeCashRequest[];
   actor: string;
-  head: boolean;
-  accountant: boolean;
+  role: string;
+  isAdmin: boolean;
+  canReleaseAny?: boolean;
+  hasPerm: (permission: string) => boolean;
   disabled: boolean;
   onStartAction: (action: PettyAction, request: OfficeCashRequest, options?: { returnOnly?: boolean }) => void;
   onOpenReceiptError: (message: string) => void;
@@ -112,14 +121,43 @@ function PettyCashRequestsTable({
             const assignedAmount = Number(r.assignedAmount ?? 0);
             const hasAssignedWork = assignedAmount > 0;
             const dueStatus = r.status === 'released' ? getLiquidationDueStatus(r.liquidation_due_at) : null;
+            const canApprovePending =
+              !isAdmin &&
+              actor !== r.requester &&
+              r.status === 'pending' &&
+              (r.canApproveWorkflow ?? role === 'head');
+            const canReleaseRequest =
+              !isAdmin &&
+              r.status === 'approved' &&
+              (r.canRelease ??
+                canReleaseAny ??
+                (hasPerm('accounting.release_cash') || role === 'accounting_staff'));
+            const canEndorseReceipts =
+              !isAdmin &&
+              actor !== r.requester &&
+              r.status === 'receipt_review' &&
+              (role === 'head' || hasPerm('navigation.department_budgets'));
             const canStandardSettle =
-              accountant && actor !== r.requester && r.status === 'receipt_approved' && r.canSettle !== false;
+              !isAdmin &&
+              actor !== r.requester &&
+              r.status === 'receipt_approved' &&
+              (r.canSettle === true ||
+                (r.canSettle === undefined &&
+                  (hasPerm('accounting.settle_liquidation') || role === 'accounting_staff')));
             const canHeadFallbackSettle =
-              head && actor !== r.requester && r.status === 'receipt_approved' && r.headCanSettle === true;
+              !isAdmin && actor !== r.requester && r.status === 'receipt_approved' && r.headCanSettle === true;
+            const hasAccountingSettlementPerm =
+              !isAdmin && (hasPerm('accounting.settle_liquidation') || role === 'accounting_staff');
             const statusLabel =
-              r.status === 'receipt_approved' && spent <= 0 && returned > 0
-                ? 'Awaiting return confirmation'
-                : statusLabels[r.status] || r.status.replace(/_/g, ' ');
+              r.status === 'pending' && r.workflowStageLabel
+                ? r.workflowStageLabel
+                : r.status === 'receipt_approved' && spent <= 0 && returned > 0
+                  ? 'Awaiting return confirmation'
+                  : statusLabels[r.status] || r.status.replace(/_/g, ' ');
+            const workflowDueLabel =
+              r.status === 'pending' && r.workflowDueAt
+                ? formatManilaDateTime(r.workflowDueAt, '')
+                : '';
 
             return (
               <tr key={r.id} id={'office-petty-cash-' + r.id} tabIndex={-1}>
@@ -154,6 +192,17 @@ function PettyCashRequestsTable({
                       tone={statusTone[r.status as keyof typeof statusTone]}
                     />
                   </span>
+                  {r.status === 'pending' && r.workflowRoleLabel && (
+                    <small className="opc-breakdown">
+                      {canApprovePending ? 'Approver' : 'Waiting on'}: {r.workflowRoleLabel}
+                    </small>
+                  )}
+                  {workflowDueLabel && (
+                    <small className="opc-due inline-flex items-center gap-1">
+                      <Clock3 size={11} aria-hidden="true" />
+                      Due {workflowDueLabel}
+                    </small>
+                  )}
                   {dueStatus && (
                     <small className={dueStatus.isOverdue ? 'opc-overdue' : 'opc-due'}>
                       {dueStatus.label}
@@ -183,11 +232,9 @@ function PettyCashRequestsTable({
                 <td>
                   <div className="opc-row-actions">
                     {actor === r.requester && ['pending', 'approved'].includes(r.status) && button('cancel', r)}
-                    {head &&
-                      actor !== r.requester &&
-                      r.status === 'pending' &&
+                    {canApprovePending &&
                       (['approve', 'reject'] as PettyAction[]).map((a) => button(a, r))}
-                    {accountant && r.status === 'approved' && button('release', r)}
+                    {canReleaseRequest && button('release', r)}
                     {actor === r.requester && r.status === 'released' && (
                       hasAssignedWork ? (
                         <>
@@ -199,9 +246,7 @@ function PettyCashRequestsTable({
                         button('receipts', r, 'Return unused cash', { returnOnly: true })
                       )
                     )}
-                    {head &&
-                      actor !== r.requester &&
-                      r.status === 'receipt_review' &&
+                    {canEndorseReceipts &&
                       (['endorse', 'return_receipts'] as PettyAction[]).map((a) => button(a, r))}
                     {canStandardSettle &&
                       button('settle', r, returned > 0 ? 'Confirm return & settle' : actionLabels.settle)}
@@ -214,7 +259,7 @@ function PettyCashRequestsTable({
                     {r.status === 'receipt_approved' &&
                       !canStandardSettle &&
                       !canHeadFallbackSettle &&
-                      (r.settlementBlocked || (accountant && (actor === r.requester || r.canSettle === false))) &&
+                      (r.settlementBlocked || (hasAccountingSettlementPerm && (actor === r.requester || r.canSettle === false))) &&
                       (() => {
                         const settleBlockers: ActionBlockerItem[] = [];
                         if (actor === r.requester) {
@@ -280,15 +325,16 @@ export function OfficePettyCash({
   focusRequestId?: string;
   allowRequest?: boolean;
 } = {}) {
-  const { userProfile } = useAuth();
+  const { userProfile, can } = useAuth();
   const office = userProfile?.org_id || '';
   const actor = userProfile?.id || '';
   return (
     <ScopedOfficeCash
-      key={`${office}:${actor}`}
+      key={`${office}:${actor}:${userProfile?.role || ''}:${userProfile?.custom_role_key || ''}`}
       office={office}
       actor={actor}
       role={userProfile?.role || ''}
+      can={can}
       focusRequestId={focusRequestId}
       allowRequest={allowRequest}
     />
@@ -299,12 +345,14 @@ function ScopedOfficeCash({
   office,
   actor,
   role,
+  can,
   focusRequestId,
   allowRequest,
 }: {
   office: string;
   actor: string;
   role: string;
+  can?: (permission: string) => boolean;
   focusRequestId?: string;
   allowRequest: boolean;
 }) {
@@ -329,8 +377,26 @@ function ScopedOfficeCash({
   });
   const active = useRef(true);
   const saving = useRef(false);
-  const accountant = role === 'accounting_staff';
-  const head = role === 'head';
+  const isAdmin = isAdminRole(role);
+  const hasPerm = useCallback(
+    (permission: string) => !isAdmin && typeof can === 'function' && can(permission),
+    [can, isAdmin],
+  );
+  const canReplenish =
+    !isAdmin &&
+    (snapshot?.canReplenish ??
+      (hasPerm('accounting.release_cash') || role === 'accounting_staff'));
+  const canViewFundDetails =
+    !isAdmin &&
+    Boolean(
+      snapshot?.canReplenish ||
+        snapshot?.canReleaseAny ||
+        hasPerm('accounting.release_cash') ||
+        role === 'accounting_staff',
+    );
+  const ceilingValue = snapshot?.ceiling ?? 30000;
+  const receiptLimitValue = snapshot?.receiptLimit ?? 5000;
+  const liquidationDaysValue = snapshot?.liquidationDueDays ?? 15;
 
   const reload = useCallback(async () => {
     try {
@@ -356,12 +422,14 @@ function ScopedOfficeCash({
     window.addEventListener('focus', update);
     document.addEventListener('visibilitychange', update);
     window.addEventListener('eflow:office-petty', update);
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, update);
     return () => {
       active.current = false;
       window.clearInterval(timer);
       window.removeEventListener('focus', update);
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('eflow:office-petty', update);
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, update);
     };
   }, [reload, office]);
 
@@ -389,7 +457,31 @@ function ScopedOfficeCash({
     saving.current = true;
     setBusy(true);
     setActionError('');
+    const targetRequest =
+      edit?.request ||
+      snapshot?.requests.find((item) => item.id === command.data.request);
+    const useWorkflowToken =
+      (command.action === 'approve' || command.action === 'reject') &&
+      Boolean(targetRequest?.workflowTokenId);
     try {
+      if (useWorkflowToken && targetRequest?.workflowTokenId) {
+        const remarks = String(command.data.reference || '').trim();
+        await advanceWorkflowToken(
+          targetRequest.workflowTokenId,
+          command.action === 'approve' ? 'approve' : 'reject',
+          remarks,
+        );
+        sessionStorage.removeItem(storageKey);
+        setPending(null);
+        setEdit(null);
+        toast(
+          formatCommandToast(command),
+          command.action === 'reject' ? 'warning' : 'success',
+        );
+        await reload();
+        window.dispatchEvent(new Event('eflow:office-petty'));
+        return;
+      }
       sessionStorage.setItem(storageKey, JSON.stringify(command));
       setPending(command);
       await commandOfficeCash(office, command);
@@ -404,12 +496,12 @@ function ScopedOfficeCash({
       window.dispatchEvent(new Event('eflow:office-petty'));
     } catch (reason) {
       const problem = reason as Error & { definite?: boolean };
-      if (problem.definite) {
+      if (useWorkflowToken || problem.definite) {
         setActionError(
           readableUiError(
             reason,
             'The cash action could not be saved. Check the request before continuing.',
-            'read',
+            useWorkflowToken ? 'write' : 'read',
           ),
         );
         sessionStorage.removeItem(storageKey);
@@ -442,11 +534,13 @@ function ScopedOfficeCash({
             <Banknote size={18} />
             Office Petty Cash
           </h2>
-          <p>₱30,000 starting fund · ₱5,000 per receipt. Available to your office’s projects and tasks.</p>
+          <p>
+            {peso.format(ceilingValue)} revolving petty cash fund · {peso.format(receiptLimitValue)} per receipt · {liquidationDaysValue}-day liquidation window. Available to your office’s projects and tasks.
+          </p>
         </div>
-        {(allowRequest || accountant) && (
+        {(allowRequest || canReplenish) && (
           <div className="opc-actions">
-            {allowRequest && (
+            {allowRequest && !isAdmin && (
               <button
                 type="button"
                 className="opc-primary"
@@ -457,7 +551,7 @@ function ScopedOfficeCash({
                 Request petty cash
               </button>
             )}
-            {accountant && (
+            {canReplenish && (
               <button
                 type="button"
                 disabled={!snapshot || !!error || busy || !!pending || snapshot.replenishable <= 0}
@@ -556,8 +650,10 @@ function ScopedOfficeCash({
               <PettyCashRequestsTable
                 requests={snapshot.requests}
                 actor={actor}
-                head={head}
-                accountant={accountant}
+                role={role}
+                isAdmin={isAdmin}
+                canReleaseAny={snapshot.canReleaseAny}
+                hasPerm={hasPerm}
                 disabled={!!error || busy || !!pending}
                 onStartAction={start}
                 onOpenReceiptError={(msg) => toast(msg, 'error')}
@@ -565,15 +661,15 @@ function ScopedOfficeCash({
             )}
           </section>
 
-          {accountant && (
+          {canViewFundDetails && (
             <details>
               <summary>Fund details</summary>
               <p>
-                Cash in fund: {peso.format(snapshot.cash)} · Available to replenish:{' '}
+                Revolving petty cash fund cap: {peso.format(ceilingValue)} · Cash in fund: {peso.format(snapshot.cash)} · Available to replenish:{' '}
                 {peso.format(snapshot.replenishable)}
               </p>
               <p>
-                Only the Accounting Officer can replenish settled expenses. Replenishment does not clear the history.
+                Authorized treasury officers can replenish settled expenses up to the office’s revolving petty cash fund cap. Replenishment does not clear the history.
               </p>
             </details>
           )}
@@ -617,6 +713,7 @@ function ScopedOfficeCash({
           key={`${edit.action}:${edit.request?.id || ''}:${edit.returnOnly ? 'return' : 'default'}`}
           action={edit.action}
           request={edit.request}
+          snapshot={snapshot}
           maximum={edit.action === 'replenish' ? snapshot?.replenishable || 0 : snapshot?.available || 0}
           busy={busy}
           pending={pending}
@@ -639,10 +736,15 @@ export function OfficePettyCashInlineRequests({
   onChanged?: () => void | Promise<void>;
   flush?: boolean;
 } = {}) {
-  const { userProfile } = useAuth();
+  const { userProfile, can } = useAuth();
   const office = userProfile?.org_id || officeId || '';
   const actor = userProfile?.id || '';
   const role = userProfile?.role || '';
+  const isAdmin = isAdminRole(role);
+  const hasPerm = useCallback(
+    (permission: string) => !isAdmin && typeof can === 'function' && can(permission),
+    [can, isAdmin],
+  );
   const requestsHeading = useId();
   const [snapshot, setSnapshot] = useState<OfficeCashSnapshot | null>(null);
   const [receiptError, setReceiptError] = useState('');
@@ -665,8 +767,6 @@ export function OfficePettyCashInlineRequests({
   });
   const active = useRef(true);
   const saving = useRef(false);
-  const accountant = role === 'accounting_staff';
-  const head = role === 'head';
 
   const reload = useCallback(async () => {
     if (!office) return;
@@ -690,11 +790,13 @@ export function OfficePettyCashInlineRequests({
     window.addEventListener('focus', update);
     document.addEventListener('visibilitychange', update);
     window.addEventListener('eflow:office-petty', update);
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, update);
     return () => {
       active.current = false;
       window.removeEventListener('focus', update);
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('eflow:office-petty', update);
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, update);
     };
   }, [reload, office]);
 
@@ -703,7 +805,32 @@ export function OfficePettyCashInlineRequests({
     saving.current = true;
     setBusy(true);
     setActionError('');
+    const targetRequest =
+      edit?.request ||
+      snapshot?.requests.find((item) => item.id === command.data.request);
+    const useWorkflowToken =
+      (command.action === 'approve' || command.action === 'reject') &&
+      Boolean(targetRequest?.workflowTokenId);
     try {
+      if (useWorkflowToken && targetRequest?.workflowTokenId) {
+        const remarks = String(command.data.reference || '').trim();
+        await advanceWorkflowToken(
+          targetRequest.workflowTokenId,
+          command.action === 'approve' ? 'approve' : 'reject',
+          remarks,
+        );
+        sessionStorage.removeItem(storageKey);
+        setPending(null);
+        setEdit(null);
+        toast(
+          formatCommandToast(command),
+          command.action === 'reject' ? 'warning' : 'success',
+        );
+        await reload();
+        window.dispatchEvent(new Event('eflow:office-petty'));
+        await onChanged?.();
+        return;
+      }
       sessionStorage.setItem(storageKey, JSON.stringify(command));
       setPending(command);
       await commandOfficeCash(office, command);
@@ -719,12 +846,12 @@ export function OfficePettyCashInlineRequests({
       await onChanged?.();
     } catch (reason) {
       const problem = reason as Error & { definite?: boolean };
-      if (problem.definite) {
+      if (useWorkflowToken || problem.definite) {
         setActionError(
           readableUiError(
             reason,
             'The cash action could not be saved. Check the request before continuing.',
-            'read',
+            useWorkflowToken ? 'write' : 'read',
           ),
         );
         sessionStorage.removeItem(storageKey);
@@ -757,8 +884,10 @@ export function OfficePettyCashInlineRequests({
           <PettyCashRequestsTable
             requests={activeRequests}
             actor={actor}
-            head={head}
-            accountant={accountant}
+            role={role}
+            isAdmin={isAdmin}
+            canReleaseAny={snapshot?.canReleaseAny}
+            hasPerm={hasPerm}
             disabled={busy || !!pending}
             onStartAction={(action, request, options) => {
               setActionError('');
@@ -776,6 +905,7 @@ export function OfficePettyCashInlineRequests({
           key={`${edit.action}:${edit.request?.id || ''}:${edit.returnOnly ? 'return' : 'default'}`}
           action={edit.action}
           request={edit.request}
+          snapshot={snapshot}
           maximum={edit.action === 'replenish' ? snapshot?.replenishable || 0 : snapshot?.available || 0}
           busy={busy}
           pending={pending}

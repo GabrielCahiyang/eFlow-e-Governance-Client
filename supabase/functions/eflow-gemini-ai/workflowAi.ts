@@ -41,14 +41,14 @@ const SUBROLE_META: Record<string, { label: string; description: string }> = {
 
 const ENTITY_CAPABILITIES: Record<string, EntityCapabilitySpec> = {
   petty_cash_request: {
-    label: "Project Cash Advance",
+    label: "Task Cash Request",
     allowAmountCheck: true,
     allowRejection: true,
-    allowedSubRoles: ["project_lead"],
+    allowedSubRoles: ["nearest_lead", "task_lead", "project_lead"],
     recommendedActionHook: "release_cash_and_post_ledger",
     allowedActionHooks: ["", "release_cash_and_post_ledger"],
-    defaultSubmissionLabel: "Cash Advance Submitted",
-    defaultApprovalLabel: "Ready for Cash Release",
+    defaultSubmissionLabel: "Cash Request Submitted",
+    defaultApprovalLabel: "Approved for Release",
     defaultRejectionLabel: "Request Rejected",
   },
   office_petty_cash: {
@@ -296,6 +296,14 @@ export async function runWorkflowAiBuild(
     : [];
 
   const currentGraphJson = JSON.stringify(payload.currentGraphSummary ?? {}).slice(0, 12_000);
+  const rawBudgetLock =
+    payload.budgetMonetaryLock && typeof payload.budgetMonetaryLock === "object"
+      ? (payload.budgetMonetaryLock as Record<string, unknown>)
+      : null;
+  const budgetMonetaryLocked = Boolean(rawBudgetLock?.locked);
+  const budgetFiscalYear = Number(rawBudgetLock?.fiscalYear || new Date().getFullYear());
+  const officePettyCashCap = Number(rawBudgetLock?.officePettyCashCap || 30000);
+  const isMonetaryFlow = ["petty_cash_request", "office_petty_cash", "project_funding"].includes(entityType);
 
   // 1. Load live DB role catalog & active staff counts via Service Role (never trust client spoofing!)
   const [customRolesRows, activeProfileRows] = await Promise.all([
@@ -501,6 +509,13 @@ export async function runWorkflowAiBuild(
       ? `\n\nPREVIOUS SPEC FAILED GRAPH VALIDATION. FIX ALL OF THESE ERRORS:\n${repairErrors.join("\n")}\n`
       : "";
 
+  const monetaryLockDirective =
+    isMonetaryFlow && budgetMonetaryLocked
+      ? `- RULE 6 OFFICE BUDGET MONETARY LOCK (ACTIVE FOR FY ${budgetFiscalYear}): The FY ${budgetFiscalYear} Office Budget is LOCKED. You MUST NOT add, delete, or change any condition_gateway or peso threshold amount/operator. Preserve any existing condition_gateway nodes from CURRENT CANVAS GRAPH verbatim (or omit gateways if none exist). If the user asks to add, delete, or alter a peso threshold while locked, return status="needs_clarification" with code="budget_monetary_lock" explaining that roles/stages/SLAs can still be edited, but money thresholds require unlocking the Office Budget first.\n`
+      : isMonetaryFlow && entityType === "office_petty_cash"
+        ? `- OFFICE PETTY CASH CAP: Every condition_gateway threshold MUST be > 0 and <= ₱${officePettyCashCap.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (the office's live revolving petty cash fund cap).\n`
+        : "";
+
   const systemPrompt = `You are eFlow's strict Approval Flow Architect for LEDIPO.
 Active Blueprint: "${blueprintName}"
 Active Entity Type: "${entityType}" (${caps.label})
@@ -519,7 +534,7 @@ ENTITY CAPABILITIES:
 - defaultSubmissionLabel: "${caps.defaultSubmissionLabel}"
 - defaultApprovalLabel: "${caps.defaultApprovalLabel}"
 - defaultRejectionLabel: "${caps.defaultRejectionLabel || "Request Rejected"}"
-${entityType === "project_funding" ? "- MANDATORY FINANCIAL RULE: Project Funding MUST include an independent Accounting Staff (accounting_staff) stage.\n" : ""}
+${entityType === "project_funding" ? "- MANDATORY FINANCIAL RULE: Project Funding MUST include an independent Accounting Staff (accounting_staff) stage.\n" : ""}${monetaryLockDirective}
 CURRENT CANVAS GRAPH:
 ${currentGraphJson}
 

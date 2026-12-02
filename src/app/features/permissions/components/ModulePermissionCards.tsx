@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Info, Link2, LockKeyhole } from "lucide-react";
+import { ChevronDown, ChevronRight, Link2, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import {
   ACTION_PERMISSION_KEYS,
@@ -327,10 +327,7 @@ export function ModuleRolePermissionCards({
                     className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-neutral-200 bg-white p-0.5"
                   >
                     {module.presets.map((preset) => {
-                      const presetDisabled =
-                        disabled ||
-                        moduleBusy ||
-                        Boolean(preset.requiresAccountingRole && baseRole !== "accounting_staff");
+                      const presetDisabled = disabled || moduleBusy;
                       const selected = activePreset === preset.id;
                       return (
                         <button
@@ -338,11 +335,6 @@ export function ModuleRolePermissionCards({
                           type="button"
                           aria-pressed={selected}
                           disabled={presetDisabled}
-                          title={
-                            preset.requiresAccountingRole && baseRole !== "accounting_staff"
-                              ? "Requires an Accounting Staff account type"
-                              : undefined
-                          }
                           onClick={() => {
                             if (!selected) onSelectPreset(module, preset.id);
                           }}
@@ -359,16 +351,6 @@ export function ModuleRolePermissionCards({
                   </div>
                 ) : null}
               </div>
-
-              {module.id === "accounting" && !isLocked && baseRole !== "accounting_staff" ? (
-                <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11.5px] text-amber-900">
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
-                  <span>
-                    Office Budget Ledgers can be enabled here. Treasury and journal actions require an{" "}
-                    <strong>Accounting Staff</strong> account type for segregation of duties.
-                  </span>
-                </div>
-              ) : null}
             </div>
 
             {isDetailsOpen ? (

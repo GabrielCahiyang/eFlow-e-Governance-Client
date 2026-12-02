@@ -2,9 +2,9 @@ import { useReviewedMutation } from "../../../shared/useReviewedMutation";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
 import { useToast } from "../../../components/ui/Toast";
 import { readableUiError } from "../../../shared/userFacingError";
-import { formatManilaDate } from "../../../shared/calendarDisplay";
+import { formatManilaDate, formatManilaDateTime } from "../../../shared/calendarDisplay";
 import type { ConfirmationOptions } from "../../../components/ui/useConfirmation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock3,
@@ -14,6 +14,11 @@ import {
   XCircle,
 } from "lucide-react";
 import type { DepartmentBudgetBundle, PettyCashRequest } from "../types";
+import type { WorkflowActiveEntityState } from "../../workflows/types";
+import {
+  fetchActiveEntityStates,
+  WORKFLOWS_CHANGED_EVENT,
+} from "../../workflows/services/workflowService";
 import {
   acknowledgePettyCashRelease,
   cancelContextualCashRequest,
@@ -42,6 +47,7 @@ export function CashRequestTimeline({
   workCompleted = false,
   completionSubmitted = false,
   bentoCard = false,
+  workflowStates: suppliedWorkflowStates,
 }: {
   data: DepartmentBudgetBundle;
   requests: PettyCashRequest[];
@@ -53,6 +59,7 @@ export function CashRequestTimeline({
   workCompleted?: boolean;
   completionSubmitted?: boolean;
   bentoCard?: boolean;
+  workflowStates?: Record<string, WorkflowActiveEntityState>;
 }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState("");
@@ -60,6 +67,50 @@ export function CashRequestTimeline({
   const latestRequests = useRef(requests);
   latestRequests.current = requests;
   const [liquidating, setLiquidating] = useState<PettyCashRequest>();
+  const [liveWorkflowStates, setLiveWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const activeWorkflowRequestKey = useMemo(
+    () =>
+      requests
+        .filter((item) =>
+          [
+            "pending",
+            "pending_leader_review",
+            "pending_department_approval",
+            "leader_changes_requested",
+            "department_changes_requested",
+          ].includes(item.status),
+        )
+        .map((item) => item.id)
+        .sort()
+        .join(","),
+    [requests],
+  );
+  useEffect(() => {
+    if (suppliedWorkflowStates) return;
+    const ids = activeWorkflowRequestKey ? activeWorkflowRequestKey.split(",") : [];
+    if (!ids.length) {
+      setLiveWorkflowStates({});
+      return;
+    }
+    let active = true;
+    const loadStates = () => {
+      void fetchActiveEntityStates("petty_cash_request", ids)
+        .then((states) => {
+          if (active) setLiveWorkflowStates(states);
+        })
+        .catch(() => {});
+    };
+    loadStates();
+    if (typeof window === "undefined") return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    };
+  }, [activeWorkflowRequestKey, suppliedWorkflowStates]);
+  const resolvedWorkflowStates = suppliedWorkflowStates ?? liveWorkflowStates;
   const lineById = useMemo(
     () => new Map(data.allocationLines.map((line) => [line.id, line])),
     [data.allocationLines],
@@ -231,9 +282,19 @@ export function CashRequestTimeline({
         const liquidationOverdue =
           isLiquidationCurrentlyOverdue(request) &&
           request.status !== "settled";
+        const wfState = resolvedWorkflowStates[request.id] ?? null;
         const workflow = getCashWorkflowProgress(request, {
           unacknowledgedRelease: Boolean(unacknowledged || hasUnacknowledgedRelease),
+          workflowState: wfState,
         });
+        const isPendingApprovalStatus = [
+          "pending",
+          "pending_leader_review",
+          "pending_department_approval",
+        ].includes(request.status);
+        const liveDueLabel = wfState?.dueAt
+          ? formatManilaDateTime(wfState.dueAt, "")
+          : "";
         return (
           <article
             key={request.id}
@@ -245,7 +306,26 @@ export function CashRequestTimeline({
                   <strong className="text-[13px] text-foreground">
                     FR-{String(request.requestNumber).padStart(5, "0")}
                   </strong>
-                  <StatusPill status={request.status} />
+                  {wfState?.nodeLabel && isPendingApprovalStatus ? (
+                    <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      {wfState.nodeLabel}
+                    </span>
+                  ) : (
+                    <StatusPill status={request.status} />
+                  )}
+                  {wfState?.targetRoleLabel && isPendingApprovalStatus && (
+                    <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                      {wfState.targetRoleLabel}
+                    </span>
+                  )}
+                  {wfState &&
+                    isPendingApprovalStatus &&
+                    wfState.approvalPolicy === "all_in_scope" &&
+                    wfState.approvalsRequired > 1 && (
+                      <span className="inline-flex items-center rounded-[5px] border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800">
+                        {wfState.approvalsRecorded} of {wfState.approvalsRequired} approved
+                      </span>
+                    )}
                 </div>
                 <div className="mt-1.5 text-[13px] font-medium text-foreground">
                   {request.purpose}
@@ -254,6 +334,9 @@ export function CashRequestTimeline({
                   {line && <span>{line.category} · {line.particular} · {line.fundSource}</span>}
                   {request.neededBy && (
                     <span>{line ? '· ' : ''}Needed by {formatManilaDate(request.neededBy, request.neededBy)}</span>
+                  )}
+                  {liveDueLabel && isPendingApprovalStatus && (
+                    <span>· Review due {liveDueLabel}</span>
                   )}
                 </div>
               </div>

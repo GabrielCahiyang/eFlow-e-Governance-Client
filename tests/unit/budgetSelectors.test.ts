@@ -235,4 +235,75 @@ describe("budget selectors", () => {
     expect(scoped.liquidations.map((item) => item.id)).toEqual(["liquidation-keep"]);
     expect(scoped.ledger.map((item) => item.id)).toEqual(["ledger-keep"]);
   });
+
+  it("buckets expense report rows by Asia/Manila month at 01:00 AM PHT on the 1st", () => {
+    const settled = request("settled", 1_000, 300.15);
+    settled.id = "request-pht-boundary";
+    settled.requestNumber = 12;
+    settled.returnedAmount = 699.85;
+    // 2026-09-01 01:00:00 PHT === 2026-08-31 17:00:00 UTC
+    settled.updatedAt = Date.parse("2026-09-01T01:00:00+08:00");
+    const rows = buildBudgetExpenseReportRows({
+      summary: null,
+      lines: [],
+      adjustments: [],
+      releases: [],
+      ledger: [],
+      commitments: [{ id: "commitment-1", fiscalBudgetId: "budget-1", proposalDraftId: "draft-1", title: "Boundary Project", amount: 1_000, status: "active", createdAt: 1 }],
+      allocations: [{ id: "allocation-1", commitmentId: "commitment-1", taskId: "task-1", amount: 1_000, status: "approved", reason: "Published", requestedBy: "head", requestedAt: 1 }],
+      allocationLines: [{ id: "line-1", allocationId: "allocation-1", expenseClass: "Supplies", category: "Paper", particular: "Bond paper", amount: 1_000, fundSource: "Office Budget", position: 0 }],
+      requests: [settled],
+      requestAttachments: [],
+      liquidations: [{
+        id: "liquidation-pht",
+        requestId: settled.id,
+        version: 1,
+        declaredSpent: 300.15,
+        returnedAmount: 699.85,
+        note: "Settled after midnight PHT",
+        status: "approved",
+        submittedBy: "member",
+        submittedAt: settled.updatedAt,
+        receipts: [],
+      }],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].monthKey).toBe("2026-09");
+    expect(rows[0].actualAmount).toBe(300.15);
+    expect(rows[0].returnedAmount).toBe(699.85);
+  });
+
+  it("avoids IEEE-754 floating-point drift across allocation, schedule, and distribution math", () => {
+    expect(getAllocationCashPosition(100, [
+      request("approved", 33.33),
+      request("settled", 66.67, 66.67),
+    ])).toEqual({
+      reserved: 33.33,
+      spent: 66.67,
+      remaining: 0,
+    });
+
+    expect(getBudgetScheduleTotals([
+      { id: "1", expenseClass: "Supplies", category: "Ink", particular: "Black", amount: 0.1, fundSource: "General", position: 0 },
+      { id: "2", expenseClass: "Supplies", category: "Ink", particular: "Cyan", amount: 0.2, fundSource: "General", position: 1 },
+    ])).toEqual([
+      {
+        expenseClass: "Supplies",
+        amount: 0.3,
+        categories: [{ category: "Ink", amount: 0.3 }],
+      },
+    ]);
+
+    expect(groupProposalBudgetLines([
+      { id: "1", expenseClass: "Supplies", category: "Paper", particular: "A4", quantity: 0.29, unitCost: 0.5, amount: 0.15, fundSource: "General", position: 0 },
+      { id: "2", expenseClass: "Supplies", category: "Paper", particular: "Legal", amount: 0.15, fundSource: "General", position: 1 },
+    ])[0].amount).toBe(0.3);
+
+    const distribution = getTaskBudgetDistribution(
+      0.3,
+      [request("approved", 0.1)],
+      [{ id: "sub-1", taskId: "task-1", subtaskId: "sub-1", amount: 0.2, status: "approved" } as WorkBudgetAllocation],
+    );
+    expect(distribution.distributable).toBe(0);
+  });
 });

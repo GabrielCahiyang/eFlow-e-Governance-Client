@@ -3,6 +3,7 @@ import { formatManilaDate, formatManilaDateTime } from '../../../shared/calendar
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, CalendarClock, CheckCircle2, Clock3, ReceiptText, Search, X } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
+import { isAdminRole } from "../../../shared/roles";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { useNotificationNavigationIntent } from "../../notifications";
 import type {
@@ -39,7 +40,7 @@ export function BudgetReleasesPanel({
   const { userProfile, can } = useAuth();
   const currentUserId = userProfile?.id || "";
   const canRelease =
-    userProfile?.role === "accounting_staff" &&
+    !isAdminRole(userProfile?.role) &&
     can("accounting.release_cash") &&
     !(data as DepartmentBudgetBundle & { error?: string }).error;
   const canOverride = canRelease;

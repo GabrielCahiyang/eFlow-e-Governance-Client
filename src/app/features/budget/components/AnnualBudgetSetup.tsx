@@ -1,14 +1,17 @@
 import { MoneyInput } from '../../../components/ui/MoneyInput';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
+import { exceedsCentavos } from '../../../shared/currency';
 import { FieldLengthHint } from '../../../components/ui/FieldLengthHint';
 import { INPUT_LIMITS, blockInvalidNumberKey, maxDigitsForNumber } from '../../../shared/inputLimits';
 import {budgetSettingsError,fiscalYearError} from '../validation/financialValidation';
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarClock,
+  GitBranch,
   LockKeyhole,
   ReceiptText,
+  RefreshCw,
   Save,
 } from "lucide-react";
 import {
@@ -17,7 +20,12 @@ import {
   DEFAULT_PER_RECEIPT_LIMIT,
   DEFAULT_UNDERUTILIZATION_THRESHOLD,
 } from "../constants";
-import type { BudgetSection, DepartmentBudgetBundle } from "../types";
+import type {
+  BudgetSection,
+  DepartmentBudgetBundle,
+  SyncedApprovalThresholdMap,
+  SyncedApprovalThresholdRule,
+} from "../types";
 import {
   lockDepartmentFiscalBudget,
 } from "../services/budgetService";
@@ -41,6 +49,165 @@ import {
   financialWriteFeedback,
   financialErrorMessage,
 } from "../financialReceipts";
+
+const SYNCED_APPROVAL_FLOWS: ReadonlyArray<{
+  key: string;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: "cash_advance_approval",
+    label: "Task Cash Request",
+    description: "Amount routing for project/task-funded cash requests.",
+  },
+  {
+    key: "office_petty_cash_flow",
+    label: "Office Petty Cash",
+    description: "Amount routing for office revolving petty cash requests.",
+  },
+  {
+    key: "project_funding_approval",
+    label: "Project Funding Approval",
+    description: "Amount routing for project budget funding approvals.",
+  },
+];
+
+const THRESHOLD_OP_SYMBOL: Record<SyncedApprovalThresholdRule["op"], string> = {
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+};
+
+const THRESHOLD_OP_WORD: Record<SyncedApprovalThresholdRule["op"], string> = {
+  gt: "Over",
+  gte: "At least",
+  lt: "Under",
+  lte: "At most",
+};
+
+function cloneThresholds(
+  map?: SyncedApprovalThresholdMap | null,
+): SyncedApprovalThresholdMap {
+  if (!map || typeof map !== "object") return {};
+  const out: SyncedApprovalThresholdMap = {};
+  for (const [key, rules] of Object.entries(map)) {
+    if (!Array.isArray(rules)) continue;
+    out[key] = rules.map((rule) => ({ ...rule }));
+  }
+  return out;
+}
+
+function resolvePettyCashCap(data: DepartmentBudgetBundle): number {
+  if (
+    typeof data.summary?.pettyCashLimit === "number" &&
+    Number.isFinite(data.summary.pettyCashLimit) &&
+    data.summary.pettyCashLimit > 0
+  ) {
+    return data.summary.pettyCashLimit;
+  }
+  if (
+    typeof data.pettyCashLimit === "number" &&
+    Number.isFinite(data.pettyCashLimit) &&
+    data.pettyCashLimit > 0
+  ) {
+    return data.pettyCashLimit;
+  }
+  if (
+    typeof data.summary?.dailyPettyCashReleaseLimit === "number" &&
+    Number.isFinite(data.summary.dailyPettyCashReleaseLimit)
+  ) {
+    return data.summary.dailyPettyCashReleaseLimit;
+  }
+  return DEFAULT_DAILY_PETTY_CASH_RELEASE_LIMIT;
+}
+
+function resolvePerReceiptLimit(data: DepartmentBudgetBundle): number {
+  if (
+    typeof data.summary?.perReceiptLimit === "number" &&
+    Number.isFinite(data.summary.perReceiptLimit)
+  ) {
+    return data.summary.perReceiptLimit;
+  }
+  if (
+    typeof data.perReceiptLimit === "number" &&
+    Number.isFinite(data.perReceiptLimit)
+  ) {
+    return data.perReceiptLimit;
+  }
+  return DEFAULT_PER_RECEIPT_LIMIT;
+}
+
+function resolveLiquidationDueDays(data: DepartmentBudgetBundle): number {
+  if (
+    typeof data.summary?.liquidationDueDays === "number" &&
+    Number.isFinite(data.summary.liquidationDueDays)
+  ) {
+    return data.summary.liquidationDueDays;
+  }
+  if (
+    typeof data.liquidationDueDays === "number" &&
+    Number.isFinite(data.liquidationDueDays)
+  ) {
+    return data.liquidationDueDays;
+  }
+  return DEFAULT_LIQUIDATION_DUE_DAYS;
+}
+
+function resolveAllowReceiptOverride(data: DepartmentBudgetBundle): boolean {
+  if (typeof data.summary?.allowReceiptLimitOverride === "boolean") {
+    return data.summary.allowReceiptLimitOverride;
+  }
+  if (typeof data.allowReceiptLimitOverride === "boolean") {
+    return data.allowReceiptLimitOverride;
+  }
+  return false;
+}
+
+function resolveApprovalThresholds(
+  data: DepartmentBudgetBundle,
+): SyncedApprovalThresholdMap {
+  return cloneThresholds(
+    data.summary?.approvalFlowThresholds ?? data.approvalFlowThresholds,
+  );
+}
+
+function validateApprovalFlowThresholds(
+  thresholds: SyncedApprovalThresholdMap,
+  pettyCap: number,
+): { firstError: string; byRuleKey: Record<string, string> } {
+  const byRuleKey: Record<string, string> = {};
+  let firstError = "";
+  const flowNames = new Map(SYNCED_APPROVAL_FLOWS.map((f) => [f.key, f.label]));
+
+  for (const [flowKey, rules] of Object.entries(thresholds)) {
+    if (!Array.isArray(rules)) continue;
+    const flowLabel = flowNames.get(flowKey) || flowKey.replace(/_/g, " ");
+    rules.forEach((rule, index) => {
+      const ruleId = `${flowKey}:${rule.nodeKey || index}`;
+      let err = "";
+      if (!Number.isFinite(rule.value) || rule.value <= 0) {
+        err = `${flowLabel} threshold must be greater than ₱0.00.`;
+      } else if (Math.abs(rule.value * 100 - Math.round(rule.value * 100)) >= 1e-6) {
+        err = `${flowLabel} threshold can have at most two decimal places.`;
+      } else if (
+        flowKey === "office_petty_cash_flow" &&
+        Number.isFinite(pettyCap) &&
+        pettyCap > 0 &&
+        exceedsCentavos(rule.value, pettyCap)
+      ) {
+        err = `Office Petty Cash threshold (${peso.format(rule.value)}) cannot exceed the Office Petty Cash Revolving Fund Cap (${peso.format(pettyCap)}).`;
+      }
+      if (err) {
+        byRuleKey[ruleId] = err;
+        if (!firstError) firstError = err;
+      }
+    });
+  }
+
+  return { firstError, byRuleKey };
+}
+
 export function AnnualBudgetSetup({
   orgId,
   fiscalYear,
@@ -58,18 +225,20 @@ export function AnnualBudgetSetup({
   const [sections, setSections] = useState<BudgetSection[]>(() => openingSections(data));
   const [editingLocked, setEditingLocked] = useState(false);
   const [adjustmentReason, setAdjustmentReason] = useState("");
-  const [pettyLimit, setPettyLimit] = useState(
-    DEFAULT_DAILY_PETTY_CASH_RELEASE_LIMIT,
-  );
-  const [requestLimit, setRequestLimit] = useState(DEFAULT_PER_RECEIPT_LIMIT);
+  const [pettyLimit, setPettyLimit] = useState(() => resolvePettyCashCap(data));
+  const [requestLimit, setRequestLimit] = useState(() => resolvePerReceiptLimit(data));
   const [liquidationDueDays, setLiquidationDueDays] = useState(
-    DEFAULT_LIQUIDATION_DUE_DAYS,
+    () => resolveLiquidationDueDays(data),
   );
-  const [allowReceiptOverride, setAllowReceiptOverride] = useState(false);
+  const [allowReceiptOverride, setAllowReceiptOverride] = useState(() =>
+    resolveAllowReceiptOverride(data),
+  );
   const [threshold, setThreshold] = useState(
-    DEFAULT_UNDERUTILIZATION_THRESHOLD,
+    () => data.summary?.underutilizationThreshold ?? DEFAULT_UNDERUTILIZATION_THRESHOLD,
   );
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(() => data.summary?.notes || "");
+  const [approvalFlowThresholds, setApprovalFlowThresholds] =
+    useState<SyncedApprovalThresholdMap>(() => resolveApprovalThresholds(data));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [saveError,setSaveError]=useState<(Error&{protection?:BudgetProtection})|null>(null);
@@ -83,6 +252,7 @@ export function AnnualBudgetSetup({
     allowReceiptOverride,
     threshold,
     notes,
+    approvalFlowThresholds,
   });
   const baseline = useRef(snapshot);
   const pending = useRef(false);
@@ -105,68 +275,181 @@ export function AnnualBudgetSetup({
       setAllowReceiptOverride(saved.allowReceiptOverride);
       setThreshold(saved.threshold);
       setNotes(saved.notes);
+      setApprovalFlowThresholds(cloneThresholds(saved.approvalFlowThresholds));
     },
   );
   const lockKey = `budget-lock:${orgId}:${fiscalYear}`;
   useEffect(() => {
     if (snapshot !== baseline.current) return;
-    if (!data.summary) return;
+    if (
+      !data.summary &&
+      !data.approvalFlowThresholds &&
+      data.pettyCashLimit === undefined &&
+      data.perReceiptLimit === undefined
+    ) {
+      return;
+    }
     const nextSections = openingSections(data);
-    expectedVersion.current=data.sectionsVersion||0;
+    const nextPettyLimit = resolvePettyCashCap(data);
+    const nextRequestLimit = resolvePerReceiptLimit(data);
+    const nextDueDays = resolveLiquidationDueDays(data);
+    const nextAllowOverride = resolveAllowReceiptOverride(data);
+    const nextThreshold =
+      data.summary?.underutilizationThreshold ?? DEFAULT_UNDERUTILIZATION_THRESHOLD;
+    const nextNotes = data.summary?.notes || "";
+    const nextApprovalThresholds = resolveApprovalThresholds(data);
+    expectedVersion.current = data.sectionsVersion || 0;
     baseline.current = JSON.stringify({
       sections: nextSections,
       adjustmentReason: "",
-      pettyLimit: data.summary.dailyPettyCashReleaseLimit,
-      requestLimit: data.summary.perReceiptLimit,
-      liquidationDueDays: data.summary.liquidationDueDays,
-      allowReceiptOverride: data.summary.allowReceiptLimitOverride,
-      threshold: data.summary.underutilizationThreshold,
-      notes: data.summary.notes || "",
+      pettyLimit: nextPettyLimit,
+      requestLimit: nextRequestLimit,
+      liquidationDueDays: nextDueDays,
+      allowReceiptOverride: nextAllowOverride,
+      threshold: nextThreshold,
+      notes: nextNotes,
+      approvalFlowThresholds: nextApprovalThresholds,
     });
     setBaselineVersion((version) => version + 1);
     setSections(nextSections);
     setAdjustmentReason("");
-    setPettyLimit(data.summary.dailyPettyCashReleaseLimit);
-    setRequestLimit(data.summary.perReceiptLimit);
-    setLiquidationDueDays(data.summary.liquidationDueDays);
-    setAllowReceiptOverride(data.summary.allowReceiptLimitOverride);
-    setThreshold(data.summary.underutilizationThreshold);
-    setNotes(data.summary.notes || "");
-  }, [data.lines, data.sections, data.summary,data.sectionsVersion]);
+    setPettyLimit(nextPettyLimit);
+    setRequestLimit(nextRequestLimit);
+    setLiquidationDueDays(nextDueDays);
+    setAllowReceiptOverride(nextAllowOverride);
+    setThreshold(nextThreshold);
+    setNotes(nextNotes);
+    setApprovalFlowThresholds(nextApprovalThresholds);
+  }, [
+    data.lines,
+    data.sections,
+    data.summary,
+    data.sectionsVersion,
+    data.approvalFlowThresholds,
+    data.pettyCashLimit,
+    data.perReceiptLimit,
+    data.liquidationDueDays,
+    data.allowReceiptLimitOverride,
+    data.budgetStatus,
+  ]);
   // An unavailable editor is not an empty budget. Never label retained local
   // draft state as the saved financial position while the section API is absent.
   const total = data.sectionsAvailable
     ? sectionTotal(sections)
     : data.summary?.approvedAmount ?? 0;
-  const locked = data.summary?.status === "locked";
+  const locked = data.summary?.status === "locked" || data.budgetStatus === "locked";
+  const closed = data.summary?.status === "closed" || data.budgetStatus === "closed";
   const hasProjects = data.readjustmentBlockedByProjects === true;
+  const syncAt =
+    data.summary?.lastWorkflowThresholdSyncAt ??
+    data.lastWorkflowThresholdSyncAt ??
+    null;
+  const syncByName =
+    data.summary?.lastWorkflowThresholdSyncByName ??
+    data.lastWorkflowThresholdSyncByName ??
+    null;
+  const syncSummary =
+    data.summary?.lastWorkflowThresholdSyncSummary ??
+    data.lastWorkflowThresholdSyncSummary ??
+    null;
+
+  const thresholdValidation = useMemo(
+    () =>
+      locked || closed
+        ? { firstError: "", byRuleKey: {} as Record<string, string> }
+        : validateApprovalFlowThresholds(approvalFlowThresholds, pettyLimit),
+    [approvalFlowThresholds, pettyLimit, locked, closed],
+  );
+
   const amountValidation = validateBudgetSectionsForLock(sections);
-  const validation = fiscalYearError(fiscalYear)||budgetSettingsError({dailyReleaseLimit:pettyLimit,perReceiptLimit:requestLimit,liquidationDueDays,threshold})||validateBudgetSections(sections)||releaseSchedulesYearError(sections,fiscalYear)||(locked&&data.releaseScheduleAvailable?lockedReleaseEditError(data.sections||[],sections):'')||(locked ? amountValidation : "");
+  const validation =
+    fiscalYearError(fiscalYear) ||
+    budgetSettingsError({
+      pettyCashLimit: pettyLimit,
+      dailyReleaseLimit: pettyLimit,
+      perReceiptLimit: requestLimit,
+      liquidationDueDays,
+      threshold,
+    }) ||
+    thresholdValidation.firstError ||
+    validateBudgetSections(sections) ||
+    releaseSchedulesYearError(sections, fiscalYear) ||
+    (locked && data.releaseScheduleAvailable
+      ? lockedReleaseEditError(data.sections || [], sections)
+      : "") ||
+    (locked ? amountValidation : "");
   const lockValidation = validation || amountValidation;
-  const closed = data.summary?.status === "closed";
-  const writable = Boolean(data.sectionsAvailable) && canEdit && !closed && (!locked || (editingLocked && !hasProjects));
+  const writable =
+    Boolean(data.sectionsAvailable) &&
+    canEdit &&
+    !closed &&
+    (!locked || (editingLocked && !hasProjects));
+  const monetaryControlsLocked = !canEdit || locked || closed || busy;
   const protection=locked&&editingLocked?budgetProtectionIssue(data.sections||[],sections):null;
   const versions=data.budgetVersions||[];
   const nextVersion=(versions[versions.length-1]?.version||1)+1;
   const startReadjustment = () => {
     const latest = openingSections(data);
     expectedVersion.current = data.sectionsVersion || 0;
-    baseline.current = JSON.stringify({ sections: latest, adjustmentReason: "", pettyLimit, requestLimit, liquidationDueDays, allowReceiptOverride, threshold, notes });
+    baseline.current = JSON.stringify({
+      sections: latest,
+      adjustmentReason: "",
+      pettyLimit,
+      requestLimit,
+      liquidationDueDays,
+      allowReceiptOverride,
+      threshold,
+      notes,
+      approvalFlowThresholds,
+    });
     setSections(latest);
     setAdjustmentReason("");
     setMessage("");
     setSaveError(null);
     setEditingLocked(true);
   };
-  const persistDraft = () =>
-    saveBudgetSections({
+  const updateThresholdRuleValue = (
+    flowKey: string,
+    ruleIndex: number,
+    nextValue: number,
+  ) => {
+    if (monetaryControlsLocked) return;
+    setApprovalFlowThresholds((current) => {
+      const existing = current[flowKey] ?? [];
+      return {
+        ...current,
+        [flowKey]: existing.map((rule, idx) =>
+          idx === ruleIndex ? { ...rule, value: nextValue } : rule,
+        ),
+      };
+    });
+  };
+  const persistDraft = () => {
+    const effectivePettyCap = locked ? resolvePettyCashCap(data) : pettyLimit;
+    const effectiveReceiptCap = locked ? resolvePerReceiptLimit(data) : requestLimit;
+    const effectiveDueDays = locked ? resolveLiquidationDueDays(data) : liquidationDueDays;
+    const effectiveAllowOverride = locked
+      ? resolveAllowReceiptOverride(data)
+      : allowReceiptOverride;
+    const hasSyncedThresholds = Object.keys(approvalFlowThresholds).length > 0;
+    return saveBudgetSections({
       orgId,
       fiscalYear,
       sections,
       expectedVersion: expectedVersion.current,
       reason: adjustmentReason,
-      settings: { dailyReleaseLimit: pettyLimit, perReceiptLimit: requestLimit, liquidationDueDays, allowReceiptOverride, threshold, notes },
+      settings: {
+        pettyCashLimit: effectivePettyCap,
+        dailyReleaseLimit: effectivePettyCap,
+        perReceiptLimit: effectiveReceiptCap,
+        liquidationDueDays: effectiveDueDays,
+        allowReceiptOverride: effectiveAllowOverride,
+        threshold,
+        notes,
+        ...(!locked && hasSyncedThresholds ? { approvalFlowThresholds } : {}),
+      },
     });
+  };
   const save = async () => {
     if (pending.current || !writable || validation || protection || !data.sectionsAvailable || (locked && !adjustmentReason.trim()))
       return;
@@ -178,7 +461,17 @@ export function AnnualBudgetSetup({
     try {
       if (locked && !(await confirmation.confirm({ title: "Record account adjustment?", description: `FY ${fiscalYear}: ${peso.format(data.summary?.approvedAmount || 0)} → ${peso.format(total)}. ${adjustmentReason}. Previous accounts stay in the audit history; funded rows cannot be erased.`, actionLabel: "Record adjustment" }))) return;
       await persistDraft();
-      baseline.current = JSON.stringify({ sections, adjustmentReason: "", pettyLimit, requestLimit, liquidationDueDays, allowReceiptOverride, threshold, notes });
+      baseline.current = JSON.stringify({
+        sections,
+        adjustmentReason: "",
+        pettyLimit,
+        requestLimit,
+        liquidationDueDays,
+        allowReceiptOverride,
+        threshold,
+        notes,
+        approvalFlowThresholds,
+      });
       setAdjustmentReason("");
       setEditingLocked(false);
       draft.markClean();
@@ -223,7 +516,7 @@ export function AnnualBudgetSetup({
       if (
         !(await confirmation.confirm({
           title: "Lock annual Office budget?",
-          description: `FY ${fiscalYear} · ${peso.format(total)}. Locking records the original appropriation, the amount authorized for this year. Future changes are recorded as adjustments. Daily release limit ${peso.format(pettyLimit)}; liquidation due after ${liquidationDueDays} days.`,
+          description: `FY ${fiscalYear} · ${peso.format(total)}. Locking records the original appropriation and freezes monetary limits & approval flow thresholds for this year. Office Petty Cash Revolving Fund Cap ${peso.format(pettyLimit)}; single-receipt limit ${peso.format(requestLimit)}; liquidation due after ${liquidationDueDays} days.`,
           actionLabel: "Save and lock",
         }))
       )
@@ -265,6 +558,25 @@ export function AnnualBudgetSetup({
       setBusy(false);
     }
   };
+
+  const renderedFlows = useMemo(() => {
+    const knownKeys = new Set(SYNCED_APPROVAL_FLOWS.map((f) => f.key));
+    const extras = Object.keys(approvalFlowThresholds)
+      .filter((key) => !knownKeys.has(key))
+      .map((key) => ({
+        key,
+        label: key.replace(/_/g, " "),
+        description: "Synced approval flow amount rule.",
+      }));
+    return [...SYNCED_APPROVAL_FLOWS, ...extras];
+  }, [approvalFlowThresholds]);
+
+  const livePettyCapDisplay = peso.format(Number.isFinite(pettyLimit) ? pettyLimit : 0);
+  const liveReceiptLimitDisplay = peso.format(Number.isFinite(requestLimit) ? requestLimit : 0);
+  const liveDueDaysDisplay = Number.isFinite(liquidationDueDays)
+    ? liquidationDueDays
+    : DEFAULT_LIQUIDATION_DUE_DAYS;
+
   return (
     <div className="space-y-4">
       {confirmation.dialog}
@@ -276,6 +588,31 @@ export function AnnualBudgetSetup({
         >
           Refresh annual budget status before another write
         </button>
+      )}
+      {!locked && !closed && syncAt && (
+        <div
+          role="status"
+          aria-label="Approval flow threshold sync notice"
+          className="flex items-start gap-2.5 rounded-[10px] border border-sky-200 bg-sky-50/80 px-4 py-3 text-[12px] text-sky-950"
+        >
+          <RefreshCw size={15} className="mt-0.5 shrink-0 text-sky-700" aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <strong className="font-semibold text-sky-950">
+                Money thresholds updated in Approval Flows
+              </strong>
+              <span className="text-[11px] text-sky-800">
+                Updated by {syncByName || "Admin"} · {formatManilaDateTime(syncAt, "—")}
+              </span>
+            </div>
+            {syncSummary && (
+              <p className="text-[12px] leading-relaxed text-sky-900">{syncSummary}</p>
+            )}
+            <p className="text-[11.5px] text-sky-800">
+              Review these synced thresholds below before locking the FY {fiscalYear} annual budget.
+            </p>
+          </div>
+        </div>
       )}
       <section className="rounded-[10px] border border-border bg-card p-5 shadow-[0_4px_6px_-4px_rgba(0,0,0,0.10)]">
         <div className="eflow-budget-annual-summary">
@@ -351,39 +688,56 @@ export function AnnualBudgetSetup({
         </div>
       </section>
       <section className="rounded-[10px] border border-border bg-card p-5">
-        <div className="flex items-start gap-3">
-          <div className="rounded-[8px] bg-primary/10 p-2 text-primary">
-            <CalendarClock size={16} />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="rounded-[8px] bg-primary/10 p-2 text-primary">
+              <CalendarClock size={16} />
+            </div>
+            <div>
+              <h3 className="text-[14px] font-semibold text-foreground">
+                Cash release and receipt rules
+              </h3>
+              <p className="mt-0.5 max-w-3xl text-[12px] leading-relaxed text-muted-foreground">
+                Configure your office’s revolving petty cash pot, single-receipt
+                cap, receipt deadline, and year-end spending target. Active
+                policy: <strong className="font-medium text-foreground">{livePettyCapDisplay}</strong>{" "}
+                revolving petty cash cap (refilled manually by Accounting) ·{" "}
+                <strong className="font-medium text-foreground">{liveReceiptLimitDisplay}</strong>{" "}
+                per receipt{allowReceiptOverride ? " (written override allowed)" : ""} ·{" "}
+                <strong className="font-medium text-foreground">{liveDueDaysDisplay}-day</strong>{" "}
+                liquidation window.
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-[14px] font-semibold text-foreground">
-              Cash release and receipt rules
-            </h3>
-            <p className="mt-0.5 max-w-3xl text-[12px] leading-relaxed text-muted-foreground">
-              Set the cash release limits, receipt submission deadline, and
-              year-end spending goal for task-funded requests. Office petty cash
-              uses a separate ₱30,000 fund with a ₱5,000 limit per receipt.
-            </p>
-          </div>
+          {locked && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              <LockKeyhole size={12} className="text-primary" aria-hidden="true" />
+              Frozen while FY {fiscalYear} Office Budget is locked
+            </span>
+          )}
         </div>
         <div className="mt-4 grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
           <NumberField
             money
             max={INPUT_LIMITS.MONEY_MAX_BUDGET}
-            label="Daily cash release limit (₱)"
-            hint="Max cash released per day across task requests."
+            label="Office Petty Cash Revolving Fund Cap (₱)"
+            hint="Total revolving petty cash pot for this office (not a daily limit). Only refills when Accounting manually clicks Replenish."
             value={pettyLimit}
             onChange={setPettyLimit}
-            disabled={!canEdit || locked}
+            disabled={monetaryControlsLocked}
           />
           <NumberField
             money
             max={INPUT_LIMITS.MONEY_MAX_BUDGET}
             label="Single-receipt review limit (₱)"
-            hint="Receipts above this amount need a written reason."
+            hint={
+              allowReceiptOverride
+                ? "Receipts above this amount require a written override reason."
+                : "Maximum amount allowed per single receipt (override disabled)."
+            }
             value={requestLimit}
             onChange={setRequestLimit}
-            disabled={!canEdit || locked}
+            disabled={monetaryControlsLocked}
           />
           <NumberField
             isDays
@@ -392,7 +746,7 @@ export function AnnualBudgetSetup({
             hint="Days after receiving cash to turn in receipts and change."
             value={liquidationDueDays}
             onChange={setLiquidationDueDays}
-            disabled={!canEdit || locked}
+            disabled={monetaryControlsLocked}
           />
           <NumberField
             max={INPUT_LIMITS.PERCENT_MAX}
@@ -406,7 +760,7 @@ export function AnnualBudgetSetup({
         <label className="mt-4 flex items-start gap-3 rounded-[14px] border border-border bg-muted/50 p-3">
           <input
             type="checkbox"
-            disabled={!canEdit || locked}
+            disabled={monetaryControlsLocked}
             checked={allowReceiptOverride}
             onChange={(event) => setAllowReceiptOverride(event.target.checked)}
             className="mt-0.5"
@@ -417,11 +771,118 @@ export function AnnualBudgetSetup({
               Allow receipts above the single-receipt limit with a written reason
             </span>
             <span className="mt-0.5 block text-[12px] text-secondary-foreground">
-              When turned on, staff can submit a receipt above this limit if
-              they explain why. Both reviewers will see the reason.
+              When turned on, staff can submit a receipt above{" "}
+              <span className="font-medium tabular-nums">{liveReceiptLimitDisplay}</span> if
+              they explain why. Reviewers will see the override reason.
             </span>
           </span>
         </label>
+
+        {/* Rule 6 Synced Approval Flow Money Thresholds */}
+        <div
+          className="mt-4 rounded-[12px] border border-border bg-muted/25 p-4"
+          aria-label="Approval flow money thresholds"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GitBranch size={14} className="text-primary" aria-hidden="true" />
+              <h4 className="text-[12.5px] font-semibold text-foreground">
+                Approval flow money thresholds
+              </h4>
+            </div>
+            {locked ? (
+              <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <LockKeyhole size={11} className="text-primary" aria-hidden="true" />
+                Frozen while FY {fiscalYear} Office Budget is locked
+              </span>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                Synced bi-directionally with Approval Flows while draft
+              </span>
+            )}
+          </div>
+          <div className="mt-3 divide-y divide-border/70 rounded-[8px] border border-border bg-card">
+            {renderedFlows.map((flow) => {
+              const rules = approvalFlowThresholds[flow.key] ?? [];
+              const isPettyCashFlow = flow.key === "office_petty_cash_flow";
+              return (
+                <div
+                  key={flow.key}
+                  className="flex flex-col gap-2.5 px-3.5 py-3 sm:flex-row sm:items-start sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-foreground">
+                      {flow.label}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {flow.description}
+                    </p>
+                  </div>
+                  {rules.length === 0 ? (
+                    <span className="inline-flex w-fit shrink-0 items-center rounded-md border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                      Direct routing (no ₱ split)
+                    </span>
+                  ) : (
+                    <div className="flex flex-col gap-2 sm:min-w-[260px]">
+                      {rules.map((rule, ruleIndex) => {
+                        const ruleId = `${flow.key}:${rule.nodeKey || ruleIndex}`;
+                        const opSymbol = THRESHOLD_OP_SYMBOL[rule.op] || "≥";
+                        const opWord = THRESHOLD_OP_WORD[rule.op] || "At least";
+                        const ruleError = thresholdValidation.byRuleKey[ruleId] || "";
+                        return (
+                          <label
+                            key={ruleId}
+                            className="flex flex-col gap-1"
+                          >
+                            <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+                              <span>
+                                {flow.label} · {opWord} ({opSymbol} ₱)
+                              </span>
+                              {rule.label && (
+                                <span className="truncate text-[10.5px] font-normal text-muted-foreground/80">
+                                  {rule.label}
+                                </span>
+                              )}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex h-9 min-w-[2rem] items-center justify-center rounded-lg border border-border bg-muted/60 px-2 text-[12px] font-semibold text-foreground">
+                                {opSymbol}
+                              </span>
+                              <MoneyInput
+                                aria-label={`${flow.label} threshold (${opSymbol} ₱)`}
+                                min={0.01}
+                                max={INPUT_LIMITS.MONEY_MAX_BUDGET}
+                                availableMax={
+                                  isPettyCashFlow && !locked && Number.isFinite(pettyLimit) && pettyLimit > 0
+                                    ? pettyLimit
+                                    : undefined
+                                }
+                                showCeilingHint
+                                externalError={!locked ? ruleError || undefined : undefined}
+                                step="0.01"
+                                disabled={monetaryControlsLocked}
+                                value={Number.isNaN(rule.value) ? "" : rule.value}
+                                onValueChange={(raw) =>
+                                  updateThresholdRuleValue(
+                                    flow.key,
+                                    ruleIndex,
+                                    raw === "" ? NaN : Number(raw),
+                                  )
+                                }
+                                className="h-9 w-full rounded-lg border border-neutral-200 px-3 text-[12px] tabular-nums disabled:bg-neutral-50"
+                              />
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         <label className="mt-4 block">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] font-medium text-neutral-700">
@@ -430,7 +891,7 @@ export function AnnualBudgetSetup({
             <FieldLengthHint length={notes.length} max={INPUT_LIMITS.REASON} />
           </div>
           <textarea
-            disabled={!canEdit || locked}
+            disabled={monetaryControlsLocked}
             maxLength={INPUT_LIMITS.REASON}
             value={notes}
             onChange={(event) => setNotes(event.target.value)}

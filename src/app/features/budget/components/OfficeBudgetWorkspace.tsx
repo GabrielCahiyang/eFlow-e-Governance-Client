@@ -7,6 +7,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
+import { isAdminRole } from "../../../shared/roles";
 import { useTasks } from "../../../hooks/useFirebaseData";
 import { useDepartmentBudget } from "../hooks/useDepartmentBudget";
 import { getBudgetUtilizationSignal } from "../selectors/budgetSelectors";
@@ -43,6 +44,7 @@ import { OfficePettyCash } from '../../office-petty-cash';
 import { readBudgetView as tabFromUrl, type BudgetView as Tab } from '../budgetViews';
 
 import { requestNavigation } from "../../../shared/navigationGuard";
+import { sumByCentavos } from "../../../shared/currency";
 export { OfficeBudgetTabSkeleton } from "./OfficeBudgetTabSkeleton";
 type BudgetOwner = { budget: ReturnType<typeof useDepartmentBudget>; journal: ReturnType<typeof useGeneralJournal> };
 type OfficeBudgetProps = { fiscalYear?: number; embedded?: boolean; dataOwner?: BudgetOwner };
@@ -51,7 +53,7 @@ type BudgetContentProps = BudgetOwner & { focusRequestId?: string; orgId: string
 export function OfficeBudgetWorkspace(props: OfficeBudgetProps = {}) {
   const { userProfile } = useAuth();
   const orgId = userProfile?.org_id || userProfile?.departmentId || '';
-  return <OfficeBudgetRoute key={`${userProfile?.id}:${userProfile?.role}:${orgId}`} {...props} orgId={orgId} actorId={userProfile?.id} />;
+  return <OfficeBudgetRoute key={`${userProfile?.id}:${userProfile?.role}:${userProfile?.custom_role_key || ''}:${orgId}`} {...props} orgId={orgId} actorId={userProfile?.id} />;
 }
 
 function OfficeBudgetRoute({ fiscalYear: suppliedYear, embedded = false, dataOwner, orgId, actorId }: OfficeBudgetProps & { orgId: string; actorId?: string }) {
@@ -128,13 +130,26 @@ function StandaloneOfficeBudgetContent(props: Omit<BudgetContentProps, keyof Bud
 }
 
 function OfficeBudgetContent({ orgId, fiscalYear, embedded, tab, setTab, setFiscalYear, budget, journal, focusRequestId }: BudgetContentProps) {
-  const { userProfile } = useAuth();
+  const { userProfile, can } = useAuth();
   const { tasks } = useTasks();
-  const canPrepare = userProfile?.role === 'head';
+  const isAdmin = isAdminRole(userProfile?.role);
+  const hasPerm = (permission: string) =>
+    !isAdmin && typeof can === "function" && can(permission);
+  const canPrepare = !isAdmin && (budget.canAdjustBudget ?? userProfile?.role === "head");
+  const canManageAccountMappings =
+    !isAdmin &&
+    (canPrepare ||
+      hasPerm("accounting.post_journal") ||
+      hasPerm("accounting.release_cash") ||
+      hasPerm("accounting.settle_liquidation") ||
+      hasPerm("navigation.accounting_journal") ||
+      userProfile?.role === "accounting_staff");
   const pendingCount =
     budget.allocations.filter((item) => item.status === "pending").length +
-    budget.requests.filter(
-      (item) => item.status === "pending_department_approval",
+    budget.requests.filter((item) =>
+      ["pending", "pending_leader_review", "pending_department_approval"].includes(
+        item.status,
+      ),
     ).length +
     budget.liquidations.filter(
       (item) => item.status === "pending_department_settlement",
@@ -148,7 +163,11 @@ function OfficeBudgetContent({ orgId, fiscalYear, embedded, tab, setTab, setFisc
     ? getBudgetUtilizationSignal(budget.summary)
     : { utilization: 0, isQ4: false, underTarget: false };
   const { utilization, underTarget } = utilizationSignal;
-  const groupedViews = canPrepare || embedded;
+  const groupedViews =
+    canPrepare ||
+    canManageAccountMappings ||
+    hasPerm("navigation.department_budgets") ||
+    embedded;
   const budgetStatus = budget.summary?.status;
   const statusLabel = budgetStatus ? budgetStatus[0].toUpperCase() + budgetStatus.slice(1) : budget.error ? 'Unavailable' : 'Not configured';
   if (!orgId)
@@ -278,16 +297,15 @@ function OfficeBudgetContent({ orgId, fiscalYear, embedded, tab, setTab, setFisc
                       approvedBudget={budget.summary?.approvedAmount}
                       availableBudget={budget.summary?.availableAmount}
                       settledExpenses={budget.summary?.spentAmount}
-                      returnedCash={budget.requests.reduce(
-                        (sum, request) =>
-                          sum +
-                          (request.status === "settled"
+                      returnedCash={sumByCentavos(
+                        budget.requests,
+                        (request) =>
+                          request.status === "settled"
                             ? request.returnedAmount || 0
-                            : 0),
-                        0,
+                            : 0,
                       )}
                     />
-                    {["head", "accounting_staff"].includes(userProfile?.role || "") && (
+                    {canManageAccountMappings && (
                       <BudgetAccountMappings data={budget} onChanged={budget.refresh} />
                     )}
                   </div>

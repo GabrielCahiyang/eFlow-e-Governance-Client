@@ -1,4 +1,5 @@
 import { getCoreSidebarContent } from "../../components/Layout/coreWorkflowNavigation";
+import { isAdminRole } from "../../shared/roles";
 import { getRoleNavigation } from "./roleNavigation";
 import { settingsContent, sidebarContentByRole } from "./sidebarRoles";
 import type { SidebarContent } from "./sidebarTypes";
@@ -10,6 +11,7 @@ export function getSidebarContent(
   role: string,
   section: string,
 ): SidebarContent {
+  const isAdmin = isAdminRole(role);
   if (section === 'personal_work') return {title:'My Work',sections:[{title:'Work',items:['Assigned work','Leading','Subtasks','History'].map((label,i)=>({label,isActive:i===0}))}]};
   if (section === 'dashboard') return {title:'Workspace Overview',sections:[{title:'Workspace',items:[{label:'Workspace Overview',isActive:true}]}]};
   if (section === "inbox")
@@ -23,7 +25,7 @@ export function getSidebarContent(
       ],
     };
   if (section === "settings") return settingsContent;
-  if (role !== "admin" && section === "budget")
+  if (!isAdmin && section === "budget")
     return {
       title: "Office Budget",
       sections: [
@@ -33,7 +35,7 @@ export function getSidebarContent(
         },
       ],
     };
-  if (role !== "admin" && section === "team")
+  if (!isAdmin && section === "team")
     return {
       title: "Analytics",
       sections: [
@@ -46,9 +48,9 @@ export function getSidebarContent(
         },
       ],
     };
-  if (role !== 'admin' && section === 'intelligence') return {title:'Analytics',sections:[{title:'Insights',items:[{label:'Analytics',isActive:true}]}]};
+  if (!isAdmin && section === 'intelligence') return {title:'Analytics',sections:[{title:'Insights',items:[{label:'Analytics',isActive:true}]}]};
 
-  if (role === "admin" && section === "users")
+  if (isAdmin && section === "users")
     return {
       title: "User Management",
       sections: [
@@ -65,7 +67,7 @@ export function getSidebarContent(
         },
       ],
     };
-  if (role === "accounting_staff" && section === "accounting_releases")
+  if (!isAdmin && section === "accounting_releases")
     return {
       title: "Voucher & Cash Releases",
       sections: [
@@ -84,7 +86,7 @@ export function getSidebarContent(
   const roleMap = sidebarContentByRole[role];
   if (roleMap?.[section]) return roleMap[section];
 
-  if (role !== "admin" && isAdministrativeNavigationSection(section)) {
+  if (!isAdmin && isAdministrativeNavigationSection(section)) {
     const administrativeContent = sidebarContentByRole.admin?.[section];
     if (administrativeContent) return administrativeContent;
   }

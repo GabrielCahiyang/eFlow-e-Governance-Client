@@ -8,6 +8,7 @@ import { mapTaskCashPools } from "./workCashAssignmentService";
 import {liquidationInputError} from '../validation/financialValidation';
 import { assertActionActor } from '../../../shared/actionActor';
 import { registerAuthCacheReset } from '../../../shared/authCacheReset';
+import { toCentavos } from '../../../shared/currency';
 import { isCommandId } from '../../../shared/pendingActionStore';
 
 const throwIf = (error: { message: string; code?: string } | null) => { if (error) throw Object.assign(new Error(error.message), { code: error.code }); };
@@ -526,7 +527,7 @@ export async function findSavedLiquidation(input: LiquidationAttempt) {
     .maybeSingle();
   throwIf(error);
   if (!data) return undefined;
-  if (!isCommandId(data.id) || Number(data.declared_spent) !== input.spent || data.note !== input.note.trim() ||
+  if (!isCommandId(data.id) || toCentavos(Number(data.declared_spent)) !== toCentavos(input.spent) || data.note !== input.note.trim() ||
       (input.refundReceiptNumber?.trim() && (data.refund_receipt_number !== input.refundReceiptNumber.trim() || data.refund_date !== input.refundDate))) {
     throw new Error('The saved liquidation does not match this receipt package.');
   }

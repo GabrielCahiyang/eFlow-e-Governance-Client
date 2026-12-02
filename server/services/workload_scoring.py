@@ -36,21 +36,23 @@ OPEN_PROJECT_PLANNING_STATUSES = {
 CLOSED_STATUSES = {"completed", "cancelled", "archived"}
 
 DEFAULT_WORKLOAD_THRESHOLDS: dict[str, Any] = {
-    "heavy_points": 8.0,
-    "overload_points": 12.0,
+    "heavy_points": 70.0,
+    "overload_points": 100.0,
     "max_active_project_leads": 3,
-    "max_active_task_leads": 5,
+    "max_active_task_leads": 10,
     "max_overdue_items": 3,
     "due_soon_business_days": 3,
-    "weight_active_project_lead": 3.0,
-    "weight_planning_project_lead": 1.5,
-    "weight_task_lead": 2.0,
-    "weight_task_contributor": 1.0,
-    "weight_subtask_lead": 1.0,
-    "weight_subtask_contributor": 0.5,
-    "weight_pending_review": 0.5,
-    "weight_overdue_penalty": 1.5,
-    "weight_due_soon_penalty": 0.5,
+    "weight_active_project_lead": 40.0,
+    "weight_planning_project_lead": 20.0,
+    "weight_project_member": 3.0,
+    "weight_task_lead": 5.0,
+    "weight_task_contributor": 2.0,
+    "weight_subtask_lead": 3.0,
+    "weight_subtask_contributor": 1.0,
+    "weight_pending_review": 3.0,
+    "weight_overdue_penalty": 6.0,
+    "weight_due_soon_penalty": 3.0,
+    "require_override_reason": True,
 }
 
 
@@ -105,11 +107,17 @@ def load_office_thresholds(supabase_admin: Any, org_id: str | None) -> dict[str,
         if isinstance(chosen, dict):
             for key in DEFAULT_WORKLOAD_THRESHOLDS:
                 if chosen.get(key) is not None:
-                    merged[key] = (
-                        int(chosen[key])
-                        if key.startswith(("max_", "due_soon_"))
-                        else float(chosen[key])
-                    )
+                    raw = chosen[key]
+                    if key == "require_override_reason":
+                        merged[key] = (
+                            raw
+                            if isinstance(raw, bool)
+                            else str(raw).strip().lower() not in {"false", "0", "no", ""}
+                        )
+                    elif key.startswith(("max_", "due_soon_")):
+                        merged[key] = int(raw)
+                    else:
+                        merged[key] = float(raw)
     except Exception:
         return merged
     return merged
@@ -172,27 +180,37 @@ def compute_member_workload(
     now_manila: datetime | None = None,
     planned_task_leads: int = 0,
     planned_task_contributors: int = 0,
+    project_memberships: int = 0,
 ) -> dict[str, Any]:
     """Compute live workload points, tier, caps, and overload triggers for one user."""
-    cfg = thresholds or DEFAULT_WORKLOAD_THRESHOLDS
+    cfg = {**DEFAULT_WORKLOAD_THRESHOLDS, **(thresholds or {})}
     today = (now_manila or datetime.now(MANILA)).astimezone(MANILA).date()
     due_soon_cutoff = add_business_days(today, int(cfg["due_soon_business_days"]))
 
     active_projects_led = 0
     planning_projects_led = 0
+    inferred_project_memberships = 0
     led_project_ids: set[str] = set()
     for project in projects or []:
-        if str(project.get("project_lead_id") or "") != str(user_id):
-            continue
         status = str(project.get("status") or "").lower()
-        if status in OPEN_PROJECT_ACTIVE_STATUSES:
-            active_projects_led += 1
+        if status not in (OPEN_PROJECT_ACTIVE_STATUSES | OPEN_PROJECT_PLANNING_STATUSES):
+            continue
+        if str(project.get("project_lead_id") or "") == str(user_id):
+            if status in OPEN_PROJECT_ACTIVE_STATUSES:
+                active_projects_led += 1
+            else:
+                planning_projects_led += 1
             if project.get("id"):
                 led_project_ids.add(str(project["id"]))
-        elif status in OPEN_PROJECT_PLANNING_STATUSES:
-            planning_projects_led += 1
-            if project.get("id"):
-                led_project_ids.add(str(project["id"]))
+        else:
+            member_ids = [
+                str(m)
+                for m in (project.get("member_ids") or project.get("team_member_ids") or [])
+            ]
+            if str(user_id) in member_ids:
+                inferred_project_memberships += 1
+
+    total_project_memberships = max(0, int(project_memberships)) + inferred_project_memberships
 
     tasks_led = 0
     tasks_contributing = 0
@@ -269,6 +287,7 @@ def compute_member_workload(
     points_tenths = (
         active_projects_led * _to_tenths(cfg["weight_active_project_lead"])
         + planning_projects_led * _to_tenths(cfg["weight_planning_project_lead"])
+        + total_project_memberships * _to_tenths(cfg["weight_project_member"])
         + effective_task_leads * _to_tenths(cfg["weight_task_lead"])
         + effective_task_contributors * _to_tenths(cfg["weight_task_contributor"])
         + subtasks_led * _to_tenths(cfg["weight_subtask_lead"])
@@ -292,9 +311,14 @@ def compute_member_workload(
 
     if reasons:
         tier = "overloaded"
-    elif points_tenths >= heavy_tenths:
+    elif (
+        points_tenths >= heavy_tenths
+        or active_projects_led >= max(1, int(cfg["max_active_project_leads"]) - 1)
+        or effective_task_leads >= max(1, int(cfg["max_active_task_leads"]) - 1)
+        or overdue_count >= 1
+    ):
         tier = "heavy"
-    elif points_tenths >= _to_tenths(3.0):
+    elif points_tenths > 0:
         tier = "balanced"
     else:
         tier = "available"
@@ -303,6 +327,7 @@ def compute_member_workload(
         "activeTasks": len(active_task_ids) + max(0, int(planned_task_leads)) + max(0, int(planned_task_contributors)),
         "activeProjectsLed": active_projects_led,
         "planningProjectsLed": planning_projects_led,
+        "projectMemberships": total_project_memberships,
         "tasksLed": effective_task_leads,
         "tasksContributing": effective_task_contributors,
         "subtasksLed": subtasks_led,

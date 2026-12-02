@@ -124,4 +124,126 @@ describe("annual section availability", () => {
     expect(screen.getByRole("button", { name: "Add account" })).toBeTruthy();
     expect(screen.getByText(/Add your first account/)).toBeTruthy();
   });
+
+  it("shows Rule 6 sync notice banner in Manila time, relabels revolving fund cap, validates petty cash threshold cap, and saves thresholds bi-directionally while unlocked", async () => {
+    vi.mocked(saveBudgetSections).mockResolvedValue("budget-draft");
+    const draftBundle: DepartmentBudgetBundle = {
+      ...empty,
+      sectionsAvailable: true,
+      sectionsVersion: 2,
+      sections: [{ id: "supplies", name: "Supplies", amount: 50000, heldAmount: 0, position: 0 }],
+      summary: {
+        id: "budget-draft",
+        orgId: "office",
+        fiscalYear: 2026,
+        status: "draft",
+        approvedAmount: 50000,
+        committedAmount: 0,
+        spentAmount: 0,
+        availableAmount: 50000,
+        commitmentRemaining: 0,
+        dailyPettyCashReleaseLimit: 25000,
+        pettyCashLimit: 25000,
+        perReceiptLimit: 4000,
+        liquidationDueDays: 10,
+        allowReceiptLimitOverride: true,
+        releasedToday: 0,
+        scheduledToday: 0,
+        dailyReleaseRemaining: 25000,
+        pettyCashRequestLimit: 4000,
+        pettyCashReserved: 0,
+        pettyCashSpent: 0,
+        pettyCashAvailable: 25000,
+        underutilizationThreshold: 80,
+        approvalFlowThresholds: {
+          cash_advance_approval: [],
+          office_petty_cash_flow: [
+            { nodeKey: "opc-split", label: "Amount ₱10,000 or more?", field: "amount", op: "gte", value: 10000 },
+          ],
+          project_funding_approval: [
+            { nodeKey: "pf-split", label: "Amount ₱100,000 or more?", field: "amount", op: "gte", value: 100000 },
+          ],
+        },
+        lastWorkflowThresholdSyncAt: "2026-12-02T05:30:00Z",
+        lastWorkflowThresholdSyncByName: "System Admin",
+        lastWorkflowThresholdSyncSummary: "Office Petty Cash thresholds updated: ≥ ₱10,000.00",
+      },
+    };
+
+    render(
+      <AnnualBudgetSetup
+        orgId="office"
+        fiscalYear={2026}
+        data={draftBundle}
+        canEdit
+        onChanged={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    // Sync Notice Banner shows actor, Manila time (05:30Z -> 01:30 PM PHT), and summary
+    const syncBanner = screen.getByRole("status", { name: "Approval flow threshold sync notice" });
+    expect(syncBanner.textContent).toContain("System Admin");
+    expect(syncBanner.textContent).toContain("12/02/2026, 01:30 PM");
+    expect(syncBanner.textContent).toContain("Office Petty Cash thresholds updated: ≥ ₱10,000.00");
+
+    // Relabeled Revolving Fund Cap (not daily release limit) and no hardcoded ₱30,000 / ₱5,000 copy
+    const capInput = screen.getByLabelText("Office Petty Cash Revolving Fund Cap (₱)") as HTMLInputElement;
+    expect(capInput.value).toBe("25,000");
+    expect(screen.queryByText(/separate ₱30,000 fund/i)).toBeNull();
+    expect(screen.getByText(/Direct routing \(no ₱ split\)/)).toBeTruthy();
+
+    // Entering an Office Petty Cash threshold exceeding the ₱25,000 revolving cap blocks save
+    const opcThreshold = screen.getByLabelText("Office Petty Cash threshold (≥ ₱)") as HTMLInputElement;
+    fireEvent.change(opcThreshold, { target: { value: "30000" } });
+    const saveDraftBtn = screen.getByRole<HTMLButtonElement>("button", { name: "Save draft" });
+    expect(saveDraftBtn.disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("cannot exceed the Office Petty Cash Revolving Fund Cap");
+
+    // Correcting threshold within cap enables Save draft and sends synced payload
+    fireEvent.change(opcThreshold, { target: { value: "12000" } });
+    await waitFor(() => expect(saveDraftBtn.disabled).toBe(false));
+    fireEvent.click(saveDraftBtn);
+    await waitFor(() => expect(saveBudgetSections).toHaveBeenCalledOnce());
+    expect(vi.mocked(saveBudgetSections).mock.calls[0][0].settings).toMatchObject({
+      pettyCashLimit: 25000,
+      dailyReleaseLimit: 25000,
+      perReceiptLimit: 4000,
+      liquidationDueDays: 10,
+      allowReceiptOverride: true,
+      approvalFlowThresholds: expect.objectContaining({
+        office_petty_cash_flow: [expect.objectContaining({ nodeKey: "opc-split", value: 12000 })],
+      }),
+    });
+  });
+
+  it("keeps monetary limits and approval flow thresholds strictly read-only with lock badges when locked", () => {
+    const lockedWithThresholds: DepartmentBudgetBundle = {
+      ...saved,
+      sectionsAvailable: true,
+      sections: [{ id: "supplies", name: "Supplies", amount: 123456.78, heldAmount: 0, position: 0 }],
+      summary: {
+        ...saved.summary!,
+        pettyCashLimit: 40000,
+        approvalFlowThresholds: {
+          cash_advance_approval: [],
+          office_petty_cash_flow: [
+            { nodeKey: "opc-split", label: "Amount ₱15,000 or more?", field: "amount", op: "gte", value: 15000 },
+          ],
+          project_funding_approval: [],
+        },
+        lastWorkflowThresholdSyncAt: "2026-12-02T05:30:00Z",
+        lastWorkflowThresholdSyncByName: "System Admin",
+      },
+    };
+
+    render(<AnnualBudgetSetup orgId="office" fiscalYear={2026} data={lockedWithThresholds} canEdit onChanged={vi.fn()} />);
+
+    // Sync Notice Banner is hidden when locked
+    expect(screen.queryByRole("status", { name: "Approval flow threshold sync notice" })).toBeNull();
+    expect(screen.getAllByText(/Frozen while FY 2026 Office Budget is locked/).length).toBeGreaterThanOrEqual(2);
+    expect((screen.getByLabelText("Office Petty Cash Revolving Fund Cap (₱)") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Single-receipt review limit (₱)") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Days to submit receipts") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Office Petty Cash threshold (≥ ₱)") as HTMLInputElement).disabled).toBe(true);
+  });
 });

@@ -47,6 +47,23 @@ describe("double-entry journal invariants", () => {
       { accountCode: "50299990", debit: .2, credit: 0 },
       { accountCode: "10102020", debit: 0, credit: .3 },
     ])).toBe(true);
+    expect(getJournalTotals([
+      entry([{ debit: 0.1, credit: 0 }, { debit: 0.2, credit: 0 }, { debit: 0, credit: 0.3 }]),
+    ])).toEqual({ debit: 0.3, credit: 0.3, delta: 0 });
+  });
+
+  it("enforces exact 0-centavo tolerance and rejects a ₱0.01 imbalance", () => {
+    expect(isBalancedJournalLines([
+      { accountCode: "50299990", debit: 100.01, credit: 0 },
+      { accountCode: "10102020", debit: 0, credit: 100.0 },
+    ])).toBe(false);
+    expect(isBalancedJournalLines([
+      { accountCode: "50299990", debit: 100.01, credit: 0 },
+      { accountCode: "10102020", debit: 0, credit: 100.0 },
+    ], 0.05)).toBe(false);
+    expect(getJournalTotals([
+      entry([{ debit: 100.01, credit: 0 }, { debit: 0, credit: 100.0 }]),
+    ])).toEqual({ debit: 100.01, credit: 100, delta: 0.01 });
   });
 
   it.each([NaN, Infinity, -Infinity, -.01, .001])("rejects invalid money %s", amount => {

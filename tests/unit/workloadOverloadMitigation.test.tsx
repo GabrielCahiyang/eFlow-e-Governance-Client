@@ -303,11 +303,24 @@ describe('WorkloadMaintenance — Admin threshold & weight validation', () => {
         return Promise.resolve({
           data: {
             ...bundle,
-            globalDefault: { ...DEFAULT_WORKLOAD_THRESHOLDS, heavyPoints: 9.0, overloadPoints: 14.0 },
-            effective: { ...DEFAULT_WORKLOAD_THRESHOLDS, heavyPoints: 9.0, overloadPoints: 14.0 },
+            globalDefault: {
+              ...DEFAULT_WORKLOAD_THRESHOLDS,
+              heavyPoints: 9.0,
+              overloadPoints: 14.0,
+              weightProjectMember: 4.5,
+            },
+            effective: {
+              ...DEFAULT_WORKLOAD_THRESHOLDS,
+              heavyPoints: 9.0,
+              overloadPoints: 14.0,
+              weightProjectMember: 4.5,
+            },
           },
           error: null,
         });
+      }
+      if (fnName === 'reset_workload_threshold_settings') {
+        return Promise.resolve({ data: bundle, error: null });
       }
       return Promise.resolve({ data: null, error: null });
     });
@@ -325,6 +338,8 @@ describe('WorkloadMaintenance — Admin threshold & weight validation', () => {
 
     const heavyInput = await screen.findByLabelText(/Heavy \(Near Capacity\) threshold/i);
     const overloadInput = screen.getByLabelText(/Overloaded threshold/i);
+    const projectMemberInput = screen.getByLabelText(/Project Member Weight/i) as HTMLInputElement;
+    expect(projectMemberInput.value).toBe('3');
 
     // Invalid cross-field: overload <= heavy
     fireEvent.change(heavyInput, { target: { value: '12' } });
@@ -336,9 +351,10 @@ describe('WorkloadMaintenance — Admin threshold & weight validation', () => {
     ).toBeInTheDocument();
     expect(rpcMock).not.toHaveBeenCalledWith('save_workload_threshold_settings', expect.anything());
 
-    // Valid values
+    // Valid values including Project Member Weight
     fireEvent.change(heavyInput, { target: { value: '9' } });
     fireEvent.change(overloadInput, { target: { value: '14' } });
+    fireEvent.change(projectMemberInput, { target: { value: '4.5' } });
     fireEvent.click(screen.getByRole('button', { name: /Save thresholds/i }));
 
     await waitFor(() => {
@@ -349,9 +365,18 @@ describe('WorkloadMaintenance — Admin threshold & weight validation', () => {
             orgId: null,
             heavyPoints: 9,
             overloadPoints: 14,
+            weightProjectMember: 4.5,
           }),
         }),
       );
+    });
+
+    // Reset to factory defaults restores Project Member Weight to 3
+    fireEvent.click(screen.getByRole('button', { name: /Reset to factory defaults/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Reset defaults/i }));
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('reset_workload_threshold_settings', { p_org_id: null });
+      expect((screen.getByLabelText(/Project Member Weight/i) as HTMLInputElement).value).toBe('3');
     });
   });
 });

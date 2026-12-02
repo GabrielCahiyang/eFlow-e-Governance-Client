@@ -55,7 +55,7 @@ import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { useToast } from "../../../components/ui/Toast";
 import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { formatManilaDateTime } from "../../../shared/calendarDisplay";
-import { formatPeso } from "../../../shared/currency";
+import { formatPeso, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { useNavigationBlocker } from "../../../shared/navigationGuard";
 import { readableUiError } from "../../../shared/userFacingError";
@@ -73,14 +73,18 @@ import {
   WORKFLOW_SLA_MAX_HOURS,
   WORKFLOW_SLA_MIN_HOURS,
   autoLayoutWorkflowNodes,
+  formatConditionBranchLabel,
   formatSlaCompact,
   getTopologicalFlowOrder,
   getValidReturnTargets,
   insertNodeOnEdge,
+  normalizeConditionOp,
   removeNodeWithBridge,
   resolveStaffForNode,
+  serializeMonetarySignature,
   simulateWorkflowRoute,
   validateWorkflowGraph,
+  type MonetaryConditionOp,
 } from "../engine/graphValidator";
 import {
   analyzeWorkflowHealth,
@@ -93,6 +97,7 @@ import {
   deleteWorkflowBlueprint,
   discardDraftWorkflowVersion,
   duplicateWorkflowBlueprint,
+  fetchBudgetMonetaryLockStatus,
   fetchWorkflowBlueprints,
   fetchWorkflowPublishLock,
   fetchWorkflowStaffAndOffices,
@@ -109,10 +114,12 @@ import {
   WORKFLOW_PROJECT_SUBROLES,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
+  isMonetaryWorkflowEntityType,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type WorkflowApprovalPolicy,
   type WorkflowBlueprint,
+  type WorkflowBudgetMonetaryLockStatus,
   type WorkflowEdgeRecord,
   type WorkflowEdgeType,
   type WorkflowLayoutDirection,
@@ -163,10 +170,14 @@ function defaultEdgeLabel(edgeType: WorkflowEdgeType, sourceType?: WorkflowNodeT
   return "Approve";
 }
 
-function getConditionAmount(node: WorkflowNodeRecord): { amount: number; op: "gte" | "lt" } {
-  const rawVal = Number(node.configJson?.value);
-  const amount = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 50000;
-  const op = node.configJson?.op === "lt" ? "lt" : "gte";
+function getConditionAmount(node: WorkflowNodeRecord): {
+  amount: number | null;
+  op: MonetaryConditionOp;
+} {
+  const raw = node.configJson?.value;
+  const parsed = raw === "" || raw === null || raw === undefined ? Number.NaN : Number(raw);
+  const amount = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const op = normalizeConditionOp(node.configJson?.op);
   return { amount, op };
 }
 
@@ -247,15 +258,16 @@ export function WorkflowFlowBuilder() {
     Record<string, { width: number; height: number }>
   >({});
 
-  // Inspector SLA draft & validation tooltip
+  // Inspector SLA & Amount Check threshold drafts
   const [slaRaw, setSlaRaw] = useState("");
   const [slaTip, setSlaTip] = useState<string | null>(null);
   const slaInputRef = useRef<HTMLInputElement | null>(null);
   const slaTipTimerRef = useRef<number | null>(null);
+  const [condAmountRaw, setCondAmountRaw] = useState("");
 
   // Route simulator state (LEDIPO-only)
   const [simOpen, setSimOpen] = useState(false);
-  const [simAmountRaw, setSimAmountRaw] = useState("65000");
+  const [simAmountRaw, setSimAmountRaw] = useState("10000");
   const [simRequesterRole, setSimRequesterRole] = useState("");
 
   // Inline "+ New role" modal
@@ -282,6 +294,16 @@ export function WorkflowFlowBuilder() {
   const [publishLockChecking, setPublishLockChecking] = useState(false);
   const [publishLockExpanded, setPublishLockExpanded] = useState(false);
 
+  // Rule 6: Office Budget Monetary Lock & Published Baseline Signature
+  const [monetaryLockStatus, setMonetaryLockStatus] =
+    useState<WorkflowBudgetMonetaryLockStatus | null>(null);
+  const [monetaryLockChecking, setMonetaryLockChecking] = useState(false);
+  const [publishedBaseline, setPublishedBaseline] = useState<{
+    versionId: string;
+    nodes: WorkflowNodeRecord[];
+    edges: WorkflowEdgeRecord[];
+  } | null>(null);
+
   const isDraft = versionMeta?.status === "draft";
   const publishBlockedByActiveWork = Boolean(publishLock && !publishLock.canPublish);
 
@@ -295,6 +317,19 @@ export function WorkflowFlowBuilder() {
       return null;
     } finally {
       setPublishLockChecking(false);
+    }
+  }, []);
+
+  const refreshMonetaryLockStatus = useCallback(async () => {
+    setMonetaryLockChecking(true);
+    try {
+      const status = await fetchBudgetMonetaryLockStatus();
+      setMonetaryLockStatus(status);
+      return status;
+    } catch {
+      return null;
+    } finally {
+      setMonetaryLockChecking(false);
     }
   }, []);
 
@@ -375,6 +410,13 @@ export function WorkflowFlowBuilder() {
       setUndoStack([]);
       setRedoStack([]);
       setDirty(false);
+      if (graph.version.status === "published") {
+        setPublishedBaseline({
+          versionId: graph.version.id,
+          nodes: graph.nodes,
+          edges: graph.edges,
+        });
+      }
       scheduleFitView(0);
     },
     [scheduleFitView],
@@ -384,14 +426,16 @@ export function WorkflowFlowBuilder() {
     async (preferBlueprintId?: string, preferVersionId?: string) => {
       setLoading(true);
       try {
-        const [bps, directory, lockStatus] = await Promise.all([
+        const [bps, directory, lockStatus, monetaryLock] = await Promise.all([
           fetchWorkflowBlueprints(),
           fetchWorkflowStaffAndOffices(),
           fetchWorkflowPublishLock().catch(() => null),
+          fetchBudgetMonetaryLockStatus().catch(() => null),
         ]);
         setBlueprints(bps);
         setStaff(directory.staff);
         if (lockStatus) setPublishLock(lockStatus);
+        if (monetaryLock) setMonetaryLockStatus(monetaryLock);
 
         const targetBp =
           bps.find((item) => item.id === (preferBlueprintId || selectedBlueprintId)) || bps[0];
@@ -401,6 +445,7 @@ export function WorkflowFlowBuilder() {
           setVersionMeta(null);
           setNodes([]);
           setEdges([]);
+          setPublishedBaseline(null);
           setDirty(false);
           return;
         }
@@ -502,10 +547,34 @@ export function WorkflowFlowBuilder() {
     [nodes],
   );
 
+  const isMonetaryFlow = isMonetaryWorkflowEntityType(selectedBlueprint?.entityType);
+  const monetaryLocked = Boolean(isMonetaryFlow && monetaryLockStatus?.locked);
+  const liveOfficePettyCashCap =
+    monetaryLockStatus?.officePettyCashCap && monetaryLockStatus.officePettyCashCap > 0
+      ? monetaryLockStatus.officePettyCashCap
+      : 30000;
+  const livePerReceiptLimit =
+    monetaryLockStatus?.perReceiptLimit && monetaryLockStatus.perReceiptLimit > 0
+      ? monetaryLockStatus.perReceiptLimit
+      : 5000;
+  const lockedOfficeNames = useMemo(() => {
+    if (!monetaryLockStatus?.lockedBudgets?.length) return "";
+    return Array.from(
+      new Set(monetaryLockStatus.lockedBudgets.map((b) => b.orgName).filter(Boolean)),
+    ).join(", ");
+  }, [monetaryLockStatus]);
+  const monetaryLockTooltip = monetaryLocked
+    ? `FY ${monetaryLockStatus?.fiscalYear ?? new Date().getFullYear()} Office Budget is locked${
+        lockedOfficeNames ? ` (${lockedOfficeNames})` : ""
+      }. Unlock the Office Budget to add, edit, or delete ₱ amount thresholds.`
+    : undefined;
+
   const canAddStageType = useCallback(
     (nodeType: WorkflowNodeType): boolean => {
       if (nodeType === "role_step") return true;
-      if (nodeType === "condition_gateway") return entityCapabilities.allowAmountCheck;
+      if (nodeType === "condition_gateway") {
+        return entityCapabilities.allowAmountCheck && !monetaryLocked;
+      }
       if (nodeType === "terminal_approved") return approvedTerminalCount === 0;
       if (nodeType === "terminal_rejected") {
         return entityCapabilities.allowRejection && rejectedTerminalCount === 0;
@@ -515,6 +584,7 @@ export function WorkflowFlowBuilder() {
     [
       entityCapabilities.allowAmountCheck,
       entityCapabilities.allowRejection,
+      monetaryLocked,
       approvedTerminalCount,
       rejectedTerminalCount,
     ],
@@ -530,6 +600,67 @@ export function WorkflowFlowBuilder() {
     [selectedBlueprint],
   );
 
+  // Load the blueprint's published version graph so Rule 6 & AI Gate 13 always compare against the true published baseline
+  useEffect(() => {
+    const pubId = publishedVersion?.id;
+    if (!pubId) {
+      setPublishedBaseline(null);
+      return;
+    }
+    if (publishedBaseline?.versionId === pubId) return;
+    let cancelled = false;
+    void fetchWorkflowVersionGraph(pubId)
+      .then((graph) => {
+        if (!cancelled) {
+          setPublishedBaseline({
+            versionId: graph.version.id,
+            nodes: graph.nodes,
+            edges: graph.edges,
+          });
+        }
+      })
+      .catch(() => {
+        // Keep graceful fallback to current nodes if baseline fetch fails transiently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publishedVersion?.id, publishedBaseline?.versionId]);
+
+  const publishedMonetarySignature = useMemo(
+    () =>
+      publishedBaseline
+        ? serializeMonetarySignature(publishedBaseline.nodes, publishedBaseline.edges)
+        : undefined,
+    [publishedBaseline],
+  );
+
+  const aiBudgetMonetaryLock = useMemo(
+    () =>
+      monetaryLockStatus
+        ? {
+            locked: monetaryLocked,
+            fiscalYear: monetaryLockStatus.fiscalYear,
+            officePettyCashCap: liveOfficePettyCashCap,
+            perReceiptLimit: livePerReceiptLimit,
+            lockedOfficeNames: monetaryLockStatus.lockedBudgets
+              .map((b) => b.orgName)
+              .filter(Boolean),
+            baselineNodes: publishedBaseline?.nodes ?? nodes,
+            baselineEdges: publishedBaseline?.edges ?? edges,
+          }
+        : undefined,
+    [
+      monetaryLockStatus,
+      monetaryLocked,
+      liveOfficePettyCashCap,
+      livePerReceiptLimit,
+      publishedBaseline,
+      nodes,
+      edges,
+    ],
+  );
+
   const selectedNode = useMemo(
     () => nodes.find((node) => node.id === selectedNodeId) || null,
     [nodes, selectedNodeId],
@@ -540,11 +671,31 @@ export function WorkflowFlowBuilder() {
     [edges, selectedEdgeId],
   );
 
-  // Keep SLA text draft in sync whenever selection changes
+  // Keep SLA and Amount Check text drafts in sync whenever selection or undo/redo changes
+  const prevCondNodeIdRef = useRef<string | null>(null);
   useEffect(() => {
     setSlaRaw(selectedNode?.slaHours != null ? String(selectedNode.slaHours) : "");
     setSlaTip(null);
   }, [selectedNode?.id, selectedNode?.slaHours]);
+
+  useEffect(() => {
+    const curId = selectedNode?.id ?? null;
+    const nodeSwitched = prevCondNodeIdRef.current !== curId;
+    prevCondNodeIdRef.current = curId;
+    if (selectedNode?.nodeType === "condition_gateway") {
+      const cond = getConditionAmount(selectedNode);
+      setCondAmountRaw((prev) => {
+        if (nodeSwitched) return cond.amount !== null ? String(cond.amount) : "";
+        if (cond.amount === null) {
+          return prev === "0" || prev === "0." || prev === "0.0" || prev === "0.00" ? prev : "";
+        }
+        if (prev !== "" && Number(prev) === cond.amount) return prev;
+        return String(cond.amount);
+      });
+    } else {
+      setCondAmountRaw("");
+    }
+  }, [selectedNode?.id, selectedNode?.nodeType, selectedNode?.configJson]);
 
   const validation = useMemo(
     () =>
@@ -555,8 +706,29 @@ export function WorkflowFlowBuilder() {
         roleLabelMap,
         [],
         selectedBlueprint?.entityType,
+        {
+          budgetMonetaryLock: monetaryLockStatus
+            ? {
+                locked: monetaryLocked,
+                fiscalYear: monetaryLockStatus.fiscalYear,
+                officePettyCashCap: liveOfficePettyCashCap,
+                publishedMonetarySignature,
+              }
+            : undefined,
+          officePettyCashCap: liveOfficePettyCashCap,
+        },
       ),
-    [nodes, edges, staff, roleLabelMap, selectedBlueprint?.entityType],
+    [
+      nodes,
+      edges,
+      staff,
+      roleLabelMap,
+      selectedBlueprint?.entityType,
+      monetaryLockStatus,
+      monetaryLocked,
+      liveOfficePettyCashCap,
+      publishedMonetarySignature,
+    ],
   );
 
   const healthReport = useMemo(
@@ -622,6 +794,10 @@ export function WorkflowFlowBuilder() {
   const buildNewNode = useCallback(
     (nodeType: WorkflowNodeType, positionX = 220, positionY = 80): WorkflowNodeRecord => {
       const defaultRole = assignableRoles[0]?.key || "head";
+      const defaultGatewayAmount =
+        selectedBlueprint?.entityType === "office_petty_cash"
+          ? Math.min(livePerReceiptLimit, liveOfficePettyCashCap)
+          : livePerReceiptLimit;
       return {
         id: crypto.randomUUID(),
         versionId: selectedVersionId,
@@ -630,7 +806,7 @@ export function WorkflowFlowBuilder() {
           nodeType === "role_step"
             ? "New Approval Stage"
             : nodeType === "condition_gateway"
-              ? "Amount ≥ ₱50,000.00"
+              ? `Amount ≥ ${formatPeso(defaultGatewayAmount)}`
               : nodeType === "terminal_rejected"
                 ? "Rejected"
                 : "Final Approval",
@@ -645,13 +821,19 @@ export function WorkflowFlowBuilder() {
         slaHours: nodeType === "role_step" ? 24 : null,
         configJson:
           nodeType === "condition_gateway"
-            ? { field: "amount", op: "gte", value: 50000 }
+            ? { field: "amount", op: "gte", value: defaultGatewayAmount }
             : {},
         positionX,
         positionY,
       };
     },
-    [assignableRoles, selectedVersionId],
+    [
+      assignableRoles,
+      selectedVersionId,
+      selectedBlueprint?.entityType,
+      livePerReceiptLimit,
+      liveOfficePettyCashCap,
+    ],
   );
 
   // Undo & Redo handlers
@@ -682,6 +864,10 @@ export function WorkflowFlowBuilder() {
   const handleInsertOnEdge = useCallback(
     (edgeId: string, nodeType: WorkflowNodeType) => {
       if (!isDraft) return;
+      if (nodeType === "condition_gateway" && monetaryLocked) {
+        toast(monetaryLockTooltip || "Office Budget is locked — ₱ thresholds cannot be added.", "info");
+        return;
+      }
       const newNode = buildNewNode(nodeType);
       const spliced = insertNodeOnEdge(nodes, edges, edgeId, newNode);
       const arranged = autoLayoutWorkflowNodes(spliced.nodes, spliced.edges, direction);
@@ -690,12 +876,27 @@ export function WorkflowFlowBuilder() {
       setSelectedEdgeId(null);
       scheduleFitView(220);
     },
-    [isDraft, buildNewNode, nodes, edges, direction, commitGraph, scheduleFitView],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      toast,
+      buildNewNode,
+      nodes,
+      edges,
+      direction,
+      commitGraph,
+      scheduleFitView,
+    ],
   );
 
   const handleInsertAfterNode = useCallback(
     (sourceNodeId: string, nodeType: WorkflowNodeType = "role_step") => {
       if (!isDraft) return;
+      if (nodeType === "condition_gateway" && monetaryLocked) {
+        toast(monetaryLockTooltip || "Office Budget is locked — ₱ thresholds cannot be added.", "info");
+        return;
+      }
       const primaryForward = edges.find(
         (e) =>
           e.sourceNodeId === sourceNodeId &&
@@ -734,13 +935,30 @@ export function WorkflowFlowBuilder() {
       setSelectedEdgeId(null);
       scheduleFitView(220);
     },
-    [isDraft, edges, handleInsertOnEdge, nodes, buildNewNode, direction, selectedVersionId, commitGraph, scheduleFitView],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      toast,
+      edges,
+      handleInsertOnEdge,
+      nodes,
+      buildNewNode,
+      direction,
+      selectedVersionId,
+      commitGraph,
+      scheduleFitView,
+    ],
   );
 
   const handleAddStageFromDock = useCallback(
     (nodeType: WorkflowNodeType) => {
       if (!isDraft) return;
       setAddMenuOpen(false);
+      if (nodeType === "condition_gateway" && monetaryLocked) {
+        toast(monetaryLockTooltip || "Office Budget is locked — ₱ thresholds cannot be added.", "info");
+        return;
+      }
       if (!canAddStageType(nodeType)) {
         toast("That stage type is not allowed or already exists in this flow.", "info");
         return;
@@ -823,6 +1041,8 @@ export function WorkflowFlowBuilder() {
     },
     [
       isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
       canAddStageType,
       toast,
       selectedNode,
@@ -864,6 +1084,10 @@ export function WorkflowFlowBuilder() {
       }
       event.preventDefault();
       setAddMenuOpen(false);
+      if (rawType === "condition_gateway" && monetaryLocked) {
+        toast(monetaryLockTooltip || "Office Budget is locked — ₱ thresholds cannot be added.", "info");
+        return;
+      }
       if (!canAddStageType(rawType)) {
         toast("That stage type is not allowed or already exists in this flow.", "info");
         return;
@@ -882,7 +1106,18 @@ export function WorkflowFlowBuilder() {
       setSelectedEdgeId(null);
       toast(`Dropped "${newNode.label}" — drag from a dot to connect it.`, "info");
     },
-    [isDraft, canAddStageType, buildNewNode, commitGraph, nodes, edges, direction, toast],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      canAddStageType,
+      buildNewNode,
+      commitGraph,
+      nodes,
+      edges,
+      direction,
+      toast,
+    ],
   );
 
   const handleDuplicateNode = useCallback(
@@ -895,6 +1130,13 @@ export function WorkflowFlowBuilder() {
         source.nodeType === "terminal_approved" ||
         source.nodeType === "terminal_rejected"
       ) {
+        return;
+      }
+      if (source.nodeType === "condition_gateway" && monetaryLocked) {
+        toast(
+          monetaryLockTooltip || "Office Budget is locked — ₱ thresholds cannot be duplicated.",
+          "info",
+        );
         return;
       }
       const copy: WorkflowNodeRecord = {
@@ -923,7 +1165,17 @@ export function WorkflowFlowBuilder() {
       setSelectedEdgeId(null);
       scheduleFitView(200);
     },
-    [isDraft, nodes, edges, direction, commitGraph, scheduleFitView],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      toast,
+      nodes,
+      edges,
+      direction,
+      commitGraph,
+      scheduleFitView,
+    ],
   );
 
   const handleDeleteNode = useCallback(
@@ -931,6 +1183,13 @@ export function WorkflowFlowBuilder() {
       if (!isDraft) return;
       const target = nodes.find((n) => n.id === nodeId);
       if (!target || target.nodeType === "start") return;
+      if (target.nodeType === "condition_gateway" && monetaryLocked) {
+        toast(
+          monetaryLockTooltip || "Office Budget is locked — Amount Check cannot be deleted.",
+          "info",
+        );
+        return;
+      }
       if (target.nodeType === "terminal_approved" && approvedTerminalCount <= 1) {
         toast("Every flow must keep one Final Approval stage.", "info");
         return;
@@ -946,6 +1205,8 @@ export function WorkflowFlowBuilder() {
     },
     [
       isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
       approvedTerminalCount,
       nodes,
       edges,
@@ -960,11 +1221,23 @@ export function WorkflowFlowBuilder() {
   const handleDeleteEdge = useCallback(
     (edgeId: string) => {
       if (!isDraft) return;
+      const edge = edges.find((e) => e.id === edgeId);
+      if (edge && monetaryLocked && edge.edgeType === "conditional") {
+        const src = nodes.find((n) => n.id === edge.sourceNodeId);
+        if (src?.nodeType === "condition_gateway") {
+          toast(
+            monetaryLockTooltip ||
+              "Office Budget is locked — Amount Check condition branches cannot be deleted.",
+            "info",
+          );
+          return;
+        }
+      }
       const nextEdges = edges.filter((e) => e.id !== edgeId);
       commitGraph(nodes, nextEdges, direction);
       if (selectedEdgeId === edgeId) setSelectedEdgeId(null);
     },
-    [isDraft, edges, nodes, direction, commitGraph, selectedEdgeId],
+    [isDraft, monetaryLocked, monetaryLockTooltip, toast, edges, nodes, direction, commitGraph, selectedEdgeId],
   );
 
   const handleSaveDraft = useCallback(async (): Promise<boolean> => {
@@ -1109,13 +1382,20 @@ export function WorkflowFlowBuilder() {
           incomingCount: incomingCountMap.get(node.id) ?? 0,
           thresholdAmount: cond?.amount ?? null,
           thresholdOp: cond?.op,
+          monetaryLocked: monetaryLocked && node.nodeType === "condition_gateway",
+          monetaryLockTooltip:
+            monetaryLocked && node.nodeType === "condition_gateway"
+              ? monetaryLockTooltip
+              : undefined,
           actionHookLabel: getActionHookShortLabel(node.actionHook),
           rejectionSummary: entityCapabilities.rejectionSummary,
           canDuplicate:
-            node.nodeType === "role_step" || node.nodeType === "condition_gateway",
+            node.nodeType === "role_step" ||
+            (node.nodeType === "condition_gateway" && !monetaryLocked),
           canDelete:
             node.nodeType !== "start" &&
-            !(node.nodeType === "terminal_approved" && approvedTerminalCount <= 1),
+            !(node.nodeType === "terminal_approved" && approvedTerminalCount <= 1) &&
+            !(node.nodeType === "condition_gateway" && monetaryLocked),
           direction,
           editable: isDraft,
           simState: simulation ? (simIndexMap.has(node.id) ? "hit" : "dim") : "none",
@@ -1136,6 +1416,8 @@ export function WorkflowFlowBuilder() {
     staff,
     selectedNodeId,
     isDraft,
+    monetaryLocked,
+    monetaryLockTooltip,
     roleLabelMap,
     incomingCountMap,
     entityCapabilities.rejectionSummary,
@@ -1226,7 +1508,7 @@ export function WorkflowFlowBuilder() {
           edgeType: edge.edgeType,
           label: edge.label || "",
           editable: isDraft,
-          allowAmountCheck: entityCapabilities.allowAmountCheck,
+          allowAmountCheck: entityCapabilities.allowAmountCheck && !monetaryLocked,
           direction,
           returnCorridorX: minNodeX,
           returnCorridorY: minNodeY,
@@ -1257,6 +1539,7 @@ export function WorkflowFlowBuilder() {
     simulation,
     errorEdgeIds,
     isDraft,
+    monetaryLocked,
     entityCapabilities.allowAmountCheck,
     handleInsertOnEdge,
     handleDeleteEdge,
@@ -1277,11 +1560,20 @@ export function WorkflowFlowBuilder() {
     updateNodeById(selectedNodeId, patch);
   };
 
-  const updateConditionThreshold = (amount: number, op: "gte" | "lt") => {
+  const updateConditionThreshold = (amount: number | null, op: MonetaryConditionOp) => {
     if (!isDraft || !selectedNodeId) return;
-    const safeAmount = Number.isFinite(amount) && amount >= 0 ? amount : 0;
-    const condObj = { field: "amount", op, value: safeAmount };
-    const autoLabel = `${op === "lt" ? "Under" : "At least"} ${formatPeso(safeAmount)}`;
+    if (monetaryLocked) {
+      toast(
+        monetaryLockTooltip || "Office Budget is locked — ₱ thresholds are read-only.",
+        "info",
+      );
+      return;
+    }
+    const validAmount =
+      typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? amount : null;
+    const condObj = { field: "amount", op, value: validAmount };
+    const autoLabel =
+      validAmount !== null ? formatConditionBranchLabel(op, validAmount) : "Matches rule";
     const nextNodes = nodes.map((node) =>
       node.id === selectedNodeId ? { ...node, configJson: condObj } : node,
     );
@@ -1304,6 +1596,19 @@ export function WorkflowFlowBuilder() {
     ) => {
       if (!isDraft) return;
       const src = nodes.find((n) => n.id === sourceNodeId);
+      if (
+        !targetNodeId &&
+        monetaryLocked &&
+        edgeType === "conditional" &&
+        src?.nodeType === "condition_gateway"
+      ) {
+        toast(
+          monetaryLockTooltip ||
+            "Office Budget is locked — Amount Check condition branches cannot be removed.",
+          "info",
+        );
+        return;
+      }
       const filtered = edges.filter(
         (e) => !(e.sourceNodeId === sourceNodeId && e.edgeType === edgeType),
       );
@@ -1326,7 +1631,17 @@ export function WorkflowFlowBuilder() {
       };
       commitGraph(nodes, [...filtered, nextEdge], direction);
     },
-    [isDraft, nodes, edges, direction, selectedVersionId, commitGraph],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      toast,
+      nodes,
+      edges,
+      direction,
+      selectedVersionId,
+      commitGraph,
+    ],
   );
 
   const addParallelBranch = (sourceNodeId: string, targetNodeId: string) => {
@@ -1360,6 +1675,23 @@ export function WorkflowFlowBuilder() {
 
   const updateSelectedEdge = (patch: Partial<WorkflowEdgeRecord>) => {
     if (!isDraft || !selectedEdgeId) return;
+    const targetEdge = edges.find((e) => e.id === selectedEdgeId);
+    if (targetEdge && monetaryLocked) {
+      const src = nodes.find((n) => n.id === targetEdge.sourceNodeId);
+      const affectsMonetaryCondition =
+        src?.nodeType === "condition_gateway" &&
+        ((patch.edgeType !== undefined &&
+          (targetEdge.edgeType === "conditional" || patch.edgeType === "conditional")) ||
+          patch.conditionJson !== undefined);
+      if (affectsMonetaryCondition) {
+        toast(
+          monetaryLockTooltip ||
+            "Office Budget is locked — Amount Check condition rules cannot be changed.",
+          "info",
+        );
+        return;
+      }
+    }
     const nextEdges = edges.map((edge) =>
       edge.id === selectedEdgeId ? { ...edge, ...patch } : edge,
     );
@@ -1381,6 +1713,8 @@ export function WorkflowFlowBuilder() {
     const targetBp = blueprints.find((item) => item.id === nextBlueprintId);
     if (!targetBp) return;
     setSelectedBlueprintId(targetBp.id);
+    setPublishedBaseline(null);
+    void refreshMonetaryLockStatus();
     const nextVersion =
       targetBp.versions.find((v) => v.status === "draft") ||
       targetBp.versions.find((v) => v.status === "published") ||
@@ -1426,7 +1760,10 @@ export function WorkflowFlowBuilder() {
   };
 
   const handleOpenPublishModal = async () => {
-    const freshLock = await refreshPublishLock();
+    const [freshLock] = await Promise.all([
+      refreshPublishLock(),
+      refreshMonetaryLockStatus(),
+    ]);
     if (freshLock && !freshLock.canPublish) {
       setPublishLockExpanded(true);
     }
@@ -1455,13 +1792,21 @@ export function WorkflowFlowBuilder() {
       }
 
       // User already reviewed warnings in Pre-Publish Readiness Modal -> allowUnstaffed = true
-      await publishWorkflowVersion(selectedVersionId, true);
+      const pubRes = await publishWorkflowVersion(selectedVersionId, true);
       setPublishModalOpen(false);
       await loadWorkspace(selectedBlueprintId, selectedVersionId);
-      toast("Approval flow published for new submissions.", "success");
+      toast(
+        pubRes.monetarySyncedToUnlockedBudgets
+          ? `Approval flow published — updated ₱ thresholds were also reflected in the unlocked FY ${
+              monetaryLockStatus?.fiscalYear ?? new Date().getFullYear()
+            } Office Budget.`
+          : "Approval flow published for new submissions.",
+        "success",
+      );
     } catch (error) {
       toast(readableUiError(error, "Could not publish approval flow.", "write"), "error");
       void refreshPublishLock();
+      void refreshMonetaryLockStatus();
     } finally {
       setBusyAction(null);
     }
@@ -1707,6 +2052,14 @@ export function WorkflowFlowBuilder() {
           (e) => e.sourceNodeId === srcNode.id && e.edgeType === "conditional",
         );
         if (!hasConditional) {
+          if (monetaryLocked) {
+            toast(
+              monetaryLockTooltip ||
+                "Office Budget is locked — Amount Check condition branches cannot be added.",
+              "info",
+            );
+            return;
+          }
           const cond = getConditionAmount(srcNode);
           edgeType = "conditional";
           conditionJson = { field: "amount", op: cond.op, value: cond.amount };
@@ -1727,9 +2080,12 @@ export function WorkflowFlowBuilder() {
         return;
       }
 
+      const gwCond = srcNode.nodeType === "condition_gateway" ? getConditionAmount(srcNode) : null;
       const label =
-        edgeType === "conditional" && srcNode.nodeType === "condition_gateway"
-          ? `${getConditionAmount(srcNode).op === "lt" ? "Under" : "At least"} ${formatPeso(getConditionAmount(srcNode).amount)}`
+        edgeType === "conditional" && gwCond
+          ? gwCond.amount !== null
+            ? formatConditionBranchLabel(gwCond.op, gwCond.amount)
+            : "Matches rule"
           : defaultEdgeLabel(edgeType, srcNode.nodeType);
 
       const newEdge: WorkflowEdgeRecord = {
@@ -1746,7 +2102,17 @@ export function WorkflowFlowBuilder() {
       setSelectedNodeId(null);
       setSelectedEdgeId(newEdge.id);
     },
-    [isDraft, nodes, edges, selectedVersionId, commitGraph, direction, toast],
+    [
+      isDraft,
+      monetaryLocked,
+      monetaryLockTooltip,
+      nodes,
+      edges,
+      selectedVersionId,
+      commitGraph,
+      direction,
+      toast,
+    ],
   );
 
   const openInlineNewRoleModal = async () => {
@@ -2074,6 +2440,16 @@ export function WorkflowFlowBuilder() {
           {selectedBlueprint && (
             <span className="eflow-wf-pill eflow-wf-pill--neutral hidden sm:inline-flex">
               {getEntityShortLabel(selectedBlueprint.entityType)}
+            </span>
+          )}
+
+          {isMonetaryFlow && !monetaryLocked && monetaryLockStatus && (
+            <span
+              className="eflow-wf-pill eflow-wf-pill--positive hidden lg:inline-flex"
+              title="Publishing updated ₱ thresholds on this flow will automatically reflect in the unlocked Office Budget."
+            >
+              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+              Synced with unlocked FY {monetaryLockStatus.fiscalYear} Office Budget
             </span>
           )}
 
@@ -2453,6 +2829,45 @@ export function WorkflowFlowBuilder() {
         </div>
       </div>
 
+      {/* ── RULE 6: OFFICE BUDGET MONETARY LOCK BANNER (Monetary Flows Only) ── */}
+      {monetaryLocked && monetaryLockStatus && (
+        <div
+          className="eflow-wf-fiscal-banner"
+          role="status"
+          aria-label="Office Budget monetary lock notice"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <span className="font-semibold">
+                FY {monetaryLockStatus.fiscalYear} Office Budget is locked — ₱ thresholds are
+                read-only.
+              </span>{" "}
+              <span className="opacity-90">
+                You can still edit roles, stages, and SLAs.
+                {lockedOfficeNames
+                  ? ` Locked office${monetaryLockStatus.lockedBudgets.length === 1 ? "" : "s"}: ${lockedOfficeNames}.`
+                  : ""}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="eflow-wf-fiscal-banner__btn shrink-0"
+            disabled={monetaryLockChecking}
+            onClick={() => void refreshMonetaryLockStatus()}
+            title="Re-check Office Budget lock status"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${monetaryLockChecking ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            Re-check
+          </button>
+        </div>
+      )}
+
       {/* ── STRICT ACTIVE-PROJECT PUBLISH LOCK BANNER (Draft Mode Only) ── */}
       {isDraft && publishLock && !publishLock.canPublish && (
         <div className="eflow-wf-lock-banner" role="alert" aria-label="Publish locked notice">
@@ -2584,6 +2999,8 @@ export function WorkflowFlowBuilder() {
             assignableRoles={assignableRoles}
             roleLabelMap={roleLabelMap}
             isDraft={isDraft}
+            monetaryLocked={monetaryLocked}
+            monetaryLockTooltip={monetaryLockTooltip}
             selectedNodeId={selectedNodeId}
             errorsByNodeId={errorsByNodeId}
             warningsByNodeId={warningsByNodeId}
@@ -2759,27 +3176,53 @@ export function WorkflowFlowBuilder() {
                               },
                             ] as const
                           )
-                            .filter((item) => canAddStageType(item.type))
-                            .map(({ type, label, Icon, colorClass }) => (
-                            <button
-                              key={type}
-                              type="button"
-                              role="menuitem"
-                              draggable
-                              className="eflow-wf-menu__item eflow-wf-menu__item--draggable"
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData("application/eflow-stage-type", type);
-                                e.dataTransfer.effectAllowed = "copy";
-                              }}
-                              onClick={() => handleAddStageFromDock(type)}
-                            >
-                              <span className="inline-flex items-center gap-2">
-                                <Icon className={`h-4 w-4 ${colorClass}`} />
-                                {label}
-                              </span>
-                              <GripVertical className="h-3.5 w-3.5 opacity-45" aria-hidden="true" />
-                            </button>
-                          ))}
+                            .filter(
+                              (item) =>
+                                canAddStageType(item.type) ||
+                                (item.type === "condition_gateway" &&
+                                  entityCapabilities.allowAmountCheck &&
+                                  monetaryLocked),
+                            )
+                            .map(({ type, label, Icon, colorClass }) => {
+                              const isLockedGateway =
+                                type === "condition_gateway" && monetaryLocked;
+                              return (
+                                <button
+                                  key={type}
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={isLockedGateway}
+                                  draggable={!isLockedGateway}
+                                  title={isLockedGateway ? monetaryLockTooltip : undefined}
+                                  className="eflow-wf-menu__item eflow-wf-menu__item--draggable"
+                                  onDragStart={(e) => {
+                                    if (isLockedGateway) {
+                                      e.preventDefault();
+                                      return;
+                                    }
+                                    e.dataTransfer.setData("application/eflow-stage-type", type);
+                                    e.dataTransfer.effectAllowed = "copy";
+                                  }}
+                                  onClick={() => handleAddStageFromDock(type)}
+                                >
+                                  <span className="inline-flex items-center gap-2">
+                                    <Icon className={`h-4 w-4 ${colorClass}`} />
+                                    {label}
+                                  </span>
+                                  {isLockedGateway ? (
+                                    <Lock
+                                      className="h-3.5 w-3.5 text-[var(--eflow-warning-text)]"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <GripVertical
+                                      className="h-3.5 w-3.5 opacity-45"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
                         </div>
                       )}
                     </div>
@@ -2924,6 +3367,7 @@ export function WorkflowFlowBuilder() {
             staff={staff}
             currentNodes={nodes}
             currentEdges={edges}
+            budgetMonetaryLock={aiBudgetMonetaryLock}
             applying={busyAction === "clone"}
             onClose={() => setAiBuilderOpen(false)}
             onApplyToDraft={handleApplyAiGraph}
@@ -2942,6 +3386,7 @@ export function WorkflowFlowBuilder() {
               validation,
               health: healthReport,
               publishLock,
+              monetaryLock: monetaryLockStatus,
             }}
             onClose={() => setHelperOpen(false)}
             onFocusNode={(nodeId) => focusCanvasNode(nodeId)}
@@ -3400,37 +3845,101 @@ export function WorkflowFlowBuilder() {
                     const defaultEdge = edges.find(
                       (e) => e.sourceNodeId === selectedNode.id && e.edgeType === "default",
                     );
+                    const isOfficePettyCash =
+                      selectedBlueprint?.entityType === "office_petty_cash";
+                    const exceedsOfficeCap =
+                      isOfficePettyCash &&
+                      cond.amount !== null &&
+                      toCentavos(cond.amount) > toCentavos(liveOfficePettyCashCap);
+                    const thresholdExternalError =
+                      cond.amount === null
+                        ? "Enter a peso threshold above ₱0.00."
+                        : exceedsOfficeCap
+                          ? `Exceeds Office Petty Cash Cap (${formatPeso(liveOfficePettyCashCap)}).`
+                          : undefined;
                     return (
                       <>
+                        {monetaryLocked && (
+                          <div
+                            className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--eflow-warning-text)_30%,transparent)] bg-[var(--eflow-warning-bg)] px-2.5 py-2 text-[11.5px] text-[var(--eflow-warning-text)]"
+                            role="status"
+                          >
+                            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              FY {monetaryLockStatus?.fiscalYear ?? new Date().getFullYear()} Office
+                              Budget is locked — condition, ₱ threshold, and delete are read-only.
+                            </span>
+                          </div>
+                        )}
+
                         <div className="eflow-wf-field">
-                          <label htmlFor="wf-cond-op">Condition</label>
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="wf-cond-op">Condition</label>
+                            {monetaryLocked && (
+                              <span
+                                className="eflow-wf-pill eflow-wf-pill--neutral"
+                                title={monetaryLockTooltip}
+                              >
+                                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                Locked
+                              </span>
+                            )}
+                          </div>
                           <select
                             id="wf-cond-op"
                             value={cond.op}
-                            disabled={!isDraft}
+                            disabled={!isDraft || monetaryLocked}
+                            title={monetaryLockTooltip}
                             onChange={(e) =>
                               updateConditionThreshold(
                                 cond.amount,
-                                e.target.value === "lt" ? "lt" : "gte",
+                                normalizeConditionOp(e.target.value),
                               )
                             }
                           >
                             <option value="gte">Amount is at least (≥)</option>
+                            <option value="gt">Amount is over (&gt;)</option>
+                            <option value="lte">Amount is at most (≤)</option>
                             <option value="lt">Amount is under (&lt;)</option>
                           </select>
                         </div>
 
                         <div className="eflow-wf-field">
-                          <label htmlFor="wf-cond-amount">Threshold Amount (₱)</label>
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="wf-cond-amount">Threshold Amount (₱)</label>
+                            {monetaryLocked && (
+                              <span
+                                className="eflow-wf-pill eflow-wf-pill--neutral"
+                                title={monetaryLockTooltip}
+                              >
+                                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                Locked
+                              </span>
+                            )}
+                          </div>
                           <MoneyInput
                             id="wf-cond-amount"
-                            value={String(cond.amount)}
-                            disabled={!isDraft}
-                            min={0}
+                            value={condAmountRaw}
+                            disabled={!isDraft || monetaryLocked}
+                            title={monetaryLockTooltip}
+                            min={0.01}
                             max={INPUT_LIMITS.MONEY_MAX_LINE}
-                            onValueChange={(raw) =>
-                              updateConditionThreshold(Number(raw) || 0, cond.op)
-                            }
+                            availableMax={isOfficePettyCash ? liveOfficePettyCashCap : undefined}
+                            showCeilingHint={isOfficePettyCash}
+                            externalError={thresholdExternalError}
+                            onValueChange={(raw) => {
+                              setCondAmountRaw(raw);
+                              const trimmed = raw.trim();
+                              if (!trimmed) {
+                                updateConditionThreshold(null, cond.op);
+                                return;
+                              }
+                              const parsed = Number(trimmed);
+                              updateConditionThreshold(
+                                Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                                cond.op,
+                              );
+                            }}
                           />
                         </div>
 
@@ -3448,12 +3957,16 @@ export function WorkflowFlowBuilder() {
                                 selectedNode.id,
                                 "conditional",
                                 e.target.value,
-                                `${cond.op === "lt" ? "Under" : "At least"} ${formatPeso(cond.amount)}`,
+                                cond.amount !== null
+                                  ? formatConditionBranchLabel(cond.op, cond.amount)
+                                  : "Matches rule",
                                 { field: "amount", op: cond.op, value: cond.amount },
                               )
                             }
                           >
-                            <option value="">Select matching target…</option>
+                            {!(monetaryLocked && condEdge?.targetNodeId) && (
+                              <option value="">Select matching target…</option>
+                            )}
                             {inspectorForwardTargets.map((n) => (
                               <option key={n.id} value={n.id}>
                                 {n.label}
@@ -3547,6 +4060,8 @@ export function WorkflowFlowBuilder() {
                       selectedNode.nodeType === "terminal_approved" &&
                       approvedTerminalCount <= 1
                     );
+                    const lockedGatewayAction =
+                      monetaryLocked && selectedNode.nodeType === "condition_gateway";
                     if (!showDup && !showDel) return null;
                     return (
                       <>
@@ -3557,10 +4072,16 @@ export function WorkflowFlowBuilder() {
                               type="button"
                               variant="outline"
                               size="sm"
+                              disabled={lockedGatewayAction}
+                              title={lockedGatewayAction ? monetaryLockTooltip : undefined}
                               className={!showDel ? "w-full" : undefined}
                               onClick={() => handleDuplicateNode(selectedNode.id)}
                             >
-                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              {lockedGatewayAction ? (
+                                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
                               Duplicate
                             </Button>
                           )}
@@ -3569,10 +4090,16 @@ export function WorkflowFlowBuilder() {
                               type="button"
                               variant="outline"
                               size="sm"
+                              disabled={lockedGatewayAction}
+                              title={lockedGatewayAction ? monetaryLockTooltip : undefined}
                               className={`${!showDup ? "w-full " : ""}text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]`}
                               onClick={() => handleDeleteNode(selectedNode.id)}
                             >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              {lockedGatewayAction ? (
+                                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
                               Delete
                             </Button>
                           )}
@@ -3582,6 +4109,15 @@ export function WorkflowFlowBuilder() {
                   })()}
               </>
             ) : selectedEdge ? (
+              (() => {
+                const edgeSrcNode = nodes.find((n) => n.id === selectedEdge.sourceNodeId);
+                const isFromLockedGateway = Boolean(
+                  monetaryLocked && edgeSrcNode?.nodeType === "condition_gateway",
+                );
+                const isLockedMonetaryEdge = Boolean(
+                  isFromLockedGateway && selectedEdge.edgeType === "conditional",
+                );
+                return (
               <>
                 <div className="eflow-wf-inspector__head">
                   <h4>Transition</h4>
@@ -3597,7 +4133,7 @@ export function WorkflowFlowBuilder() {
 
                 <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2 text-[12px]">
                   <span className="font-semibold text-[var(--eflow-text)]">
-                    {nodes.find((n) => n.id === selectedEdge.sourceNodeId)?.label || "Stage"}
+                    {edgeSrcNode?.label || "Stage"}
                   </span>
                   <span className="mx-1.5 text-[var(--eflow-text-muted)]">→</span>
                   <span className="font-semibold text-[var(--eflow-text)]">
@@ -3610,21 +4146,28 @@ export function WorkflowFlowBuilder() {
                   <select
                     id="wf-edge-type"
                     value={selectedEdge.edgeType}
-                    disabled={!isDraft}
+                    disabled={!isDraft || isFromLockedGateway}
+                    title={isFromLockedGateway ? monetaryLockTooltip : undefined}
                     onChange={(e) => {
                       const nextType = e.target.value as WorkflowEdgeType;
-                      const src = nodes.find((n) => n.id === selectedEdge.sourceNodeId);
+                      const gwCond =
+                        edgeSrcNode?.nodeType === "condition_gateway"
+                          ? getConditionAmount(edgeSrcNode)
+                          : null;
                       const cond =
-                        nextType === "conditional" && src?.nodeType === "condition_gateway"
+                        nextType === "conditional" && gwCond
                           ? {
                               field: "amount",
-                              op: getConditionAmount(src).op,
-                              value: getConditionAmount(src).amount,
+                              op: gwCond.op,
+                              value: gwCond.amount,
                             }
                           : null;
                       updateSelectedEdge({
                         edgeType: nextType,
-                        label: defaultEdgeLabel(nextType, src?.nodeType),
+                        label:
+                          nextType === "conditional" && gwCond && gwCond.amount !== null
+                            ? formatConditionBranchLabel(gwCond.op, gwCond.amount)
+                            : defaultEdgeLabel(nextType, edgeSrcNode?.nodeType),
                         conditionJson: cond,
                         priority: nextType === "default" ? 20 : 10,
                       });
@@ -3664,15 +4207,23 @@ export function WorkflowFlowBuilder() {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={isLockedMonetaryEdge}
+                      title={isLockedMonetaryEdge ? monetaryLockTooltip : undefined}
                       className="text-[var(--eflow-negative-text)] hover:bg-[var(--eflow-negative-bg)]"
                       onClick={() => handleDeleteEdge(selectedEdge.id)}
                     >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {isLockedMonetaryEdge ? (
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                       Delete Transition
                     </Button>
                   </>
                 )}
               </>
+                );
+              })()
             ) : null}
           </aside>
         ) : null}
@@ -3770,6 +4321,16 @@ export function WorkflowFlowBuilder() {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {isMonetaryFlow && !monetaryLocked && monetaryLockStatus && (
+              <div className="flex items-start gap-2 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-positive-bg)] px-3 py-2 text-[11.5px] text-[var(--eflow-positive-text)]">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Updated ₱ thresholds on this flow will also sync automatically with the unlocked
+                  FY {monetaryLockStatus.fiscalYear} Office Budget.
+                </span>
               </div>
             )}
 

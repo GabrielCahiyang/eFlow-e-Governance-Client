@@ -1,22 +1,31 @@
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { formatManilaDate, formatManilaDateTime } from '../../../shared/calendarDisplay';
+import { fromCentavos, toCentavos } from '../../../shared/currency';
 import type { EmptyIllustration } from '../../../components/ui/EmptyStateIllustration';
 import { Banknote, Clock3, History, TrendingUp } from "lucide-react";
 import type { DepartmentBudgetBundle } from "../types";
 import { peso, StatusPill } from "./budgetUi";
+import { getManilaCalendarDayAge } from "../selectors/accountingOverviewMetrics";
 import { formatFundingRequestCode, formatLedgerEntryLabel } from "../selectors/cashWorkflowRules";
 
 export function BudgetOperationalSignals({ data }: { data: DepartmentBudgetBundle }) {
   const upcoming = data.releases.filter((item) => item.status === "scheduled").sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate)).slice(0, 5);
   const unsettled = data.requests.filter((item) => (item.releasedAmount || 0) > 0 && item.status !== "settled").sort((a, b) => a.updatedAt - b.updatedAt).slice(0, 5);
-  const actualByCommitment = new Map<string, number>();
-  data.requests.filter((item) => item.status === "settled").forEach((item) => actualByCommitment.set(item.commitmentId, (actualByCommitment.get(item.commitmentId) || 0) + (item.actualSpent || 0)));
+  const actualCentavosByCommitment = new Map<string, number>();
+  data.requests
+    .filter((item) => item.status === "settled")
+    .forEach((item) =>
+      actualCentavosByCommitment.set(
+        item.commitmentId,
+        (actualCentavosByCommitment.get(item.commitmentId) || 0) + toCentavos(item.actualSpent || 0),
+      ),
+    );
   const commitments = data.commitments.filter((item) => item.status === "active").slice(0, 6);
 
   return <div className="grid min-w-0 gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
     <section className="rounded-[10px] border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-4">
       <header className="mb-4 flex items-center gap-2"><TrendingUp size={15} className="text-[var(--eflow-primary)]" /><div><h3 className="text-[15px] font-semibold text-[var(--eflow-text)]">Project budget vs. verified spending</h3><p className="mt-0.5 text-[12px] text-[var(--eflow-text-muted)]">Shows settled receipts only. Drafts and cash awaiting receipts are excluded.</p></div></header>
-      {commitments.length ? <div className="space-y-3">{commitments.map((commitment) => { const actual = actualByCommitment.get(commitment.id) || 0; const percent = commitment.amount > 0 ? Math.min(100, actual / commitment.amount * 100) : 0; return <div key={commitment.id}><div className="mb-1 flex items-center justify-between gap-3 text-[12px]"><span className="truncate text-[var(--eflow-text)]">{commitment.title}</span><span className="shrink-0 tabular-nums text-[var(--eflow-text-muted)]">{peso.format(actual)} / {peso.format(commitment.amount)}</span></div><div className="h-2 overflow-hidden rounded-[3px] bg-[var(--eflow-secondary)]"><div className="h-full rounded-[3px] bg-[var(--eflow-primary)]" style={{ width: `${percent}%` }} /></div></div>; })}</div> : <EmptyLine illustration="budget" text="Published proposal commitments will appear here." />}
+      {commitments.length ? <div className="space-y-3">{commitments.map((commitment) => { const actualCentavos = actualCentavosByCommitment.get(commitment.id) || 0; const actual = fromCentavos(actualCentavos); const commitmentCentavos = toCentavos(commitment.amount); const percent = commitmentCentavos > 0 ? Math.min(100, (actualCentavos / commitmentCentavos) * 100) : 0; return <div key={commitment.id}><div className="mb-1 flex items-center justify-between gap-3 text-[12px]"><span className="truncate text-[var(--eflow-text)]">{commitment.title}</span><span className="shrink-0 tabular-nums text-[var(--eflow-text-muted)]">{peso.format(actual)} / {peso.format(commitment.amount)}</span></div><div className="h-2 overflow-hidden rounded-[3px] bg-[var(--eflow-secondary)]"><div className="h-full rounded-[3px] bg-[var(--eflow-primary)]" style={{ width: `${percent}%` }} /></div></div>; })}</div> : <EmptyLine illustration="budget" text="Published proposal commitments will appear here." />}
     </section>
     <section className="rounded-[10px] border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-4">
       <header className="mb-3 flex items-center gap-2"><Banknote size={15} className="text-[var(--eflow-primary)]" /><h3 className="text-[15px] font-semibold text-[var(--eflow-text)]">Scheduled cash releases</h3></header>
@@ -34,4 +43,4 @@ export function BudgetOperationalSignals({ data }: { data: DepartmentBudgetBundl
 }
 
 function EmptyLine({ text, illustration }: { text: string; illustration: EmptyIllustration }) { return <EmptyState illustration={illustration} size="compact" title={text}/>; }
-function ageInDays(timestamp: number) { return Math.max(0, Math.floor((Date.now() - timestamp) / 86_400_000)); }
+function ageInDays(timestamp: number) { return getManilaCalendarDayAge(timestamp); }

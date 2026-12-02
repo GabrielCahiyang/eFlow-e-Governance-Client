@@ -16,6 +16,7 @@ import {
   summarizeGraphForAi,
   type AiWorkflowCompiledResult,
   type AiWorkflowRawResponse,
+  type WorkflowAiBudgetMonetaryLock,
 } from "../engine/workflowAiCompiler";
 
 export interface WorkflowAiChatTurn {
@@ -34,6 +35,7 @@ export interface WorkflowAiBuildRequest {
   staff: readonly WorkflowStaffMember[];
   currentNodes: readonly WorkflowNodeRecord[];
   currentEdges: readonly WorkflowEdgeRecord[];
+  budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock;
   signal?: AbortSignal;
 }
 
@@ -62,7 +64,7 @@ function isIntentionalInvertedConfirmation(prompt: string): boolean {
  * and Local AI Server fallback:
  * 1. Runs zero-cost client lexical/capability pre-checks immediately (saving Gemini RPD).
  * 2. Calls the active AI provider via runWithAiProvider.
- * 3. Runs ALL 12 deterministic verification gates (workflowAiCompiler).
+ * 3. Runs ALL 13 deterministic verification gates (workflowAiCompiler, incl. Gate 13 Monetary Lock).
  * 4. Performs at most 1 bounded self-repair pass if validateWorkflowGraph reports a fixable error.
  */
 export async function requestWorkflowAiBuild(
@@ -88,6 +90,7 @@ export async function requestWorkflowAiBuild(
     validRoles,
     hasConversationHistory: req.history.length > 0,
     conversationText,
+    budgetMonetaryLock: req.budgetMonetaryLock,
   });
   if (instantBlockers.length > 0) {
     return {
@@ -124,7 +127,12 @@ export async function requestWorkflowAiBuild(
   }> => {
     throwIfAborted(req.signal);
 
-    return runWithAiProvider({
+    return runWithAiProvider<{
+      raw: AiWorkflowRawResponse;
+      provider: "gemini" | "local";
+      modelLabel: string;
+      cascadedFrom?: string;
+    }>({
       runGemini: async () => {
         const edgeRes = await invokeGeminiEdge<
           AiWorkflowRawResponse & {
@@ -141,6 +149,14 @@ export async function requestWorkflowAiBuild(
             prompt: req.prompt.trim(),
             history: trimmedHistory,
             currentGraphSummary,
+            budgetMonetaryLock: req.budgetMonetaryLock
+              ? {
+                  locked: req.budgetMonetaryLock.locked,
+                  fiscalYear: req.budgetMonetaryLock.fiscalYear,
+                  officePettyCashCap: req.budgetMonetaryLock.officePettyCashCap,
+                  perReceiptLimit: req.budgetMonetaryLock.perReceiptLimit,
+                }
+              : undefined,
             repairErrors: repairErrors?.map((e) => ({ code: e.code, message: e.message })),
           },
           { timeoutMs: 40_000, signal: req.signal },
@@ -169,6 +185,7 @@ export async function requestWorkflowAiBuild(
           validRoles,
           currentGraphSummary,
           repairErrors,
+          budgetMonetaryLock: req.budgetMonetaryLock,
         });
 
         const chatRes = await requestLocalAiChatOnly(
@@ -229,6 +246,7 @@ export async function requestWorkflowAiBuild(
     latestUserPrompt: req.prompt,
     conversationText,
     allowInvertedHierarchy,
+    budgetMonetaryLock: req.budgetMonetaryLock,
   };
 
   let compiled = compileAndVerifyAiWorkflow(firstAttempt.raw, compileOptions);

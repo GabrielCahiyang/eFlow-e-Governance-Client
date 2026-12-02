@@ -4,7 +4,6 @@ import "../permissionPresentation.css";
 import { isAdminRole } from "../../../shared/roles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Info,
   Link2,
   LockKeyhole,
   Search,
@@ -103,14 +102,6 @@ function UserAccessModuleCard({
           </span>
         </div>
         <p className="mt-0.5 text-[12px] text-neutral-500">{module.description}</p>
-        {module.id === "accounting" && fallbackRole !== "accounting_staff" ? (
-          <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-1.5 text-[11.5px] text-amber-900">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
-            <span>
-              Treasury and journal actions require an <strong>Accounting Staff</strong> account type.
-            </span>
-          </div>
-        ) : null}
       </div>
 
       <div className="divide-y divide-neutral-100">

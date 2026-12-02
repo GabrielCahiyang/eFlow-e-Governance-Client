@@ -1278,12 +1278,143 @@ function compactProfProfile(profile: Record<string, unknown>) {
   };
 }
 
+interface LiveWorkloadMember {
+  userId: string;
+  activeProjectsLed: number;
+  taskLeads: number;
+  taskContributions: number;
+  subtaskLeads: number;
+  subtaskContributions: number;
+  overdueCount: number;
+  loadPoints: number;
+  tier: "balanced" | "heavy" | "overloaded" | string;
+}
+
+interface LiveWorkloadThresholds {
+  heavyPoints: number;
+  overloadPoints: number;
+  maxActiveProjectLeads: number;
+  maxActiveTaskLeads: number;
+  maxOverdueItems: number;
+  weightTaskLead: number;
+  weightTaskContributor: number;
+}
+
+interface LiveOfficeWorkloadLookup {
+  byUserId: Map<string, LiveWorkloadMember>;
+  thresholds: LiveWorkloadThresholds;
+}
+
+const DEFAULT_WORKLOAD_THRESHOLDS: LiveWorkloadThresholds = {
+  heavyPoints: 70,
+  overloadPoints: 100,
+  maxActiveProjectLeads: 3,
+  maxActiveTaskLeads: 10,
+  maxOverdueItems: 3,
+  weightTaskLead: 5,
+  weightTaskContributor: 2,
+};
+
+async function loadOfficeWorkloadMap(
+  rest: SupabaseRest,
+  callerToken: string,
+  orgIds: readonly string[],
+): Promise<LiveOfficeWorkloadLookup> {
+  const byUserId = new Map<string, LiveWorkloadMember>();
+  let thresholds: LiveWorkloadThresholds = { ...DEFAULT_WORKLOAD_THRESHOLDS };
+  const uniqueOrgs = Array.from(new Set(orgIds.filter((id) => UUID_RE.test(id))));
+
+  await Promise.all(
+    uniqueOrgs.map(async (orgId) => {
+      try {
+        const summary = await rest.callerRpc<Record<string, unknown>>(
+          callerToken,
+          "get_office_workload_summary",
+          { p_org_id: orgId },
+        );
+        if (!summary || typeof summary !== "object") return;
+        const rawThresholds = (summary.thresholds || {}) as Record<string, unknown>;
+        thresholds = {
+          heavyPoints: Number(rawThresholds.heavyPoints ?? thresholds.heavyPoints) || 70,
+          overloadPoints: Number(rawThresholds.overloadPoints ?? thresholds.overloadPoints) || 100,
+          maxActiveProjectLeads: Number(rawThresholds.maxActiveProjectLeads ?? thresholds.maxActiveProjectLeads) || 3,
+          maxActiveTaskLeads: Number(rawThresholds.maxActiveTaskLeads ?? thresholds.maxActiveTaskLeads) || 10,
+          maxOverdueItems: Number(rawThresholds.maxOverdueItems ?? thresholds.maxOverdueItems) || 3,
+          weightTaskLead: Number(rawThresholds.weightTaskLead ?? thresholds.weightTaskLead) || 5,
+          weightTaskContributor: Number(rawThresholds.weightTaskContributor ?? thresholds.weightTaskContributor) || 2,
+        };
+        const members = Array.isArray(summary.members) ? summary.members : [];
+        for (const raw of members) {
+          if (!raw || typeof raw !== "object") continue;
+          const m = raw as Record<string, unknown>;
+          const uid = String(m.userId || "").trim();
+          if (!uid) continue;
+          byUserId.set(uid, {
+            userId: uid,
+            activeProjectsLed: Number(m.activeProjectsLed || 0),
+            taskLeads: Number(m.taskLeads || 0),
+            taskContributions: Number(m.taskContributions || 0),
+            subtaskLeads: Number(m.subtaskLeads || 0),
+            subtaskContributions: Number(m.subtaskContributions || 0),
+            overdueCount: Number(m.overdueCount || 0),
+            loadPoints: Number(m.loadPoints || 0),
+            tier: String(m.tier || "balanced"),
+          });
+        }
+      } catch {
+        // Safe fallback to unified 100-pt calculation below if RPC is unavailable for a partner org.
+      }
+    }),
+  );
+
+  return { byUserId, thresholds };
+}
+
 function summarizeCandidateLoad(
   userId: string,
   activeTasks: Array<Record<string, unknown>>,
   plannedLeads = 0,
   plannedContribs = 0,
+  liveLookup?: LiveOfficeWorkloadLookup,
 ) {
+  const t = liveLookup?.thresholds ?? DEFAULT_WORKLOAD_THRESHOLDS;
+  const live = liveLookup?.byUserId.get(userId);
+
+  if (live) {
+    const tasksLed = live.taskLeads + plannedLeads;
+    const tasksContrib = live.taskContributions + plannedContribs;
+    const projectedPoints =
+      Math.round(
+        (live.loadPoints + plannedLeads * t.weightTaskLead + plannedContribs * t.weightTaskContributor) * 10,
+      ) / 10;
+    const isOverloaded =
+      live.tier === "overloaded" ||
+      projectedPoints >= t.overloadPoints ||
+      live.activeProjectsLed >= t.maxActiveProjectLeads ||
+      tasksLed >= t.maxActiveTaskLeads ||
+      live.overdueCount >= t.maxOverdueItems;
+    const workloadTier = isOverloaded
+      ? "overloaded"
+      : live.tier === "heavy" ||
+          projectedPoints >= t.heavyPoints ||
+          live.activeProjectsLed >= Math.max(1, t.maxActiveProjectLeads - 1) ||
+          tasksLed >= Math.max(1, t.maxActiveTaskLeads - 1) ||
+          live.overdueCount >= 1
+        ? "heavy"
+        : "balanced";
+    return {
+      activeTasks: tasksLed + tasksContrib,
+      activeProjectsLed: live.activeProjectsLed,
+      tasksLed,
+      subtasksLed: live.subtaskLeads,
+      loadPoints: projectedPoints,
+      workloadTier,
+      isOverloaded,
+      overdueCount: live.overdueCount,
+    };
+  }
+
+  // Fallback uses the same unified 100-pt scale (5 pts task lead, 2 pts contributor, 6 pts overdue)
   let tasksLed = plannedLeads;
   let tasksContrib = plannedContribs;
   let overdueCount = 0;
@@ -1291,20 +1422,26 @@ function summarizeCandidateLoad(
     new Date(),
   );
 
-  for (const t of activeTasks) {
-    const isLead = t.assigned_to === userId || t.recommendation_lead_id === userId;
-    const members = Array.isArray(t.team_member_ids) ? (t.team_member_ids as string[]) : [];
+  for (const task of activeTasks) {
+    const isLead = task.assigned_to === userId || task.recommendation_lead_id === userId;
+    const members = Array.isArray(task.team_member_ids) ? (task.team_member_ids as string[]) : [];
     const isContrib = !isLead && members.includes(userId);
     if (!isLead && !isContrib) continue;
     if (isLead) tasksLed += 1;
     else tasksContrib += 1;
-    const due = String(t.due_date || t.deadline || "").slice(0, 10);
+    const due = String(task.due_date || task.deadline || "").slice(0, 10);
     if (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayManila) overdueCount += 1;
   }
 
-  const loadPoints = Math.round((tasksLed * 2 + tasksContrib * 1 + overdueCount * 1.5) * 10) / 10;
-  const isOverloaded = loadPoints >= 12 || tasksLed >= 5 || overdueCount >= 3;
-  const workloadTier = isOverloaded ? "overloaded" : loadPoints >= 8 ? "heavy" : "available";
+  const loadPoints =
+    Math.round((tasksLed * t.weightTaskLead + tasksContrib * t.weightTaskContributor + overdueCount * 6) * 10) / 10;
+  const isOverloaded =
+    loadPoints >= t.overloadPoints || tasksLed >= t.maxActiveTaskLeads || overdueCount >= t.maxOverdueItems;
+  const workloadTier = isOverloaded
+    ? "overloaded"
+    : loadPoints >= t.heavyPoints || tasksLed >= Math.max(1, t.maxActiveTaskLeads - 1) || overdueCount >= 1
+      ? "heavy"
+      : "balanced";
   return {
     activeTasks: tasksLed + tasksContrib,
     activeProjectsLed: 0,
@@ -1461,13 +1598,14 @@ export async function buildStaffingContext(
     );
   }
 
-  const [profRows, activeTasks] = await Promise.all([
+  const [profRows, activeTasks, liveWorkload] = await Promise.all([
     rest.serviceGet<Array<Record<string, unknown>>>(
       `user_professional_profiles?select=user_id,skills,education,trainings,certifications,work_experience,specializations,competency_summary&user_id=in.(${ids.join(",")})&confirmed_by_user=eq.true`,
     ),
     rest.serviceGet<Array<Record<string, unknown>>>(
       `tasks?select=id,assigned_to,recommendation_lead_id,team_member_ids,status,due_date,deadline&org_id=eq.${encodeURIComponent(caller.orgId)}&deleted_at=is.null&archived_at=is.null&status=in.(${ACTIVE_TASK_STATUSES.join(",")})&limit=1000`,
     ),
+    loadOfficeWorkloadMap(rest, caller.token, [caller.orgId]),
   ]);
 
   const profById = new Map(profRows.map((p) => [String(p.user_id), p]));
@@ -1494,7 +1632,7 @@ export async function buildStaffingContext(
       return list.includes(person.id);
     }).length;
 
-    const load = summarizeCandidateLoad(person.id, activeTasks, plannedLeads, plannedContribs);
+    const load = summarizeCandidateLoad(person.id, activeTasks, plannedLeads, plannedContribs, liveWorkload);
     const compacted = prof ? compactProfProfile(prof) : compactProfProfile({});
     const loadNote = formatWorkloadSummaryNote(load);
 
@@ -1742,19 +1880,20 @@ export async function runCollaborationRecommend(
   if (!profiles.length) return { recommendations: [] };
 
   const ids = profiles.map((p) => String(p.id));
-  const [notes, activeTasks] = await Promise.all([
+  const [notes, activeTasks, liveWorkload] = await Promise.all([
     rest.serviceGet<Array<Record<string, unknown>>>(
       `employee_notes?select=profile_id,strengths,weaknesses,notes,tags&profile_id=in.(${ids.join(",")})`,
     ),
     rest.serviceGet<Array<Record<string, unknown>>>(
       `tasks?select=id,assigned_to,recommendation_lead_id,team_member_ids,status,due_date,deadline&org_id=in.(${orgIds.join(",")})&deleted_at=is.null&archived_at=is.null&status=in.(${ACTIVE_TASK_STATUSES.join(",")})&limit=2000`,
     ),
+    loadOfficeWorkloadMap(rest, caller.token, orgIds),
   ]);
   const noteById = new Map(notes.map((n) => [String(n.profile_id), n]));
   const candidates = profiles.map((p) => {
     const id = String(p.id);
     const note = noteById.get(id) || {};
-    const load = summarizeCandidateLoad(id, activeTasks);
+    const load = summarizeCandidateLoad(id, activeTasks, 0, 0, liveWorkload);
     const skillObj = (p.skills && typeof p.skills === "object" ? p.skills : {}) as Record<string, unknown>;
     return {
       employee_id: id,

@@ -13,9 +13,16 @@ const telemetryMocks = vi.hoisted(() => ({
   saveProcessMiningMaintenanceConfig: vi.fn(),
   clearProcessMiningSnapshots: vi.fn(),
   pruneProcessMiningRuns: vi.fn(),
+  supabaseFrom: vi.fn(),
 }));
 
 const toastMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../../src/lib/supabase", () => ({
+  supabase: {
+    from: telemetryMocks.supabaseFrom,
+  },
+}));
 
 vi.mock("../../src/app/features/administration/blockchain-telemetry/telemetryService", async (importOriginal) => {
   const actual = await importOriginal<
@@ -40,6 +47,10 @@ import {
   BlockchainMaintenance,
   ProcessMiningMaintenanceSection,
 } from "../../src/app/features/administration/blockchain-telemetry";
+import {
+  fetchSavedProcessMiningSnapshot,
+  saveProcessMiningSnapshot,
+} from "../../src/app/features/process-mining/services/processMiningService";
 import {
   resolveSupportPage,
   resolveSupportSubTab,
@@ -256,5 +267,104 @@ describe("Standalone BlockchainMaintenance & ProcessMiningMaintenanceSection Ben
     fireEvent.click(failedBtn);
     expect(screen.queryByText("James Adrian Denoy")).toBeNull();
     expect(screen.getByText("Maria Santos")).toBeTruthy();
+  });
+
+  it("shows daily pg_cron snapshot expiry policy in ProcessMiningMaintenanceSection", async () => {
+    render(<ProcessMiningMaintenanceSection />);
+    await screen.findByLabelText(/Snapshot Retention/i);
+    expect(screen.getByText(/Daily expiry · pg_cron/i)).toBeTruthy();
+    expect(screen.getByText(/automatically archived daily via/i)).toBeTruthy();
+    expect(screen.getByText(/ignored on load/i)).toBeTruthy();
+  });
+
+  it("filters archived_at IS NULL, expires snapshots past live retention days, and clears archived_at on save", async () => {
+    const isSpy = vi.fn();
+    const upsertSpy = vi.fn();
+    const filters = { projectId: "", includeCompleted: true, fromDate: "", toDate: "" };
+    const reportStub = { summary: { generatedAt: "2026-12-01T00:00:00Z" } } as any;
+
+    const configureMock = (snapshotRow: Record<string, unknown> | null, configValue: string | null) => {
+      isSpy.mockReset();
+      upsertSpy.mockReset();
+      telemetryMocks.supabaseFrom.mockImplementation((table: string) => {
+        if (table === "process_mining_snapshots") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  is: (col: string, val: unknown) => {
+                    isSpy(col, val);
+                    return {
+                      maybeSingle: () => Promise.resolve({ data: snapshotRow, error: null }),
+                    };
+                  },
+                }),
+              }),
+            }),
+            upsert: (payload: Record<string, unknown>, opts: Record<string, unknown>) => {
+              upsertSpy(payload, opts);
+              return {
+                select: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: { saved_at: payload.saved_at, saved_by_name: payload.saved_by_name },
+                      error: null,
+                    }),
+                }),
+              };
+            },
+          };
+        }
+        if (table === "system_config") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: configValue === null ? null : { value: configValue },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+    };
+
+    // Expired snapshot (40 days old with 30-day retention) returns null
+    const expiredIso = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    configureMock({ report: reportStub, saved_at: expiredIso, generated_at: expiredIso, saved_by_name: "Admin" }, "30");
+    expect(await fetchSavedProcessMiningSnapshot("org-1", filters)).toBeNull();
+    expect(isSpy).toHaveBeenCalledWith("archived_at", null);
+
+    // Fresh snapshot (5 days old with 30-day retention) returns snapshot
+    const freshIso = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    configureMock({ report: reportStub, saved_at: freshIso, generated_at: freshIso, saved_by_name: "Admin" }, "30");
+    const fresh = await fetchSavedProcessMiningSnapshot("org-1", filters);
+    expect(fresh?.savedAt).toBe(freshIso);
+    expect(fresh?.savedByName).toBe("Admin");
+
+    // Missing config defaults to 90 days (60 days old is valid, 95 days old is expired)
+    const day60Iso = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    configureMock({ report: reportStub, saved_at: day60Iso, generated_at: day60Iso, saved_by_name: null }, null);
+    expect(await fetchSavedProcessMiningSnapshot("org-1", filters)).not.toBeNull();
+
+    const day95Iso = new Date(Date.now() - 95 * 86_400_000).toISOString();
+    configureMock({ report: reportStub, saved_at: day95Iso, generated_at: day95Iso, saved_by_name: null }, null);
+    expect(await fetchSavedProcessMiningSnapshot("org-1", filters)).toBeNull();
+
+    // Saving a fresh snapshot clears archived_at: null on upsert
+    await saveProcessMiningSnapshot({
+      orgId: "org-1",
+      userId: "user-1",
+      userName: "Admin",
+      filters,
+      report: reportStub,
+    });
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ org_id: "org-1", archived_at: null }),
+      { onConflict: "org_id,scope_key" },
+    );
   });
 });

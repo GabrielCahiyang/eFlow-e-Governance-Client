@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getCoreRoleNavigation } from "../../src/app/components/Layout/coreWorkflowNavigation";
 import { mapRoleToPanel } from "../../src/app/features/app-shell/role";
-import { buildShellNavigation, getPersonalWorkTools, getRoleNavigationCandidates } from "../../src/app/features/navigation";
+import { buildShellNavigation, getPersonalWorkTools, getRoleNavigationCandidates, getSidebarContent } from "../../src/app/features/navigation";
 import { canOpenNavigationSection, getNavigationPermission, isAdministrativeNavigationSection } from "../../src/app/features/navigation/navigationPermissions";
 import { ACCOUNTING_VIEWS } from "../../src/app/features/budget/accountingNavigation";
 import { FALLBACK_DEFAULTS } from "../../src/app/features/permissions/constants";
@@ -50,5 +50,55 @@ describe("accounting staff role contract", () => {
     expect(getNavigationPermission("accounting_staff", "accounting_releases")).toBe("navigation.accounting_releases");
     expect(FALLBACK_DEFAULTS.accounting_staff).toContain("accounting.settle_liquidation");
     expect(FALLBACK_DEFAULTS.accounting_staff).not.toContain("navigation.user_management");
+  });
+
+  it("unlocks Accounting workspace destinations for any non-Admin role granted accounting permissions while keeping Admin strictly isolated", () => {
+    const grantedAccounting = new Set([
+      "navigation.accounting_overview",
+      "navigation.accounting_releases",
+      "navigation.accounting_journal",
+      "navigation.accounting_audit",
+      "navigation.department_budgets",
+    ]);
+
+    for (const role of ["member", "head"] as const) {
+      const items = buildShellNavigation({
+        role,
+        can: (permission) => grantedAccounting.has(permission),
+        hasLeadingWork: false,
+      });
+      const accountingIds = items
+        .filter((item) => item.group === "accounting")
+        .map((item) => item.id);
+      expect(accountingIds).toEqual([
+        "accounting_overview",
+        "accounting_releases",
+        "accounting_journal",
+        "accounting_audit",
+      ]);
+      expect(items.some((item) => item.id === "budget")).toBe(true);
+      expect(
+        getSidebarContent(role, "accounting_releases").sections[0]?.items.map(
+          (page) => page.label,
+        ),
+      ).toEqual(["Voucher & Cash Releases", "Settlements"]);
+    }
+
+    // A Head or Member with ONLY Office Budget does not get a redundant Accounting group.
+    const headBudgetOnly = buildShellNavigation({
+      role: "head",
+      can: (permission) => permission === "navigation.department_budgets",
+      hasLeadingWork: false,
+    });
+    expect(headBudgetOnly.some((item) => item.id === "budget")).toBe(true);
+    expect(headBudgetOnly.some((item) => item.group === "accounting")).toBe(false);
+
+    // Admin remains strictly isolated from operational Accounting destinations.
+    const adminItems = buildShellNavigation({
+      role: "admin",
+      can: () => true,
+      hasLeadingWork: false,
+    });
+    expect(adminItems.some((item) => item.group === "accounting")).toBe(false);
   });
 });

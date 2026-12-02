@@ -551,14 +551,25 @@ export function ProcessMiningMaintenanceSection() {
                 maxLength={3}
                 disabled={pmLoading || savingConfig}
                 aria-invalid={draftCheck.invalidFields.retention || undefined}
+                aria-describedby={`${retentionInputId}-hint ${retentionInputId}-policy`}
                 value={draft.snapshotRetentionDays}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, snapshotRetentionDays: e.target.value }))
                 }
               />
-              <span className="eflow-bt-field-hint">7–365</span>
+              <span id={`${retentionInputId}-hint`} className="eflow-bt-field-hint">
+                7–365 · Auto-archived daily
+              </span>
             </div>
           </div>
+
+          <p
+            id={`${retentionInputId}-policy`}
+            className="m-0 text-xs leading-relaxed text-[var(--eflow-text-muted)]"
+          >
+            Expired snapshots are automatically archived daily via <code>pg_cron</code> and
+            ignored on load so offices always generate fresh reports.
+          </p>
 
           {draftCheck.error && (
             <div role="alert" className="eflow-bt-alert eflow-bt-alert--danger">
@@ -595,20 +606,23 @@ export function ProcessMiningMaintenanceSection() {
               <Database size={15} aria-hidden="true" />
               Cache &amp; Log Maintenance
             </h3>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pmLoading || pmRefreshing || Boolean(maintAction)}
-              onClick={() => void loadPmData(true)}
-            >
-              <RefreshCw
-                size={13}
-                aria-hidden="true"
-                className={pmLoading || pmRefreshing ? "eflow-bt-spin" : ""}
-              />
-              Refresh
-            </Button>
+            <div className="flex items-center gap-2">
+              <span className="eflow-bt-pill eflow-bt-pill--info">Daily expiry · pg_cron</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pmLoading || pmRefreshing || Boolean(maintAction)}
+                onClick={() => void loadPmData(true)}
+              >
+                <RefreshCw
+                  size={13}
+                  aria-hidden="true"
+                  className={pmLoading || pmRefreshing ? "eflow-bt-spin" : ""}
+                />
+                Refresh
+              </Button>
+            </div>
           </div>
 
           <div className="eflow-bt-metric-strip">

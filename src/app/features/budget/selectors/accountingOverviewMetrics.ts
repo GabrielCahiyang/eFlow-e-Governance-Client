@@ -1,5 +1,20 @@
+import { getPhilippineCalendarDate } from "../../../shared/calendarDates";
+import {
+  diffCentavos,
+  fromCentavos,
+  sumCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import type { DepartmentBudgetBundle } from "../types";
 import { sectionLeaves } from "./budgetSections";
+
+/** Returns whole elapsed Philippine (`Asia/Manila`) calendar days between `timestamp` and `now`. */
+export function getManilaCalendarDayAge(timestamp: number, now = Date.now()): number {
+  if (!Number.isFinite(timestamp) || !Number.isFinite(now)) return 0;
+  const nowDayMs = Date.parse(`${getPhilippineCalendarDate(new Date(now))}T00:00:00Z`);
+  const itemDayMs = Date.parse(`${getPhilippineCalendarDate(new Date(timestamp))}T00:00:00Z`);
+  return Math.max(0, Math.round((nowDayMs - itemDayMs) / 86_400_000));
+}
 
 /** Read-only summaries: active leaf accounts and actual released cash only. */
 export function accountingOverviewMetrics(
@@ -12,12 +27,14 @@ export function accountingOverviewMetrics(
       .filter((release) => release.status === "pending")
       .map((release) => ({ account: account.name, ...release })),
   );
-  const released = budget.releases
-    .filter((r) => r.status === "released")
-    .reduce((sum, r) => sum + r.amount, 0);
+  const released = sumCentavos(
+    budget.releases
+      .filter((r) => r.status === "released")
+      .map((r) => r.amount),
+  );
   const settled = budget.requests.filter((r) => r.status === "settled");
-  const spent = settled.reduce((sum, r) => sum + (r.actualSpent || 0), 0);
-  const returned = settled.reduce((sum, r) => sum + (r.returnedAmount || 0), 0);
+  const spent = sumCentavos(settled.map((r) => r.actualSpent || 0));
+  const returned = sumCentavos(settled.map((r) => r.returnedAmount || 0));
   const open = budget.requests.filter(
     (r) => (r.releasedAmount || 0) > 0 && r.status !== "settled",
   );
@@ -28,37 +45,46 @@ export function accountingOverviewMetrics(
   ].map((bucket) => ({
     id: bucket.id,
     label: bucket.label,
-    value: open
-      .filter((request) => {
-        const first =
-          budget.releases
-            .filter(
-              (r) => r.requestId === request.id && r.status === "released",
-            )
-            .map((r) => r.releasedAt || r.createdAt)
-            .sort((a, b) => a - b)[0] || request.createdAt;
-        const days = Math.max(0, Math.floor((now - first) / 86400000));
-        return days >= bucket.min && days <= bucket.max;
-      })
-      .reduce((sum, r) => sum + (r.releasedAmount || 0), 0),
-  }));
-  const available = accounts.map((account) => ({
-    id: account.id,
-    label: account.name,
-    authorized: account.amount,
-    value: Math.max(
-      0,
-      account.amount -
-        account.heldAmount -
-        (account.protectedAmount ??
-          Math.max(account.committedAmount || 0, account.spentAmount || 0)),
+    value: sumCentavos(
+      open
+        .filter((request) => {
+          const first =
+            budget.releases
+              .filter(
+                (r) => r.requestId === request.id && r.status === "released",
+              )
+              .map((r) => r.releasedAt || r.createdAt)
+              .sort((a, b) => a - b)[0] || request.createdAt;
+          const days = getManilaCalendarDayAge(first, now);
+          return days >= bucket.min && days <= bucket.max;
+        })
+        .map((r) => r.releasedAmount || 0),
     ),
   }));
+  const available = accounts.map((account) => {
+    const protectedCentavos =
+      account.protectedAmount != null
+        ? toCentavos(account.protectedAmount)
+        : Math.max(
+            toCentavos(account.committedAmount || 0),
+            toCentavos(account.spentAmount || 0),
+          );
+    const availableCentavos = Math.max(
+      0,
+      toCentavos(account.amount) - toCentavos(account.heldAmount) - protectedCentavos,
+    );
+    return {
+      id: account.id,
+      label: account.name,
+      authorized: fromCentavos(toCentavos(account.amount)),
+      value: fromCentavos(availableCentavos),
+    };
+  });
   return {
     released,
     spent,
     returned,
-    outstanding: Math.max(0, released - spent - returned),
+    outstanding: Math.max(0, diffCentavos(released, sumCentavos([spent, returned]))),
     open,
     ages,
     available,

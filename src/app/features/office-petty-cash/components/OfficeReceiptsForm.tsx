@@ -1,12 +1,14 @@
 import { useEffect, useId, useState } from 'react';
-import { BoundedTextInput } from '../../../components/ui/BoundedInput';
+import { BoundedTextarea, BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { DateInput } from '../../../components/ui/DateInput';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
 import { exceedsCentavos } from '../../../shared/currency';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { uploadOfficeReceipt } from '../services/officeCash';
 import {
+  OFFICE_PETTY_LIQUIDATION_DUE_DAYS,
   OFFICE_PETTY_MAX_RECEIPTS,
+  OFFICE_PETTY_OVERRIDE_MAX_LEN,
   OFFICE_PETTY_RECEIPT_LIMIT,
   getLiquidationDueStatus,
   type OfficeReceiptsValidationResult,
@@ -23,6 +25,9 @@ interface OfficeReceiptsFormProps {
   refundDate: string;
   validation: OfficeReceiptsValidationResult;
   locked: boolean;
+  receiptLimit?: number;
+  allowReceiptOverride?: boolean;
+  liquidationDueDays?: number;
   canAttachReceipts?: boolean;
   assignedAmount?: number;
   returnOnlyMode?: boolean;
@@ -43,6 +48,9 @@ export function OfficeReceiptsForm({
   refundDate,
   validation,
   locked,
+  receiptLimit,
+  allowReceiptOverride,
+  liquidationDueDays,
   canAttachReceipts = true,
   assignedAmount,
   returnOnlyMode = false,
@@ -65,6 +73,21 @@ export function OfficeReceiptsForm({
     });
   };
   const dueStatus = getLiquidationDueStatus(request.liquidation_due_at);
+  const effectiveReceiptLimit =
+    receiptLimit !== undefined && Number.isFinite(receiptLimit) && receiptLimit > 0
+      ? receiptLimit
+      : validation.receiptLimit > 0
+        ? validation.receiptLimit
+        : OFFICE_PETTY_RECEIPT_LIMIT;
+  const effectiveAllowReceiptOverride = Boolean(
+    allowReceiptOverride ?? validation.allowReceiptOverride ?? false,
+  );
+  const effectiveLiquidationDueDays =
+    liquidationDueDays !== undefined && Number.isFinite(liquidationDueDays) && liquidationDueDays > 0
+      ? Math.round(liquidationDueDays)
+      : validation.liquidationDueDays > 0
+        ? validation.liquidationDueDays
+        : OFFICE_PETTY_LIQUIDATION_DUE_DAYS;
 
   useEffect(() => {
     if (!onInvalidDateChange) return;
@@ -90,12 +113,17 @@ export function OfficeReceiptsForm({
 
   return (
     <div className="opc-receipts-section">
-      {dueStatus && (
+      {dueStatus ? (
         <div
           className={`opc-banner ${dueStatus.isOverdue ? 'opc-banner--warning' : 'opc-banner--info'}`}
           role={dueStatus.isOverdue ? 'alert' : 'status'}
         >
           <strong>Liquidation window:</strong> {dueStatus.label}.
+        </div>
+      ) : (
+        <div className="opc-banner opc-banner--info" role="status">
+          <strong>Liquidation window:</strong> Due within {effectiveLiquidationDueDays}{' '}
+          {effectiveLiquidationDueDays === 1 ? 'day' : 'days'} of cash release (per Office Budget policy).
         </div>
       )}
 
@@ -145,7 +173,9 @@ export function OfficeReceiptsForm({
       ) : (
         <>
           <p className="opc-hint">
-            Each receipt must be at most {peso.format(OFFICE_PETTY_RECEIPT_LIMIT)}.
+            {effectiveAllowReceiptOverride
+              ? `Single-receipt limit is ${peso.format(effectiveReceiptLimit)} (receipts above this amount require a written override reason).`
+              : `Each receipt must be at most ${peso.format(effectiveReceiptLimit)} (Office Budget single-receipt limit).`}
             {assignedAmount !== undefined && assignedAmount > 0 && assignedAmount < validation.releasedAmount
               ? ` Up to ${peso.format(assignedAmount)} was assigned to tasks/subtasks (max claimable in receipts); return the unassigned balance as unused cash.`
               : ' If nothing was spent, submit without receipts and return the full advance.'}
@@ -159,6 +189,7 @@ export function OfficeReceiptsForm({
             const numberId = `${idPrefix}-r-${index}-number`;
             const dateId = `${idPrefix}-r-${index}-date`;
             const amountId = `${idPrefix}-r-${index}-amount`;
+            const overrideId = `${idPrefix}-r-${index}-override`;
             const descId = `${idPrefix}-r-${index}-desc`;
             const fileId = `${idPrefix}-r-${index}-file`;
 
@@ -170,10 +201,22 @@ export function OfficeReceiptsForm({
               : touched[`r:${index}:date`] || Boolean(receipt.date && receipt.date > transactionDate)
                 ? itemError?.date || ''
                 : '';
-            const overReceiptLimit = exceedsCentavos(receipt.amount, OFFICE_PETTY_RECEIPT_LIMIT);
+            const overReceiptLimit = exceedsCentavos(receipt.amount, effectiveReceiptLimit);
+            const showOverrideField = overReceiptLimit && effectiveAllowReceiptOverride;
             const amountErr =
-              touched[`r:${index}:amount`] || overReceiptLimit ? itemError?.amount || undefined : undefined;
+              touched[`r:${index}:amount`] || (overReceiptLimit && !effectiveAllowReceiptOverride)
+                ? itemError?.amount || undefined
+                : undefined;
+            const overrideErr =
+              touched[`r:${index}:override`] || (receipt.overrideReason ?? '').length > 0
+                ? itemError?.overrideReason || undefined
+                : undefined;
             const fileErr = touched[`r:${index}:path`] ? itemError?.path || '' : '';
+            const amountCeiling = effectiveAllowReceiptOverride
+              ? assignedAmount !== undefined && assignedAmount > 0
+                ? Math.min(validation.releasedAmount, assignedAmount)
+                : validation.releasedAmount
+              : effectiveReceiptLimit;
 
             return (
               <fieldset
@@ -276,7 +319,9 @@ export function OfficeReceiptsForm({
                   </div>
                   <div className="opc-field">
                     <label htmlFor={amountId}>
-                      Amount (maximum ₱5,000){' '}
+                      {effectiveAllowReceiptOverride
+                        ? `Amount (limit ${peso.format(effectiveReceiptLimit)}, override allowed)`
+                        : `Amount (maximum ${peso.format(effectiveReceiptLimit)})`}{' '}
                       <span className="opc-required" aria-hidden="true">
                         *
                       </span>
@@ -285,7 +330,7 @@ export function OfficeReceiptsForm({
                       id={amountId}
                       value={receipt.amount}
                       max={INPUT_LIMITS.MONEY_MAX_LINE}
-                      availableMax={OFFICE_PETTY_RECEIPT_LIMIT}
+                      availableMax={amountCeiling > 0 ? amountCeiling : undefined}
                       showCeilingHint
                       externalError={amountErr}
                       disabled={rowLocked}
@@ -299,6 +344,33 @@ export function OfficeReceiptsForm({
                     />
                   </div>
                 </div>
+                {showOverrideField && (
+                  <div className="opc-field">
+                    <label htmlFor={overrideId}>
+                      Override reason (required above {peso.format(effectiveReceiptLimit)}){' '}
+                      <span className="opc-required" aria-hidden="true">
+                        *
+                      </span>
+                    </label>
+                    <BoundedTextarea
+                      id={overrideId}
+                      value={receipt.overrideReason ?? ''}
+                      maxLength={OFFICE_PETTY_OVERRIDE_MAX_LEN}
+                      rows={2}
+                      placeholder="Explain why this receipt exceeds the Office Budget single-receipt limit (10–300 characters)"
+                      disabled={rowLocked}
+                      aria-required="true"
+                      error={overrideErr}
+                      hint={`Required when a receipt exceeds ${peso.format(effectiveReceiptLimit)}. Reviewers will see this reason.`}
+                      onBlur={() => markTouched(`r:${index}:override`)}
+                      onChange={(event) => {
+                        if (isReceiptLocked) return;
+                        markTouched(`r:${index}:override`);
+                        updateReceipt(index, { overrideReason: event.target.value });
+                      }}
+                    />
+                  </div>
+                )}
                 <div className="opc-field">
                   <label htmlFor={descId}>Expense description (optional)</label>
                   <BoundedTextInput

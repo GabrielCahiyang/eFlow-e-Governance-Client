@@ -39,7 +39,7 @@ export interface WorkloadThresholds {
   dueSoonBusinessDays: number;
   weightActiveProjectLead: number;
   weightPlanningProjectLead: number;
-  weightProjectMember?: number;
+  weightProjectMember: number;
   weightTaskLead: number;
   weightTaskContributor: number;
   weightSubtaskLead: number;

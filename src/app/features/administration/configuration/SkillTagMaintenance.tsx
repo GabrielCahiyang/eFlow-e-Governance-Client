@@ -46,6 +46,19 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
   }
 
   const cleanDraftLabel = editor ? editor.draft.label.replace(/\s+/g, " ").trim() : "";
+  const normalizedOriginalLabel = editor?.originalLabel
+    ? editor.originalLabel.replace(/\s+/g, " ").trim()
+    : null;
+  const isRename = Boolean(
+    normalizedOriginalLabel !== null &&
+      cleanDraftLabel &&
+      normalizedOriginalLabel !== cleanDraftLabel,
+  );
+  const isUnchangedEdit = Boolean(
+    normalizedOriginalLabel !== null &&
+      cleanDraftLabel &&
+      normalizedOriginalLabel === cleanDraftLabel,
+  );
   const duplicateTag =
     editor && cleanDraftLabel
       ? definitions.find(
@@ -67,6 +80,8 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
           : "";
   const visibleLabelError =
     error || (labelTouched || labelDirty ? rawLabelIssue : "");
+  const saveBlocker =
+    rawLabelIssue || (isUnchangedEdit ? "Enter a new skill name to save changes." : "");
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -77,16 +92,24 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
       setError(rawLabelIssue);
       return;
     }
+    if (isUnchangedEdit) {
+      closeEditor();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       if (editor.originalLabel === null) {
         await saveSkillTagDefinition({ ...draft, label: cleanDraftLabel });
+        closeEditor();
+        setNotice(`Added “${cleanDraftLabel}” and recorded in Account Audit.`);
       } else {
         await updateSkillTagDefinition(draft.id, { label: cleanDraftLabel });
+        closeEditor();
+        setNotice(
+          `Renamed “${normalizedOriginalLabel}” to “${cleanDraftLabel}”. Active staff profiles were updated automatically and audited.`,
+        );
       }
-      closeEditor();
-      setNotice(`Saved “${cleanDraftLabel}”.`);
       await refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save skill tag.");
@@ -110,7 +133,11 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
     setNotice("");
     try {
       await updateSkillTagDefinition(item.id, { retired: retire });
-      setNotice(retire ? `Removed “${item.label}” from the skill picker.` : `Restored “${item.label}”.`);
+      setNotice(
+        retire
+          ? `Removed “${item.label}” from the skill picker and recorded in Account Audit.`
+          : `Restored “${item.label}” and recorded in Account Audit.`,
+      );
       await refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not update skill tag.");
@@ -205,7 +232,7 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
       {!embedded ? (
         <WorkspaceHeader
           title="Skill Tags"
-          description="Manage selectable skill buttons shown during email invitations and user profiles."
+          description="Manage selectable skill buttons shown during email invitations and user profiles. Renames automatically update active staff profiles and are audited."
           actions={addButton}
         />
       ) : (
@@ -213,7 +240,7 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
           <div>
             <h2>Skill tags</h2>
             <p className="eflow-admin-copy">
-              Manage the skill tags that invited users and staff can select.
+              Manage the skill tags that invited users and staff can select. Renames automatically propagate to active staff profiles and are recorded in Account Audit.
             </p>
           </div>
           {addButton}
@@ -238,11 +265,14 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
       {!loading && !loadError && (
         <>
           <section className="eflow-admin-card space-y-4">
-            <div>
-              <h3>Active skill tags ({activeTags.length})</h3>
-              <p className="eflow-admin-copy">
-                Shown as clickable chips during email invites, onboarding, and account editing.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3>Active skill tags ({activeTags.length})</h3>
+                <p className="eflow-admin-copy">
+                  Shown as clickable chips during email invites, onboarding, and account editing.
+                </p>
+              </div>
+              <StatusPill label="Auto-sync & audited" tone="info" />
             </div>
             {activeTags.length ? (
               renderTable(activeTags)
@@ -295,16 +325,26 @@ export function SkillTagMaintenance({ embedded = false }: { embedded?: boolean }
                 className="eflow-form-input h-10 w-full rounded-lg border border-border bg-input-background px-3 text-[13px] font-normal text-foreground placeholder:text-muted-foreground outline-none transition-all hover:border-neutral-400 focus:border-ring focus:ring-2 focus:ring-ring/15"
               />
             </FormField>
+            {editor.originalLabel !== null && (
+              <p
+                role="status"
+                className="m-0 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--eflow-text-secondary)]"
+              >
+                {isRename
+                  ? `Renaming “${normalizedOriginalLabel}” to “${cleanDraftLabel}” automatically updates active staff profiles and records the change in Account Audit.`
+                  : "Renaming this skill tag automatically updates active staff profiles and records the change in Account Audit."}
+              </p>
+            )}
             <div className="status-maintenance-actions">
               <Button type="button" variant="outline" disabled={busy} onClick={closeEditor}>
                 Cancel
               </Button>
               <WorkspaceTooltip
-                content={busy ? "" : rawLabelIssue}
-                disabled={busy || !rawLabelIssue}
+                content={busy ? "" : saveBlocker}
+                disabled={busy || !saveBlocker}
               >
                 <span className="inline-flex">
-                  <Button type="submit" disabled={busy || Boolean(rawLabelIssue)}>
+                  <Button type="submit" disabled={busy || Boolean(saveBlocker)}>
                     {busy ? "Saving…" : "Save skill tag"}
                   </Button>
                 </span>

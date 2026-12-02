@@ -1,6 +1,6 @@
 import "../workflows.css";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Clock3, Plus, Users, X } from "lucide-react";
 import { supabase } from "../../../../lib/supabase";
 import { Button } from "../../../components/ui/button";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
@@ -103,7 +103,7 @@ export function WorkflowPendingApprovalsPanel({
       setPublishedBlueprints(
         blueprints.filter(
           (bp) =>
-            bp.entityType === "custom_request" &&
+            bp.entityType === "general_request" &&
             bp.versions.some((v) => v.status === "published"),
         ),
       );
@@ -231,7 +231,7 @@ export function WorkflowPendingApprovalsPanel({
         {hasCustomLaunchableFlows && (
           <Button type="button" variant="outline" size="sm" onClick={() => void openStartDialog()}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            New custom request
+            New general request
           </Button>
         )}
       </div>
@@ -245,6 +245,10 @@ export function WorkflowPendingApprovalsPanel({
             const hasAmount = Number.isFinite(amount) && amount > 0;
             const caps = getWorkflowEntityCapabilities(item.entityType);
             const flowModuleLabel = entityLabels[item.entityType] || item.workflowName;
+            const dueMs = item.dueAt ? Date.parse(item.dueAt) : Number.NaN;
+            const hasValidDue = Number.isFinite(dueMs);
+            const isOverdue = hasValidDue && dueMs < Date.now();
+            const dueDisplay = hasValidDue ? formatManilaDateTime(item.dueAt) : null;
 
             return (
               <article key={item.tokenId} className="eflow-wf-ticket">
@@ -257,9 +261,33 @@ export function WorkflowPendingApprovalsPanel({
                       <span className="eflow-wf-pill eflow-wf-pill--neutral">
                         {flowModuleLabel} · v{item.versionNumber}
                       </span>
+                      {item.approvalPolicy === "all_in_scope" && (
+                        <span
+                          className="eflow-wf-pill eflow-wf-pill--info tabular-nums"
+                          title="All eligible officers in this stage must approve before advancing"
+                        >
+                          <Users className="h-3 w-3" aria-hidden="true" />
+                          {item.approvalsRecorded ?? 0} of {item.approvalsRequired ?? 1} approved
+                        </span>
+                      )}
                       {hasAmount && (
-                        <span className="eflow-wf-pill eflow-wf-pill--warning">
+                        <span className="eflow-wf-pill eflow-wf-pill--warning tabular-nums">
                           {formatPeso(amount)}
+                        </span>
+                      )}
+                      {dueDisplay && (
+                        <span
+                          className={`eflow-wf-pill tabular-nums ${
+                            isOverdue ? "eflow-wf-pill--negative" : "eflow-wf-pill--neutral"
+                          }`}
+                          title={`Target SLA due: ${dueDisplay} (PH time)`}
+                        >
+                          {isOverdue ? (
+                            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <Clock3 className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          {isOverdue ? `Overdue · ${dueDisplay}` : `Due ${dueDisplay}`}
                         </span>
                       )}
                     </div>
@@ -358,7 +386,7 @@ export function WorkflowPendingApprovalsPanel({
                     {detail && (
                       <WorkflowProgressTracker detail={detail} roleLabels={roleLabels} />
                     )}
-                    {detail?.entityType === "custom_request" ? (
+                    {detail?.entityType === "general_request" ? (
                       <WorkflowActionBar
                         instanceId={item.id}
                         mode="resubmit"

@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { Folder, Report, Settings, UserMultiple } from "@carbon/icons-react";
 import { normalizeUserRole } from "../../shared/roles";
-import { getCoreRoleNavigation } from "../../components/Layout/coreWorkflowNavigation";
+import {
+  ACCOUNTING_NAV_ITEMS,
+  getCoreRoleNavigation,
+} from "../../components/Layout/coreWorkflowNavigation";
 
 export interface RoleNavItem {
   id: string;
@@ -37,6 +40,17 @@ const delegatedOfficeDestinations: RoleNavItem[] = [
   { id: "intelligence", icon: <Report size={16} />, label: "Analytics" },
 ];
 
+/**
+ * Delegated Accounting workspace destinations available to ANY non-Admin role
+ * (Head, Member, or Custom Role) once granted the corresponding accounting
+ * navigation permission in Roles & Access. Office budgets remain mapped via
+ * `budget` for non-accounting_staff accounts so Office Heads without accounting
+ * grants do not get a duplicate Accounting rail icon.
+ */
+const delegatedAccountingDestinations: RoleNavItem[] = ACCOUNTING_NAV_ITEMS.filter(
+  (item) => item.id !== "accounting_budgets",
+).map(({ id, icon, label }) => ({ id, icon, label }));
+
 export function getRoleNavigation(role: string): RoleNavigation {
   try {
     return getCoreRoleNavigation(normalizeUserRole(role)) || { navItems: [], defaultSection: "unavailable" };
@@ -45,7 +59,7 @@ export function getRoleNavigation(role: string): RoleNavigation {
   }
 }
 
-/** Explicit account-support and delegated office permissions can add destinations for operational roles. */
+/** Explicit account-support, accounting, and delegated office permissions can add destinations for operational roles. */
 export function getRoleNavigationCandidates(role: string): RoleNavItem[] {
   const base = getRoleNavigation(role).navItems;
   let canonical;
@@ -59,8 +73,11 @@ export function getRoleNavigationCandidates(role: string): RoleNavItem[] {
     if (canonical === "accounting_staff" && item.id === "budget") return false;
     return true;
   });
+  const delegatedAccountingEntries = delegatedAccountingDestinations.filter(
+    item => !existing.has(item.id),
+  );
   const adminEntries = canonical === "accounting_staff" ? [] : administrativeDestinations.filter(item => !existing.has(item.id));
-  return [...personalDestinations(canonical), ...overview, ...base, ...delegatedOfficeEntries, ...adminEntries];
+  return [...personalDestinations(canonical), ...overview, ...base, ...delegatedOfficeEntries, ...delegatedAccountingEntries, ...adminEntries];
 }
 
 /** A Task Lead gains contextual destinations while actually leading visible work. */

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateCashLiquidation } from "../../src/app/features/budget/validation/liquidationValidation";
 import { liquidationInputError } from "../../src/app/features/budget/validation/financialValidation";
+import { validateOfficeReceiptsSubmission } from "../../src/app/features/office-petty-cash/validation/officeCashValidation";
 import { cashRequest } from "./taskCashClearance.fixtures";
 
 const mocks = vi.hoisted(() => ({
@@ -30,6 +31,8 @@ vi.mock("../../src/app/features/budget/services/workFinancialClearanceService", 
 }));
 
 import { CashLiquidationDialog } from "../../src/app/features/budget/components/CashLiquidationDialog";
+import { OfficeCashDialog } from "../../src/app/features/office-petty-cash/components/OfficeCashDialog";
+import { AssignmentReceiptDialog } from "../../src/app/features/budget/components/AssignmentReceiptDialog";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -208,5 +211,277 @@ describe("Cash liquidation validation and UX", () => {
     expect(
       screen.getByText(/Complete the task and get Project Lead approval to start liquidating/i),
     ).toBeVisible();
+  });
+
+  it("enforces live perReceiptLimit and allowReceiptLimitOverride in validateCashLiquidation", () => {
+    const file = new File(["receipt"], "receipt.jpg", { type: "image/jpeg" });
+    const baseInput = {
+      approved: 10000,
+      itemized: false,
+      sources: [],
+      spent: 6500,
+      receipts: [
+        {
+          id: "r1",
+          vendor: "Venue Co.",
+          receiptNumber: "OR-999",
+          receiptDate: "2026-11-19",
+          description: "Conference venue deposit",
+          amount: 6500,
+          file,
+        },
+      ],
+      refundReceiptNumber: "OR-REF-1",
+      refundDate: "2026-11-19",
+      note: "Liquidating venue rental expense",
+    };
+
+    const blocked = validateCashLiquidation({
+      ...baseInput,
+      perReceiptLimit: 4000,
+      allowReceiptLimitOverride: false,
+    });
+    expect(blocked.isValid).toBe(false);
+    expect(blocked.perReceiptLimitBlocked).toBe(true);
+    expect(blocked.receipts[0].perReceiptLimitError).toContain("₱4,000.00");
+
+    const missingReason = validateCashLiquidation({
+      ...baseInput,
+      perReceiptLimit: 4000,
+      allowReceiptLimitOverride: true,
+    });
+    expect(missingReason.isValid).toBe(false);
+    expect(missingReason.perReceiptLimitBlocked).toBe(false);
+    expect(missingReason.receipts[0].overrideReason).toMatch(/written override reason/i);
+
+    const shortReason = validateCashLiquidation({
+      ...baseInput,
+      receipts: [{ ...baseInput.receipts[0], overrideReason: "Urgent" }],
+      perReceiptLimit: 4000,
+      allowReceiptLimitOverride: true,
+    });
+    expect(shortReason.isValid).toBe(false);
+    expect(shortReason.receipts[0].overrideReason).toMatch(/at least 10 characters/i);
+
+    const validOverride = validateCashLiquidation({
+      ...baseInput,
+      receipts: [
+        {
+          ...baseInput.receipts[0],
+          overrideReason: "Single official receipt required by venue provider.",
+        },
+      ],
+      perReceiptLimit: 4000,
+      allowReceiptLimitOverride: true,
+    });
+    expect(validOverride.isValid).toBe(true);
+    expect(validOverride.receipts[0].overrideReason).toBe("");
+  });
+
+  it("blocks CashLiquidationDialog receipts over perReceiptLimit when override is disabled, and shows 0/300 override reason input when allowed", async () => {
+    const request = cashRequest({
+      status: "released",
+      releasedAmount: 8000,
+      approvedAmount: 8000,
+      requestedAmount: 8000,
+      fundingLines: [],
+    });
+
+    const view = render(
+      <CashLiquidationDialog
+        request={request}
+        orgId="org-1"
+        perReceiptLimit={3500}
+        liquidationDueDays={10}
+        allowReceiptOverride={false}
+        onClose={vi.fn()}
+        onSaved={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        /Receipt exceeds the ₱3,500\.00 single-receipt limit — submission blocked/i,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/Due 10 days after full release/i)).toBeVisible();
+    const submitBtn = screen.getByRole("button", { name: /Submit liquidation/i }) as HTMLButtonElement;
+    expect(submitBtn.disabled || submitBtn.getAttribute("aria-disabled") === "true").toBe(true);
+
+    view.rerender(
+      <CashLiquidationDialog
+        request={request}
+        orgId="org-1"
+        perReceiptLimit={3500}
+        liquidationDueDays={10}
+        allowReceiptOverride={true}
+        onClose={vi.fn()}
+        onSaved={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const overrideField = await screen.findByLabelText(/Override reason \(required above ₱3,500\.00\)/i);
+    expect(overrideField).toBeVisible();
+    const overrideWrap = overrideField.closest(".eflow-bounded-field")!;
+    expect(overrideWrap.textContent).toContain("0 / 300");
+    fireEvent.change(overrideField, {
+      target: { value: "Approved bulk catering invoice on a single receipt." },
+    });
+    expect(overrideWrap.textContent).toContain("51 / 300");
+  });
+
+  it("enforces dynamic Office Petty Cash receiptLimit & allowReceiptOverride with 0/300 counter and submits overrideReason", async () => {
+    const dynamicValid = validateOfficeReceiptsSubmission({
+      releasedAmount: 10000,
+      assignedAmount: 10000,
+      transactionDate: "2026-11-19",
+      reference: "Bulk office supplies",
+      receipts: [
+        {
+          vendor: "Office Depot",
+          number: "OR-888",
+          date: "2026-11-18",
+          amount: 7500,
+          path: "req-1/r1",
+          overrideReason: "Single consolidated invoice for quarterly paper stock.",
+        },
+      ],
+      refundReceiptNumber: "",
+      refundDate: "2026-11-19",
+      todayManila: "2026-11-19",
+      ceiling: 50000,
+      receiptLimit: 6000,
+      allowReceiptOverride: true,
+      liquidationDueDays: 12,
+    });
+    expect(dynamicValid.isValid).toBe(true);
+    expect(dynamicValid.receiptLimit).toBe(6000);
+    expect(dynamicValid.ceiling).toBe(50000);
+
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <OfficeCashDialog
+        action="receipts"
+        request={{
+          id: "opc-1",
+          requester: "employee-1",
+          requesterName: "Alex",
+          purpose: "Bulk paper purchase",
+          amount: 8000,
+          assignedAmount: 8000,
+          status: "released",
+          receipts: [
+            {
+              vendor: "Office Depot",
+              number: "OR-888",
+              date: "2026-11-18",
+              amount: 7500,
+              path: "opc-1/file-1",
+              description: "Paper boxes",
+            },
+          ],
+        }}
+        maximum={50000}
+        snapshot={{
+          ceiling: 50000,
+          receiptLimit: 6000,
+          allowReceiptOverride: true,
+          liquidationDueDays: 12,
+        }}
+        pending={null}
+        busy={false}
+        error=""
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const overrideInput = screen.getByLabelText(/Override reason \(required above ₱6,000\.00\)/i);
+    expect(overrideInput).toBeVisible();
+    expect(screen.getByText("0 / 300")).toBeVisible();
+    fireEvent.change(overrideInput, {
+      target: { value: "Single official invoice approved for quarterly stock." },
+    });
+    fireEvent.change(screen.getByLabelText(/Liquidation note \/ transaction reference/i), {
+      target: { value: "Submitted bulk paper receipt and returning ₱500" },
+    });
+    const submitButton = screen.getByRole("button", { name: "Submit receipts" });
+    await waitFor(() => expect(submitButton).toBeEnabled());
+    fireEvent.click(submitButton);
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "receipts",
+          data: expect.objectContaining({
+            receipts: [
+              expect.objectContaining({
+                amount: 7500,
+                overrideReason: "Single official invoice approved for quarterly stock.",
+              }),
+            ],
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("enforces dynamic perReceiptLimit and override reason counter inside AssignmentReceiptDialog", () => {
+    const assignment = {
+      id: "asg-1",
+      sourceKind: "office_petty_cash" as const,
+      sourceRequestId: "opc-1",
+      sourceLabel: "Office Petty Cash · Bulk supplies",
+      sourceOrgId: "org-1",
+      fundingLines: [],
+      taskId: "task-1",
+      subtaskId: "sub-1",
+      subtaskTitle: "Subtask A",
+      amount: 9000,
+      recordedSpent: 0,
+      unspentAmount: 9000,
+      status: "active" as const,
+      note: "",
+      assignedBy: "lead-1",
+      assignedByName: "Lead",
+      canLogReceipt: true,
+      canRecall: false,
+      receipts: [],
+    };
+
+    const view = render(
+      <AssignmentReceiptDialog
+        assignment={assignment}
+        workTitle="Subtask A"
+        perReceiptLimit={4000}
+        allowReceiptLimitOverride={false}
+        onSaved={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Receipts are capped at ₱4,000\.00 each per Office Budget policy/i)).toBeVisible();
+    const amountInput = screen.getByRole("spinbutton");
+    fireEvent.change(amountInput, { target: { value: "4500" } });
+    expect(screen.getByText(/Exceeds ₱4,000\.00 by ₱500\.00/i)).toBeVisible();
+
+    view.rerender(
+      <AssignmentReceiptDialog
+        assignment={assignment}
+        workTitle="Subtask A"
+        perReceiptLimit={4000}
+        allowReceiptLimitOverride={true}
+        onSaved={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const overrideField = screen.getByLabelText(/Override reason \(required above ₱4,000\.00\)/i);
+    expect(overrideField).toBeVisible();
+    const overrideWrap = overrideField.closest(".eflow-bounded-field")!;
+    expect(overrideWrap.textContent).toContain("0 / 300");
+    fireEvent.change(overrideField, {
+      target: { value: "Approved single official receipt for workshop kits." },
+    });
+    expect(overrideWrap.textContent).toContain("51 / 300");
   });
 });

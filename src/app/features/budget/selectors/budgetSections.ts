@@ -1,10 +1,17 @@
+import {
+  fromCentavos,
+  gtCentavos,
+  hasAtMostTwoDecimals,
+  lteCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import {accountReleaseSchedule,budgetReleaseScheduleError} from './budgetReleaseSchedule';
 import type { BudgetSection, DepartmentBudgetBundle } from "../types";
 
 // Integers prevent penny drift and parent totals never contribute twice.
 export function moneyCents(value: number): number {
   if (!Number.isFinite(value) || Math.abs(value) > 90_000_000_000) throw new Error("Enter a valid amount.");
-  return Math.round((value + Number.EPSILON) * 100);
+  return toCentavos(value);
 }
 
 export function sectionLeaves(sections: BudgetSection[]) {
@@ -14,7 +21,7 @@ export function sectionLeaves(sections: BudgetSection[]) {
 
 export function sectionTotal(sections: BudgetSection[], id?: string, field: "amount" | "heldAmount" | "committedAmount" | "spentAmount" = "amount"): number {
   const byId = new Map(sections.map(s => [s.id, s]));
-  return sectionLeaves(sections).filter(s => {
+  const totalCents = sectionLeaves(sections).filter(s => {
     if (!id) return true;
     const seen = new Set<string>();
     let current: BudgetSection | undefined = s;
@@ -24,7 +31,8 @@ export function sectionTotal(sections: BudgetSection[], id?: string, field: "amo
       current = current.parentId ? byId.get(current.parentId) : undefined;
     }
     return false;
-  }).reduce((sum, s) => sum + (Number.isFinite(s[field]) && Math.abs(s[field] || 0) <= 90_000_000_000 ? moneyCents(s[field] || 0) : 0), 0) / 100;
+  }).reduce((sum, s) => sum + (Number.isFinite(s[field]) && Math.abs(s[field] || 0) <= 90_000_000_000 ? moneyCents(s[field] || 0) : 0), 0);
+  return fromCentavos(totalCents);
 }
 
 export function validateBudgetSections(sections: BudgetSection[]): string {
@@ -36,7 +44,7 @@ export function validateBudgetSections(sections: BudgetSection[]): string {
   for (const s of sections) {
     const releaseIssue=budgetReleaseScheduleError(s);if(releaseIssue)return releaseIssue;
     if (!s.name.trim()) return "Give every account a name.";
-    if (!Number.isFinite(s.amount) || !Number.isFinite(s.heldAmount) || s.amount < 0 || s.amount > 90_000_000_000 || s.heldAmount < 0 || s.heldAmount > s.amount || Math.abs(s.amount*100-Math.round(s.amount*100))>.001 || Math.abs(s.heldAmount*100-Math.round(s.heldAmount*100))>.001) return "Use valid amounts in cents; held money cannot exceed the account amount.";
+    if (!Number.isFinite(s.amount) || !Number.isFinite(s.heldAmount) || s.amount < 0 || s.amount > 90_000_000_000 || s.heldAmount < 0 || gtCentavos(s.heldAmount, s.amount) || !hasAtMostTwoDecimals(s.amount) || !hasAtMostTwoDecimals(s.heldAmount)) return "Use valid amounts in cents; held money cannot exceed the account amount.";
     const seen = new Set([s.id]);
     let parentId = s.parentId;
     while (parentId) {
@@ -57,7 +65,7 @@ export function validateBudgetSectionsForLock(sections: BudgetSection[]): string
   if (invalid) return invalid;
   const amounts = sectionLeaves(sections);
   if (!amounts.length) return "Add at least one budget amount before locking this budget.";
-  const unfinished = amounts.find(section => section.amount <= 0);
+  const unfinished = amounts.find(section => lteCentavos(section.amount, 0));
   return unfinished ? `Enter an amount greater than ₱0 for “${unfinished.name}”.` : "";
 }
 

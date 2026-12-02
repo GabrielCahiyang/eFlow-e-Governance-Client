@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { accountingOverviewMetrics } from "../../src/app/features/budget/selectors/accountingOverviewMetrics";
+import {
+  accountingOverviewMetrics,
+  getManilaCalendarDayAge,
+} from "../../src/app/features/budget/selectors/accountingOverviewMetrics";
 import type {
   DepartmentBudgetBundle,
   BudgetSection,
@@ -146,5 +149,70 @@ describe("Accounting overview totals", () => {
     ]);
     expect(model.ages.some((a) => a.label.includes("\uFFFD"))).toBe(false);
     expect(model.ages.map((a) => a.value)).toEqual([0, 500, 0]);
+  });
+
+  it("ages outstanding advances by Asia/Manila calendar days across midnight PHT", () => {
+    const releasedAt = Date.parse("2026-11-01T23:00:00+08:00");
+    // Only 2 hours past midnight on Nov 2 PHT -> 1 Manila calendar day
+    expect(
+      getManilaCalendarDayAge(releasedAt, Date.parse("2026-11-02T01:00:00+08:00")),
+    ).toBe(1);
+    // 7 days + 2 hours elapsed, but 8 Manila calendar days (Nov 1 -> Nov 9) => 8–30 days bucket
+    const now = Date.parse("2026-11-09T01:00:00+08:00");
+    expect(getManilaCalendarDayAge(releasedAt, now)).toBe(8);
+    const data = bundle({
+      requests: [
+        {
+          id: "open-pht",
+          status: "released",
+          releasedAmount: 250.5,
+          createdAt: releasedAt,
+        },
+      ] as DepartmentBudgetBundle["requests"],
+      releases: [
+        {
+          id: "rel-pht",
+          requestId: "open-pht",
+          status: "released",
+          amount: 250.5,
+          createdAt: releasedAt,
+          releasedAt,
+        },
+      ] as DepartmentBudgetBundle["releases"],
+    });
+    const model = accountingOverviewMetrics(data, now);
+    expect(model.ages.map((a) => a.value)).toEqual([0, 250.5, 0]);
+  });
+
+  it("computes released, spent, returned, outstanding, and available balances without float drift", () => {
+    const now = Date.parse("2026-11-10T10:00:00+08:00");
+    const data = bundle({
+      sections: [
+        section("Supplies", 100.3, {
+          heldAmount: 33.1,
+          protectedAmount: 67.2,
+        }),
+      ],
+      requests: [
+        {
+          id: "s1",
+          status: "settled",
+          releasedAmount: 0.3,
+          actualSpent: 0.1,
+          returnedAmount: 0.2,
+          createdAt: now,
+        },
+      ] as DepartmentBudgetBundle["requests"],
+      releases: [
+        { id: "r1", requestId: "s1", status: "released", amount: 0.1, createdAt: now },
+        { id: "r2", requestId: "s1", status: "released", amount: 0.2, createdAt: now },
+      ] as DepartmentBudgetBundle["releases"],
+    });
+    const model = accountingOverviewMetrics(data, now);
+    expect(model.released).toBe(0.3);
+    expect(model.spent).toBe(0.1);
+    expect(model.returned).toBe(0.2);
+    expect(model.outstanding).toBe(0);
+    expect(model.available[0].value).toBe(0);
   });
 });

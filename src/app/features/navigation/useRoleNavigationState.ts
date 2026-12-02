@@ -1,11 +1,13 @@
 import { isNavigationLocked } from "../../shared/navigationLock";
 import { hasDirtyNavigation, requestNavigation } from '../../shared/navigationGuard';
 import { NAVIGATION_LOCATION_EVENT, replaceNavigationHistory } from '../../shared/navigationHistory';
+import { isAdminRole } from "../../shared/roles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveSupportPage, resolveSupportSubTab } from "./administrativePages";
 import { getDefaultSection } from "./roleNavigation";
 import {claimNavigationIdentity,isForeignNavigationActor} from '../../shared/navigationIdentity';
 import {
+  getNavigationSectionFromPath,
   readNavigationLocation,
   type NavigationLocation,
   writeNavigationLocation,
@@ -19,7 +21,17 @@ export function useRoleNavigationState(
   const readLocation = () => {
     const differentActor = actorId && typeof window !== 'undefined' && isForeignNavigationActor(actorId,role);
     const section = getDefaultSection(role);
-    return differentActor ? {section, page: getInitialPage(section)} : readNavigationLocation(role, getInitialPage);
+    if (differentActor) return { section, page: getInitialPage(section) };
+    if (typeof window !== "undefined" && !isAdminRole(role) && section !== "unavailable") {
+      const pathSection = getNavigationSectionFromPath(window.location.pathname);
+      if (pathSection === "accounting_budgets") {
+        return {
+          section: "accounting_budgets",
+          page: getInitialPage("accounting_budgets") || "Office Budget Ledgers",
+        };
+      }
+    }
+    return readNavigationLocation(role, getInitialPage);
   };
   const [activeSection, setActiveSection] = useState(() => {
     if (typeof window === "undefined") return getDefaultSection(role);

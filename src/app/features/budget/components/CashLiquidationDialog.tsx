@@ -15,7 +15,17 @@ import {
   DialogTitle,
 } from "../../../components/ui/dialog";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
-import { diffCentavos, exceedsCentavos, sumCentavos } from "../../../shared/currency";
+import {
+  diffCentavos,
+  exceedsCentavos,
+  formatCentavos,
+  formatPeso,
+  fromCentavos,
+  gtCentavos,
+  sumByCentavos,
+  sumCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import type { PettyCashRequest, ReceiptDraft } from "../types";
 import { createReceiptSignedUrl, findSavedLiquidation, submitPettyCashLiquidation, type LiquidationAttempt } from "../services/budgetService";
@@ -28,12 +38,14 @@ import {
   isDeterministicClearanceRejection,
   type ReceiptSubmissionClearance,
 } from "../services/workFinancialClearanceService";
-import { peso } from "./budgetUi";
 import { financialFailureIsUncertain, financialWriteFeedback } from "../financialReceipts";
 import { ReceiptItemEditor } from "./ReceiptItemEditor";
-import { moneyCents } from "../selectors/budgetSections";
 import { liquidationInputError } from "../validation/financialValidation";
-import { validateCashLiquidation } from "../validation/liquidationValidation";
+import { DEFAULT_LIQUIDATION_DUE_DAYS, DEFAULT_PER_RECEIPT_LIMIT } from "../constants";
+import {
+  LIQUIDATION_OVERRIDE_MAX_LENGTH,
+  validateCashLiquidation,
+} from "../validation/liquidationValidation";
 import {
   getPhilippineCalendarDate,
   isLiquidationCurrentlyOverdue,
@@ -56,23 +68,34 @@ function formatFileSize(bytes: number): string {
 export function CashLiquidationDialog({
   request,
   orgId,
-  perReceiptLimit: _perReceiptLimit,
-  liquidationDueDays,
-  allowReceiptOverride: _allowReceiptOverride,
+  perReceiptLimit,
+  liquidationDueDays = DEFAULT_LIQUIDATION_DUE_DAYS,
+  allowReceiptOverride,
+  allowReceiptLimitOverride,
   onClose,
   onSaved,
 }: {
   request: PettyCashRequest;
   orgId: string;
-  perReceiptLimit: number;
-  liquidationDueDays: number;
-  allowReceiptOverride: boolean;
+  perReceiptLimit?: number;
+  liquidationDueDays?: number;
+  allowReceiptOverride?: boolean;
+  allowReceiptLimitOverride?: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
   const actor = user?.id ?? "";
+  const effectivePerReceiptLimit =
+    typeof perReceiptLimit === "number" &&
+    Number.isFinite(perReceiptLimit) &&
+    perReceiptLimit > 0
+      ? perReceiptLimit
+      : DEFAULT_PER_RECEIPT_LIMIT;
+  const effectiveAllowReceiptOverride = Boolean(
+    allowReceiptLimitOverride ?? allowReceiptOverride ?? false,
+  );
   const actionKey = pendingActionKey(actor, "cash-liquidation", orgId, request.id);
   const recovery = usePendingAction<LiquidationAttempt>(actionKey);
   const approved = request.releasedAmount || 0;
@@ -186,8 +209,7 @@ export function CashLiquidationDialog({
         setRolledUpCount(mapped.length);
         setReceipts(mapped);
         if (!itemized) {
-          const total = mapped.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-          setSpent(Math.round(total * 100) / 100);
+          setSpent(sumByCentavos(mapped, (item) => Number(item.amount) || 0));
         }
       })
       .catch(() => {});
@@ -221,8 +243,21 @@ export function CashLiquidationDialog({
         refundReceiptNumber,
         refundDate,
         note,
+        perReceiptLimit: effectivePerReceiptLimit,
+        allowReceiptLimitOverride: effectiveAllowReceiptOverride,
       }),
-    [approved, itemized, sources, spent, receipts, refundReceiptNumber, refundDate, note],
+    [
+      approved,
+      itemized,
+      sources,
+      spent,
+      receipts,
+      refundReceiptNumber,
+      refundDate,
+      note,
+      effectivePerReceiptLimit,
+      effectiveAllowReceiptOverride,
+    ],
   );
 
   const hasInvalidDateText =
@@ -247,7 +282,11 @@ export function CashLiquidationDialog({
         return;
       }
       if (!validation.isValid) {
-        if (validation.overLimitBlocked || validation.blockingErrors.length === 0) {
+        if (
+          validation.overLimitBlocked ||
+          validation.perReceiptLimitBlocked ||
+          validation.blockingErrors.length === 0
+        ) {
           setError(validation.blockingErrors[0] || "Fix the highlighted fields before submitting.");
         } else {
           setError("");
@@ -275,13 +314,24 @@ export function CashLiquidationDialog({
     let confirmed = false;
     try {
       await withPendingActionLock(actionKey, async () => {
+        const normalizedReceipts = receipts.map((receipt) => {
+          const trimmedOverride = receipt.overrideReason?.trim();
+          const needsOverride =
+            effectiveAllowReceiptOverride &&
+            gtCentavos(effectivePerReceiptLimit, 0) &&
+            exceedsCentavos(receipt.amount, effectivePerReceiptLimit);
+          return {
+            ...receipt,
+            overrideReason: needsOverride && trimmedOverride ? trimmedOverride : undefined,
+          };
+        });
         const attempt = recovery.value ?? {
           actor,
           orgId,
           requestId: request.id,
           spent,
           note,
-          receipts,
+          receipts: normalizedReceipts,
           refundReceiptNumber: validation.requiresCashReturn ? refundReceiptNumber : "",
           refundDate: validation.requiresCashReturn ? refundDate : "",
           idempotencyKey: crypto.randomUUID(),
@@ -349,7 +399,11 @@ export function CashLiquidationDialog({
     saved ||
     busy ||
     !recovery.ready ||
-    (!recovery.value && (!editable || validation.overLimitBlocked || hasInvalidDateText));
+    (!recovery.value &&
+      (!editable ||
+        validation.overLimitBlocked ||
+        validation.perReceiptLimitBlocked ||
+        hasInvalidDateText));
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -412,7 +466,13 @@ export function CashLiquidationDialog({
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3.5 py-2.5 text-[12px] text-muted-foreground">
               <span>
-                <strong className="font-semibold text-foreground">Due {deadlineLabel}</strong> · Attach a photo or PDF receipt for each claimed expense.
+                <strong className="font-semibold text-foreground">Due {deadlineLabel}</strong> ·{" "}
+                Single-receipt limit{" "}
+                <strong className="font-semibold text-foreground tabular-nums">
+                  {formatPeso(effectivePerReceiptLimit)}
+                </strong>
+                {effectiveAllowReceiptOverride ? " (written override allowed)" : ""} · Attach a photo
+                or PDF receipt for each claimed expense.
               </span>
             </div>
           )}
@@ -430,7 +490,7 @@ export function CashLiquidationDialog({
               <div className="rounded-lg border border-border bg-card px-3 py-2.5">
                 <dt className="text-[11px] font-medium text-muted-foreground">Released cash</dt>
                 <dd className="mt-1 text-[16px] font-semibold tabular-nums text-foreground">
-                  {peso.format(approved)}
+                  {formatPeso(approved)}
                 </dd>
               </div>
               <div
@@ -450,11 +510,11 @@ export function CashLiquidationDialog({
                       : "text-primary"
                   }`}
                 >
-                  {peso.format(receiptTotal)}
+                  {formatPeso(receiptTotal)}
                 </dd>
                 {validation.exceedsReleased && (
                   <p className="mt-0.5 text-[11px] font-medium tabular-nums text-destructive">
-                    Over by {peso.format(validation.overReleasedCents / 100)}
+                    Over by {formatCentavos(validation.overReleasedCents)}
                   </p>
                 )}
               </div>
@@ -465,7 +525,7 @@ export function CashLiquidationDialog({
                     validation.exceedsReleased ? "text-destructive" : "text-foreground"
                   }`}
                 >
-                  {validation.exceedsReleased ? "Exceeds limit" : peso.format(unusedCash)}
+                  {validation.exceedsReleased ? "Exceeds limit" : formatPeso(unusedCash)}
                 </dd>
               </div>
             </dl>
@@ -510,10 +570,10 @@ export function CashLiquidationDialog({
                   >
                     <span className="font-medium">{source.label}</span>
                     <span className="tabular-nums">
-                      <strong>{peso.format(source.usedAmount)}</strong> / {peso.format(source.approvedAmount)}
+                      <strong>{formatPeso(source.usedAmount)}</strong> / {formatPeso(source.approvedAmount)}
                       {source.exceeded
-                        ? ` · Over by ${peso.format(source.overByAmount)}`
-                        : ` · ${peso.format(source.remainingAmount)} left`}
+                        ? ` · Over by ${formatPeso(source.overByAmount)}`
+                        : ` · ${formatPeso(source.remainingAmount)} left`}
                     </span>
                   </div>
                 ))}
@@ -533,10 +593,29 @@ export function CashLiquidationDialog({
                 {validation.releasedError && <p>{validation.releasedError}</p>}
                 {validation.exceededSources.map((source) => (
                   <p key={source.allocationLineId}>
-                    {source.label} total ({peso.format(source.usedAmount)}) exceeds its approved funding of{" "}
-                    {peso.format(source.approvedAmount)} by {peso.format(source.overByAmount)}.
+                    {source.label} total ({formatPeso(source.usedAmount)}) exceeds its approved funding of{" "}
+                    {formatPeso(source.approvedAmount)} by {formatPeso(source.overByAmount)}.
                   </p>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {validation.perReceiptLimitBlocked && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-[12.5px] text-destructive"
+            >
+              <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  Receipt exceeds the {formatPeso(effectivePerReceiptLimit)} single-receipt limit — submission blocked
+                </p>
+                <p>
+                  Office Budget limits each single receipt to{" "}
+                  <strong className="tabular-nums">{formatPeso(effectivePerReceiptLimit)}</strong>{" "}
+                  and single-receipt overrides are disabled. Split or adjust receipts to stay within the limit.
+                </p>
               </div>
             </div>
           )}
@@ -588,15 +667,24 @@ export function CashLiquidationDialog({
                   ? rErr?.receiptDate || ""
                   : "";
               const amountOverApproved = exceedsCentavos(receipt.amount, approved);
+              const amountOverPerReceiptCap = Boolean(rErr?.perReceiptLimitError);
+              const showOverrideInput =
+                Boolean(rErr?.exceedsPerReceiptLimit) && effectiveAllowReceiptOverride;
               const amountErr =
-                !itemized && rErr?.amount && amountOverApproved
+                !itemized && rErr?.amount && (amountOverApproved || amountOverPerReceiptCap)
                   ? rErr.amount
                   : showFieldError(`${receipt.id}:amount`)
                     ? rErr?.amount || ""
                     : "";
+              const overrideErr = showFieldError(`${receipt.id}:overrideReason`)
+                ? rErr?.overrideReason || ""
+                : "";
               const descErr = showFieldError(`${receipt.id}:desc`) ? rErr?.description || "" : "";
               const fileErr = showFieldError(`${receipt.id}:file`) ? rErr?.file || "" : "";
               const removeReceiptDisabled = !receiptEditable || receipts.length === 1;
+              const nonItemizedMax = effectiveAllowReceiptOverride
+                ? approved
+                : fromCentavos(Math.min(toCentavos(approved), toCentavos(effectivePerReceiptLimit)));
 
               return (
                 <article
@@ -611,7 +699,7 @@ export function CashLiquidationDialog({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-semibold text-foreground">Receipt {index + 1}</span>
                       <span className="rounded-md bg-muted px-2 py-0.5 text-[11.5px] font-semibold tabular-nums text-foreground">
-                        {peso.format(receipt.amount || 0)}
+                        {formatPeso(receipt.amount || 0)}
                       </span>
                       {receipt.originLabel && (
                         <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
@@ -701,15 +789,32 @@ export function CashLiquidationDialog({
                     />
 
                     {itemized ? (
-                      <div className="flex flex-col justify-center rounded-lg border border-border bg-muted/30 px-3 py-2">
+                      <div
+                        className={`flex flex-col justify-center rounded-lg border px-3 py-2 ${
+                          amountOverApproved || amountOverPerReceiptCap
+                            ? "border-destructive/60 bg-destructive/5"
+                            : showOverrideInput
+                              ? "border-amber-300 bg-amber-50/70"
+                              : "border-border bg-muted/30"
+                        }`}
+                      >
                         <span className="text-[11px] font-medium text-muted-foreground">Receipt total (auto-summed)</span>
                         <output
                           className={`mt-0.5 block text-[14px] font-semibold tabular-nums ${
-                            amountOverApproved ? "text-destructive" : "text-foreground"
+                            amountOverApproved || amountOverPerReceiptCap
+                              ? "text-destructive"
+                              : showOverrideInput
+                                ? "text-amber-900"
+                                : "text-foreground"
                           }`}
                         >
-                          {peso.format(receipt.amount)}
+                          {formatPeso(receipt.amount)}
                         </output>
+                        {amountOverPerReceiptCap && (
+                          <p role="alert" className="mt-0.5 text-[11px] font-medium text-destructive">
+                            {rErr?.perReceiptLimitError}
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <Field
@@ -718,7 +823,7 @@ export function CashLiquidationDialog({
                         type="number"
                         disabled={!receiptEditable}
                         value={receipt.amount || ""}
-                        availableMax={approved}
+                        availableMax={nonItemizedMax}
                         error={amountErr}
                         onBlur={() => markTouched(`${receipt.id}:amount`)}
                         onChange={(value) => {
@@ -727,6 +832,37 @@ export function CashLiquidationDialog({
                         }}
                         inputClassName="text-right tabular-nums"
                       />
+                    )}
+
+                    {showOverrideInput && (
+                      <div className="sm:col-span-2 rounded-lg border border-amber-300/80 bg-amber-50/60 p-3">
+                        <label
+                          htmlFor={`liquidation-override-${receipt.id}`}
+                          className="block text-[11.5px] font-medium text-amber-950"
+                        >
+                          Override reason (required above {formatPeso(effectivePerReceiptLimit)}){" "}
+                          <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">
+                            *
+                          </span>
+                        </label>
+                        <BoundedTextarea
+                          id={`liquidation-override-${receipt.id}`}
+                          disabled={!receiptEditable}
+                          aria-required="true"
+                          maxLength={LIQUIDATION_OVERRIDE_MAX_LENGTH}
+                          value={receipt.overrideReason ?? ""}
+                          error={overrideErr || undefined}
+                          hint={`Explain why this receipt exceeds the ${formatPeso(effectivePerReceiptLimit)} Office Budget single-receipt limit (10–300 characters).`}
+                          onBlur={() => markTouched(`${receipt.id}:overrideReason`)}
+                          onChange={(event) => {
+                            markTouched(`${receipt.id}:overrideReason`);
+                            update(receipt.id, { overrideReason: event.target.value });
+                          }}
+                          rows={2}
+                          placeholder="e.g. Bulk venue rental deposit approved by Office Head under a single official receipt."
+                          className="mt-1 min-h-[64px] w-full rounded-lg border border-amber-300 bg-background px-3 py-2 text-[12.5px] text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-60"
+                        />
+                      </div>
                     )}
 
                     <div className="sm:col-span-2">
@@ -872,11 +1008,11 @@ export function CashLiquidationDialog({
                         setError("");
                         update(receipt.id, {
                           items,
-                          amount:
-                            items.reduce(
-                              (sum, i) => sum + (Number.isFinite(i.amount) && i.amount <= 90000000000 ? moneyCents(i.amount) : 0),
-                              0,
-                            ) / 100,
+                          amount: sumByCentavos(items, (i) =>
+                            Number.isFinite(i.amount) && Math.abs(i.amount) <= 90_000_000_000
+                              ? i.amount
+                              : 0,
+                          ),
                         });
                       }}
                     />
@@ -905,7 +1041,7 @@ export function CashLiquidationDialog({
             <div className="grid gap-3 rounded-xl border border-primary/25 bg-primary/5 p-4 sm:grid-cols-2">
               <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12.5px] font-semibold text-foreground">
-                  Return unused cash · <span className="tabular-nums text-primary">{peso.format(unusedCash)}</span>
+                  Return unused cash · <span className="tabular-nums text-primary">{formatPeso(unusedCash)}</span>
                 </span>
                 <span className="text-[11px] text-muted-foreground">Required when spending is less than released cash</span>
               </div>
@@ -945,7 +1081,7 @@ export function CashLiquidationDialog({
                 }}
               />
               <p className="sm:col-span-2 text-[11.5px] leading-5 text-muted-foreground">
-                Returning <span className="font-semibold tabular-nums text-foreground">{peso.format(unusedCash)}</span>{" "}
+                Returning <span className="font-semibold tabular-nums text-foreground">{formatPeso(unusedCash)}</span>{" "}
                 clears the remaining balance on this cash advance once Accounting verifies your refund receipt.
               </p>
             </div>
@@ -1023,6 +1159,11 @@ export function CashLiquidationDialog({
                 <span className="inline-flex items-center gap-1 font-medium text-destructive">
                   <AlertCircle size={13} aria-hidden="true" />
                   Exceeds available amount — reduce receipt totals
+                </span>
+              ) : validation.perReceiptLimitBlocked ? (
+                <span className="inline-flex items-center gap-1 font-medium text-destructive">
+                  <AlertCircle size={13} aria-hidden="true" />
+                  Exceeds {formatPeso(effectivePerReceiptLimit)} single-receipt limit
                 </span>
               ) : validation.isValid ? (
                 <span className="inline-flex items-center gap-1 font-medium text-primary">

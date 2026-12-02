@@ -22,11 +22,17 @@ import { BudgetPagination } from "./BudgetPagination";
 import { getCurrentFiscalYear } from "../constants";
 import { formatJournalMemoForDisplay } from "../selectors/cashWorkflowRules";
 import { getJournalTotals } from "../selectors/journalSelectors";
-import { peso } from "./budgetUi";
 import { JournalAdjustmentDialog } from "./JournalAdjustmentDialog";
 import { JournalEntryPage } from './JournalEntryPage';
 import { useJournalEntryNavigation } from '../hooks/useJournalEntryNavigation';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
+import {
+  formatCentavos,
+  formatPeso,
+  gtCentavos,
+  gteCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import { Badge } from "../../../components/ui/badge";
 import { useToast } from "../../../components/ui/Toast";
 import { BudgetTableRegion } from './BudgetTableRegion';
@@ -113,10 +119,19 @@ function GeneralJournalView({
     query,
     startDate,
   ]);
-  const totals = useMemo(
-    () => getJournalTotals(filteredEntries),
-    [filteredEntries],
-  );
+  const { debitCents, creditCents, diffCents, isBalanced, isFooterBalanced } = useMemo(() => {
+    const totals = getJournalTotals(filteredEntries);
+    const dCents = toCentavos(totals.debit);
+    const cCents = toCentavos(totals.credit);
+    const deltaCents = dCents - cCents;
+    return {
+      debitCents: dCents,
+      creditCents: cCents,
+      diffCents: deltaCents,
+      isBalanced: deltaCents === 0 && (filteredEntries.length === 0 || dCents > 0),
+      isFooterBalanced: deltaCents === 0 && dCents > 0,
+    };
+  }, [filteredEntries]);
   const pagination = useBudgetPagination(
     filteredEntries,
     `${scope}:${query}:${classification}:${startDate}:${endDate}`,
@@ -132,22 +147,22 @@ function GeneralJournalView({
         <JournalMetric
           icon={<Scale size={16} aria-hidden="true" />}
           label="Trial balance"
-          value={journal.error ? "Unavailable" : peso.format(totals.debit)}
-          note={`Credits ${peso.format(totals.credit)}`}
-          good={!journal.error && Math.abs(totals.delta) <= 0.009}
+          value={journal.error ? "Unavailable" : formatCentavos(debitCents)}
+          note={`Credits ${formatCentavos(creditCents)}`}
+          good={!journal.error && isBalanced}
         />
         <JournalMetric
           icon={<CheckCircle2 size={16} aria-hidden="true" />}
           label="Balance delta"
           value={
-            journal.error ? "Unavailable" : peso.format(Math.abs(totals.delta))
+            journal.error ? "Unavailable" : formatCentavos(Math.abs(diffCents))
           }
           note={
-            Math.abs(totals.delta) <= 0.009
+            isBalanced
               ? "Debits equal credits"
               : "Reconciliation required"
           }
-          good={!journal.error && Math.abs(totals.delta) <= 0.009}
+          good={!journal.error && isBalanced}
         />
         <JournalMetric
           icon={<BookOpenCheck size={16} aria-hidden="true" />}
@@ -155,14 +170,14 @@ function GeneralJournalView({
           value={
             available == null
               ? "Linked to annual budget"
-              : peso.format(available)
+              : formatPeso(available)
           }
           note={
             approvedBudget == null
               ? `${fiscalYear} journal view`
               : "Available after holds and commitments"
           }
-          good={available == null || available >= 0}
+          good={available == null || gteCentavos(available, 0)}
         />
       </div>
       {journal.error && (
@@ -299,10 +314,10 @@ function GeneralJournalView({
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-right text-[14px] tabular-nums">
-                          {line.debit ? peso.format(line.debit) : "—"}
+                          {gtCentavos(line.debit, 0) ? formatPeso(line.debit) : "—"}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-right text-[14px] tabular-nums">
-                          {line.credit ? peso.format(line.credit) : "—"}
+                          {gtCentavos(line.credit, 0) ? formatPeso(line.credit) : "—"}
                         </td>
                         <td className="max-w-[260px] px-4 py-3 text-[14px] text-neutral-500">
                           {index === 0 && (
@@ -325,13 +340,13 @@ function GeneralJournalView({
                     Filtered trial balance ({filteredEntries.length} {filteredEntries.length === 1 ? "entry" : "entries"})
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap text-right text-[14px] tabular-nums">
-                    {peso.format(totals.debit)}
+                    {formatCentavos(debitCents)}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap text-right text-[14px] tabular-nums">
-                    {peso.format(totals.credit)}
+                    {formatCentavos(creditCents)}
                   </td>
                   <td className="px-4 py-3">
-                    <Badge variant="outline" className="eflow-financial-status" data-tone={Math.abs(totals.delta) <= 0.009 ? "positive" : "negative"}>{Math.abs(totals.delta) <= 0.009 ? "Balanced" : `Delta ${peso.format(totals.delta)}`}</Badge>
+                    <Badge variant="outline" className="eflow-financial-status" data-tone={isFooterBalanced ? "positive" : "negative"}>{isFooterBalanced ? "Balanced" : `Delta ${formatCentavos(diffCents)}`}</Badge>
                   </td>
                 </tr>
               </tfoot>

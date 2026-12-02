@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttentionBox, Button as VibeButton } from "@vibe/core";
-import { Banknote, BookOpenCheck, Landmark, ReceiptText, RefreshCw } from "lucide-react";
+import { Banknote, BookOpenCheck, Check, Clock3, Landmark, ReceiptText, RefreshCw, RotateCcw, WalletCards, X } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
+import { isAdminRole } from "../../../shared/roles";
+import { formatManilaDateTime } from "../../../shared/calendarDisplay";
+import { INPUT_LIMITS } from "../../../shared/inputLimits";
+import { readableUiError } from "../../../shared/userFacingError";
+import { DecisionModal } from "../../../components/ui/DecisionModal";
+import { useToast } from "../../../components/ui/Toast";
+import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { getCurrentFiscalYear } from "../constants";
 import { useDepartmentBudget } from "../hooks/useDepartmentBudget";
 import { useGeneralJournal } from "../hooks/useGeneralJournal";
@@ -14,6 +21,16 @@ import { GeneralJournalWorkspace } from "./GeneralJournalWorkspace";
 import { AccountingOverview } from "./AccountingOverview";
 import { AccountingDestinationControl } from "./AccountingDestinationControl";
 import { WorkspaceHeader } from "../../../components/ui/workspace";
+import { formatPeso, sumByCentavos } from "../../../shared/currency";
+import { formatFundingRequestCode } from "../selectors/cashWorkflowRules";
+import { createReceiptSignedUrl } from "../services/budgetService";
+import type { DepartmentBudgetBundle, PettyCashRequest } from "../types";
+import type { WorkflowActiveEntityState } from "../../workflows/types";
+import {
+  advanceWorkflowToken,
+  fetchActiveEntityStates,
+  WORKFLOWS_CHANGED_EVENT,
+} from "../../workflows/services/workflowService";
 
 import {
   ACCOUNTING_VIEWS,
@@ -30,14 +47,22 @@ import { getNavigationPermission, readRouteFiscalYear, writeNavigationLocation }
 import { useOrgs } from "../../../hooks/useSupabaseData";
 import "../accountingWorkspace.css";
 
+const PENDING_CASH_REQUEST_STATUSES = new Set([
+  "pending",
+  "pending_leader_review",
+  "pending_department_approval",
+]);
+
 type AccountingWorkspaceProps = { view: AccountingWorkspaceView; onNavigate?: (section: string, page: string) => void };
 export function AccountingStaffWorkspace(props: AccountingWorkspaceProps) {
   const { userProfile } = useAuth();
   const orgId = userProfile?.org_id || userProfile?.departmentId || '';
-  return <ScopedAccountingWorkspace key={`${userProfile?.id}:${userProfile?.role}:${orgId}`} {...props} />;
+  return <ScopedAccountingWorkspace key={`${userProfile?.id}:${userProfile?.role}:${userProfile?.custom_role_key || ''}:${orgId}`} {...props} />;
 }
 function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: AccountingWorkspaceProps) {
   const { userProfile, can } = useAuth();
+  const isAdmin = isAdminRole(userProfile?.role);
+  const hasPerm = (permission: string) => !isAdmin && typeof can === "function" && can(permission);
   const { orgs } = useOrgs();
   const [view, setView] = useState(suppliedView);
   useEffect(() => setView(suppliedView), [suppliedView]);
@@ -63,6 +88,37 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
   }, []);
   const budget = useDepartmentBudget(orgId, fiscalYear);
   const journal = useGeneralJournal(orgId, fiscalYear, userProfile?.id);
+  const [cashWorkflowStates, setCashWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const pendingCashIdsKey = useMemo(
+    () =>
+      budget.requests
+        .filter((item) => PENDING_CASH_REQUEST_STATUSES.has(item.status))
+        .map((item) => item.id)
+        .sort()
+        .join(","),
+    [budget.requests],
+  );
+  const loadCashWorkflowStates = useCallback(() => {
+    const ids = pendingCashIdsKey ? pendingCashIdsKey.split(",") : [];
+    if (!ids.length) {
+      setCashWorkflowStates({});
+      return;
+    }
+    void fetchActiveEntityStates("petty_cash_request", ids)
+      .then((states) => setCashWorkflowStates(states))
+      .catch(() => {});
+  }, [pendingCashIdsKey]);
+  useEffect(() => {
+    loadCashWorkflowStates();
+    if (typeof window === "undefined") return;
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadCashWorkflowStates);
+    return () => {
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadCashWorkflowStates);
+    };
+  }, [loadCashWorkflowStates]);
+
   const previousView = useRef(view);
   useEffect(() => {
     if (view === "journal" && previousView.current !== "journal")
@@ -70,15 +126,19 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
     previousView.current = view;
   }, [view, journal.refresh]);
 
-  const settledExpenses = budget.requests.reduce(
-    (sum, request) =>
-      sum + (request.status === "settled" ? request.actualSpent || 0 : 0),
-    0,
+  const refreshAll = useCallback(async () => {
+    await budget.refresh();
+    await journal.refresh();
+    loadCashWorkflowStates();
+  }, [budget, journal, loadCashWorkflowStates]);
+
+  const settledExpenses = sumByCentavos(
+    budget.requests,
+    (request) => (request.status === "settled" ? request.actualSpent || 0 : 0),
   );
-  const returnedCash = budget.requests.reduce(
-    (sum, request) =>
-      sum + (request.status === "settled" ? request.returnedAmount || 0 : 0),
-    0,
+  const returnedCash = sumByCentavos(
+    budget.requests,
+    (request) => (request.status === "settled" ? request.returnedAmount || 0 : 0),
   );
   const title = {
     overview: "Accounting Overview",
@@ -94,7 +154,7 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
         <AttentionBox
           type="warning"
           title="Office assignment required"
-          text="Accounting Staff access is always scoped to one office. Ask the Head or Admin to assign your account to a office."
+          text="Accounting workspace access is scoped to one office. Ask your Office Head or Admin to assign your account to an office."
         />
       </div>
     );
@@ -111,7 +171,7 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
               kind="tertiary"
               size="small"
               disabled={budget.loading || budget.refreshing}
-              onClick={() => { void budget.refresh(); void journal.refresh(); }}
+              onClick={() => { void refreshAll(); }}
             >
               <RefreshCw size={15} aria-hidden="true" />
               <span className="ml-1.5">Refresh</span>
@@ -128,7 +188,7 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
         } />
         <AccountingDestinationControl value={view} items={ACCOUNTING_VIEWS.filter(item => {
           const permission = getNavigationPermission(userProfile?.role || '', item.section);
-          return Boolean(permission && can(permission));
+          return Boolean(permission && hasPerm(permission));
         })} onChange={selectView} />
         {budget.error && view !== "budgets" && (
           <div role="alert">
@@ -149,16 +209,32 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
         {budget.loading ? (
           <AccountingWorkspaceViewSkeleton view={view} />
         ) : budget.error && !budget.summary && ["releases", "settlements", "audit"].includes(view) ? null : view === "overview" ? (
-          <AccountingOverview
-            budget={budget}
-            orgId={orgId}
-            journalCount={journal.error || journal.loading ? undefined : journal.entries.length}
-            onSettlements={can("navigation.accounting_releases") ? () => selectView("settlements") : undefined}
-            onReleases={can('navigation.accounting_releases')?()=>selectView('releases'):undefined}
-            onBudgets={can('navigation.department_budgets')?()=>selectView('budgets'):undefined}
-          />
+          <div className="space-y-4">
+            <AccountingTaskCashVerificationSection
+              data={budget}
+              workflowStates={cashWorkflowStates}
+              isAdmin={isAdmin}
+              onChanged={refreshAll}
+            />
+            <AccountingOverview
+              budget={budget}
+              orgId={orgId}
+              journalCount={journal.error || journal.loading ? undefined : journal.entries.length}
+              onSettlements={hasPerm("navigation.accounting_releases") ? () => selectView("settlements") : undefined}
+              onReleases={hasPerm('navigation.accounting_releases')?()=>selectView('releases'):undefined}
+              onBudgets={hasPerm('navigation.department_budgets')?()=>selectView('budgets'):undefined}
+            />
+          </div>
         ) : view === "releases" ? (
-          <BudgetReleasesPanel data={budget} onChanged={budget.refresh} onOpenSettlements={() => selectView("settlements")} />
+          <div className="space-y-4">
+            <AccountingTaskCashVerificationSection
+              data={budget}
+              workflowStates={cashWorkflowStates}
+              isAdmin={isAdmin}
+              onChanged={refreshAll}
+            />
+            <BudgetReleasesPanel data={budget} onChanged={budget.refresh} onOpenSettlements={() => selectView("settlements")} />
+          </div>
         ) : view === "settlements" ? (
           <AccountingSettlementQueue data={budget} onChanged={budget.refresh} />
         ) : view === "budgets" ? (
@@ -182,6 +258,349 @@ function ScopedAccountingWorkspace({ view: suppliedView, onNavigate }: Accountin
         )}
       </div>
     </div>
+  );
+}
+
+function AccountingTaskCashVerificationSection({
+  data,
+  workflowStates,
+  isAdmin,
+  onChanged,
+}: {
+  data: DepartmentBudgetBundle;
+  workflowStates: Record<string, WorkflowActiveEntityState>;
+  isAdmin: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const confirmation = useConfirmation();
+  const [busyId, setBusyId] = useState("");
+  const [error, setError] = useState("");
+  const [decisionTarget, setDecisionTarget] = useState<{
+    request: PettyCashRequest;
+    tokenId: string;
+    action: "return" | "reject";
+    stageLabel: string;
+  } | null>(null);
+  const [remarks, setRemarks] = useState("");
+  const inFlight = useRef(false);
+
+  const commitmentById = useMemo(
+    () => new Map(data.commitments.map((item) => [item.id, item])),
+    [data.commitments],
+  );
+  const lineById = useMemo(
+    () => new Map(data.allocationLines.map((item) => [item.id, item])),
+    [data.allocationLines],
+  );
+
+  const rows = useMemo(() => {
+    const items = data.requests
+      .filter((request) => {
+        if (!PENDING_CASH_REQUEST_STATUSES.has(request.status)) return false;
+        const wf = workflowStates[request.id];
+        return Boolean(wf && (wf.canAct || wf.instanceStatus === "in_progress"));
+      })
+      .map((request) => ({
+        request,
+        wf: workflowStates[request.id],
+      }));
+    items.sort((a, b) => {
+      const aAct = !isAdmin && a.wf?.canAct ? 1 : 0;
+      const bAct = !isAdmin && b.wf?.canAct ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+      return b.request.createdAt - a.request.createdAt;
+    });
+    return items;
+  }, [data.requests, workflowStates, isAdmin]);
+
+  const actionableCount = rows.filter(
+    ({ wf }) => !isAdmin && Boolean(wf?.tokenId && wf.canAct),
+  ).length;
+
+  const openAttachment = async (filePath: string) => {
+    try {
+      window.open(
+        await createReceiptSignedUrl(filePath),
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } catch (caught) {
+      toast(readableUiError(caught, "Could not open attachment.", "read"), "error");
+    }
+  };
+
+  const runTokenAction = async (
+    request: PettyCashRequest,
+    tokenId: string,
+    action: "approve" | "return" | "reject",
+    reasonText: string,
+    stageLabel?: string | null,
+  ) => {
+    if (inFlight.current || busyId) return false;
+    inFlight.current = true;
+    setError("");
+    try {
+      if (action === "approve") {
+        const accepted = await confirmation.confirm({
+          title: stageLabel ? `Approve "${stageLabel}"?` : "Approve task cash request?",
+          description: `${formatFundingRequestCode(request.requestNumber)} · ${request.purpose} (${formatPeso(request.requestedAmount)}) requested by ${request.requesterName || "Staff"}. Approving advances the live workflow and schedules the cash release when all approval steps finish.`,
+          actionLabel: "Yes, approve",
+          tone: "approve",
+        });
+        if (!accepted) return false;
+      }
+      setBusyId(request.id);
+      await advanceWorkflowToken(tokenId, action, reasonText);
+      await onChanged();
+      toast(
+        action === "approve"
+          ? `Approved ${formatFundingRequestCode(request.requestNumber)}.`
+          : action === "return"
+            ? `Returned ${formatFundingRequestCode(request.requestNumber)} for revision.`
+            : `Declined ${formatFundingRequestCode(request.requestNumber)}.`,
+        action === "approve" ? "success" : "warning",
+      );
+      return true;
+    } catch (caught) {
+      const msg = readableUiError(caught, "Could not save task cash decision.", "write");
+      setError(msg);
+      toast(msg, "error");
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusyId("");
+    }
+  };
+
+  if (rows.length === 0) return null;
+
+  return (
+    <section
+      className="eflow-accounting-panel"
+      aria-label="Task cash requests awaiting verification"
+    >
+      <header className="eflow-accounting-panel__header">
+        <div className="eflow-accounting-panel__title">
+          <WalletCards size={17} aria-hidden="true" />
+          <div>
+            <h3>Task cash requests awaiting verification</h3>
+            <p>
+              Verify and approve task-linked cash requests directly here before scheduling and releasing funds.
+            </p>
+          </div>
+        </div>
+        <span className="rounded-[5px] border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-amber-800">
+          {actionableCount > 0 ? `${actionableCount} ready for your action` : `${rows.length} in progress`}
+        </span>
+      </header>
+
+      {error && !decisionTarget && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 rounded-[8px] border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="divide-y divide-border/70">
+        {rows.map(({ request, wf }) => {
+          const line = request.allocationLineId
+            ? lineById.get(request.allocationLineId)
+            : undefined;
+          const attachments = data.requestAttachments.filter(
+            (item) => item.requestId === request.id,
+          );
+          const hierarchy = [
+            commitmentById.get(request.commitmentId)?.title,
+            request.taskTitle,
+            request.subtaskTitle,
+          ]
+            .filter(Boolean)
+            .join(" → ");
+          const canAct = !isAdmin && Boolean(wf?.tokenId && wf.canAct);
+          const showQuorum = Boolean(
+            wf && wf.approvalPolicy === "all_in_scope" && wf.approvalsRequired > 1,
+          );
+          const dueLabel = wf?.dueAt ? formatManilaDateTime(wf.dueAt, "") : "";
+          const rowBusy = busyId === request.id;
+
+          return (
+            <div
+              key={request.id}
+              className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-foreground">
+                    {formatFundingRequestCode(request.requestNumber)} · {hierarchy || "Funded work"}
+                  </span>
+                  {wf?.nodeLabel && (
+                    <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      {wf.nodeLabel}
+                    </span>
+                  )}
+                  {wf?.targetRoleLabel && (
+                    <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                      {wf.targetRoleLabel}
+                    </span>
+                  )}
+                  {showQuorum && wf && (
+                    <span className="inline-flex items-center rounded-[5px] border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800">
+                      {wf.approvalsRecorded} of {wf.approvalsRequired} approved
+                    </span>
+                  )}
+                  {dueLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-[5px] border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      <Clock3 size={11} aria-hidden="true" />
+                      Due {dueLabel}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {request.requesterName || "Staff"} · {request.purpose}
+                  {line ? ` · ${line.category} / ${line.particular} / ${line.fundSource}` : ""}
+                </div>
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {attachments.map((att) => (
+                      <button
+                        key={att.id}
+                        type="button"
+                        onClick={() => void openAttachment(att.filePath)}
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                      >
+                        {att.fileName}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="mr-1 text-sm font-semibold tabular-nums text-foreground">
+                  {formatPeso(request.requestedAmount)}
+                </strong>
+                {canAct && wf?.tokenId ? (
+                  <>
+                    {wf.canReturn && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(busyId)}
+                        onClick={() => {
+                          setError("");
+                          setRemarks("");
+                          setDecisionTarget({
+                            request,
+                            tokenId: wf.tokenId!,
+                            action: "return",
+                            stageLabel: wf.nodeLabel || "Verification",
+                          });
+                        }}
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                        <span className="ml-1">Return</span>
+                      </Button>
+                    )}
+                    {wf.canReject && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={Boolean(busyId)}
+                        onClick={() => {
+                          setError("");
+                          setRemarks("");
+                          setDecisionTarget({
+                            request,
+                            tokenId: wf.tokenId!,
+                            action: "reject",
+                            stageLabel: wf.nodeLabel || "Verification",
+                          });
+                        }}
+                      >
+                        <X size={13} aria-hidden="true" />
+                        <span className="ml-1">Decline</span>
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={Boolean(busyId)}
+                      onClick={() =>
+                        void runTokenAction(
+                          request,
+                          wf.tokenId!,
+                          "approve",
+                          "Verified by Accounting",
+                          wf.nodeLabel,
+                        )
+                      }
+                    >
+                      <Check size={13} aria-hidden="true" />
+                      <span className="ml-1">{rowBusy ? "Saving…" : "Approve"}</span>
+                    </Button>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                    Waiting on: {wf?.nodeLabel || "Approval"}
+                    {wf?.targetRoleLabel ? ` (${wf.targetRoleLabel})` : ""}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {decisionTarget && (
+        <DecisionModal
+          title={
+            decisionTarget.action === "return"
+              ? "Return task cash request"
+              : "Decline task cash request"
+          }
+          description={`${formatFundingRequestCode(decisionTarget.request.requestNumber)} · ${decisionTarget.request.purpose} (${formatPeso(decisionTarget.request.requestedAmount)}). Provide clear remarks for the requester.`}
+          decision={decisionTarget.action === "return" ? "changes" : "reject"}
+          confirmLabel={
+            decisionTarget.action === "return" ? "Return for revision" : "Decline request"
+          }
+          reasonLabel="Remarks (required)"
+          requireReason
+          minReasonLength={5}
+          maxReasonLength={INPUT_LIMITS.REASON}
+          reason={remarks}
+          onReasonChange={setRemarks}
+          busy={Boolean(busyId)}
+          error={error}
+          onCancel={() => {
+            if (busyId || inFlight.current) return;
+            setDecisionTarget(null);
+            setRemarks("");
+            setError("");
+          }}
+          onConfirm={() => {
+            const target = decisionTarget;
+            void runTokenAction(
+              target.request,
+              target.tokenId,
+              target.action,
+              remarks.trim(),
+              target.stageLabel,
+            ).then((ok) => {
+              if (ok) {
+                setDecisionTarget(null);
+                setRemarks("");
+              }
+            });
+          }}
+        />
+      )}
+      {confirmation.dialog}
+    </section>
   );
 }
 

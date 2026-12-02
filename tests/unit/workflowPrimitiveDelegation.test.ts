@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 const sharedPrimitives = readFileSync("src/app/components/workflow/primitives.tsx", "utf8");
 const settingsPrimitives = readFileSync("src/app/features/settings/components/settingsPrimitives.tsx", "utf8");
 const settingsContent = readFileSync("src/app/features/settings/components/SettingsContent.tsx", "utf8");
-const financePrimitives = readFileSync("src/app/features/role-finance/components/primitives.tsx", "utf8");
 const legislativePrimitives = readFileSync("src/app/features/role-legislative/session/components/primitives.tsx", "utf8");
 
 describe("feature primitive delegation", () => {
@@ -24,8 +23,8 @@ describe("feature primitive delegation", () => {
     expect(settingsContent).toContain('bg-[var(--eflow-surface)]');
   });
 
-  it("routes finance and legislative headers, buttons, and stats through workflow primitives", () => {
-    for (const source of [financePrimitives, legislativePrimitives]) {
+  it("routes legislative headers, buttons, and stats through workflow primitives", () => {
+    for (const source of [legislativePrimitives]) {
       expect(source).toContain("PageHeader as WorkflowPageHeader");
       expect(source).toContain("StatCard as WorkflowStatCard");
       expect(source).toContain("WButton");

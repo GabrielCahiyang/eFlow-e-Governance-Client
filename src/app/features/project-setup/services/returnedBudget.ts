@@ -1,4 +1,5 @@
 import {supabase} from '../../../../lib/supabase';
+import {fromCentavos,toCentavos} from '../../../shared/currency';
 
 export interface ReturnedBudget {
  /** Unused task budget returned to the project when work was completed. */
@@ -10,7 +11,7 @@ export interface ReturnedBudget {
 }
 
 const EMPTY:ReturnedBudget={task:0,subtasks:new Map()};
-const cents=(value:unknown)=>{const n=Number(value);return Number.isFinite(n)&&n>0?Math.round(n*100):0;};
+const positiveCentavos=(value:unknown)=>{const n=Number(value);return Number.isFinite(n)&&n>0?toCentavos(n):0;};
 
 /**
  * Completing work returns its unused allocation to the project budget, which
@@ -24,11 +25,11 @@ export async function fetchReturnedBudget(taskId:string):Promise<ReturnedBudget>
  let task=0;const subtasks=new Map<string,number>();let lastReturnedAt:string|undefined;
  for(const row of data??[]){
   const meta=(row.metadata??{}) as {scope?:string;subtaskId?:string|null;returned?:number};
-  const amount=cents(meta.returned);if(!amount)continue;
+  const amount=positiveCentavos(meta.returned);if(!amount)continue;
   lastReturnedAt=row.created_at as string;
   if(meta.scope==='subtask'&&meta.subtaskId)subtasks.set(meta.subtaskId,(subtasks.get(meta.subtaskId)??0)+amount);
   else task+=amount;
  }
- const result:ReturnedBudget={task:task/100,subtasks:new Map([...subtasks].map(([id,value])=>[id,value/100])),lastReturnedAt};
+ const result:ReturnedBudget={task:fromCentavos(task),subtasks:new Map([...subtasks].map(([id,value])=>[id,fromCentavos(value)])),lastReturnedAt};
  return task===0&&!subtasks.size?EMPTY:result;
 }

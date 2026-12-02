@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { readableUiError } from '../../../shared/userFacingError';
 import { CheckCircle2, Inbox, ReceiptText } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
+import { isAdminRole } from "../../../shared/roles";
 import { PageHeader } from "../../../components/workflow/primitives";
 import { WorkspaceLoadingSkeleton } from "../../../components/workflow/WorkspaceLoadingSkeleton";
 import { useDepartmentBudget } from "../hooks/useDepartmentBudget";
@@ -12,11 +13,22 @@ import { FiscalYearControl } from "./FiscalYearControl";
 import { getCurrentFiscalYear } from "../constants";
 import type { NotificationNavigationIntent } from "../../notifications";
 import type { CashReviewFocus } from "../types";
+import type { WorkflowActiveEntityState } from "../../workflows/types";
+import {
+  fetchActiveEntityStates,
+  WORKFLOWS_CHANGED_EVENT,
+} from "../../workflows/services/workflowService";
 import { isLiquidationLate } from "../selectors/cashWorkflowRules";
 import { IndependentReviewQueueContents } from './IndependentReviewQueue';
 import { useIndependentReviews } from '../hooks/useIndependentReviews';
 import { getLiquidationFiscalYear, independentReviewAllowsPosting, needsLeadershipReview } from '../services/independentReviewService';
 import { getPhilippineCalendarDate } from '../../../shared/calendarDates';
+
+const OPEN_CASH_REQUEST_STATUSES = new Set([
+  "pending",
+  "pending_leader_review",
+  "pending_department_approval",
+]);
 
 function BudgetReviewInboxSkeleton() {
   const pulse = "animate-pulse rounded bg-neutral-200/80";
@@ -98,15 +110,65 @@ export function BudgetReviewInbox({
   const budget = useDepartmentBudget(resolvingFocus ? '' : orgId, fiscalYear);
   const independent = useIndependentReviews(budget);
   const currentUserId = userProfile?.id || "";
-  const isDepartmentApprover = userProfile?.role === "head";
-  const canSettle = userProfile?.role === "accounting_staff" && can("accounting.settle_liquidation");
-  const canRelease = userProfile?.role === "accounting_staff" && can("accounting.release_cash");
+  const isAdmin = isAdminRole(userProfile?.role);
+  const hasPerm = (permission: string) =>
+    !isAdmin && typeof can === "function" && can(permission);
+  const isHead = !isAdmin && userProfile?.role === "head";
+  const canReviewBudget =
+    !isAdmin && (isHead || hasPerm("navigation.department_budgets"));
+  const canSettle = !isAdmin && hasPerm("accounting.settle_liquidation");
+  const canRelease = !isAdmin && hasPerm("accounting.release_cash");
+
+  const [workflowStates, setWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const openRequestIdsKey = useMemo(
+    () =>
+      budget.requests
+        .filter((item) => OPEN_CASH_REQUEST_STATUSES.has(item.status))
+        .map((item) => item.id)
+        .sort()
+        .join(","),
+    [budget.requests],
+  );
+  useEffect(() => {
+    const ids = openRequestIdsKey ? openRequestIdsKey.split(",") : [];
+    if (!ids.length) {
+      setWorkflowStates({});
+      return;
+    }
+    let active = true;
+    const loadStates = () => {
+      void fetchActiveEntityStates("petty_cash_request", ids)
+        .then((states) => {
+          if (active) setWorkflowStates(states);
+        })
+        .catch(() => {});
+    };
+    loadStates();
+    if (typeof window === "undefined") return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    };
+  }, [openRequestIdsKey]);
+
   const counts = useMemo(() => ({
-    allocations: budget.allocations.filter((item) => isDepartmentApprover && item.status === "pending" && item.requestedBy !== currentUserId).length,
-    requests: budget.requests.filter((item) => (isDepartmentApprover && item.status === "pending_department_approval" && item.requesterId !== currentUserId) || (item.status === "pending_leader_review" && item.taskLeaderId === currentUserId && item.requesterId !== currentUserId)).length,
+    allocations: budget.allocations.filter((item) => canReviewBudget && item.status === "pending" && item.requestedBy !== currentUserId).length,
+    requests: budget.requests.filter((item) => {
+      if (!OPEN_CASH_REQUEST_STATUSES.has(item.status)) return false;
+      const wf = workflowStates[item.id];
+      if (wf) return !isAdmin && Boolean(wf.tokenId && wf.canAct);
+      return (
+        (canReviewBudget && item.status === "pending_department_approval" && item.requesterId !== currentUserId) ||
+        (!isAdmin && item.status === "pending_leader_review" && item.taskLeaderId === currentUserId && item.requesterId !== currentUserId)
+      );
+    }).length,
     liquidations: budget.liquidations.filter((item) => {
+      if (isAdmin) return false;
       const request = budget.requests.find((candidate) => candidate.id === item.requestId);
-      const lateAuthorization = isDepartmentApprover && isLiquidationLate(request,item) && !item.departmentDecidedAt;
+      const lateAuthorization = isHead && isLiquidationLate(request, item) && !item.departmentDecidedAt;
       const review = independent.contexts[item.id];
       if (item.status === 'pending_department_settlement') {
         if (needsLeadershipReview(review)) return true;
@@ -116,7 +178,7 @@ export function BudgetReviewInbox({
       return item.status === 'pending_leader_review' && request?.taskLeaderId === currentUserId && request?.cashRecipientId !== currentUserId;
     }).length,
     releases: budget.releases.filter((item) => canRelease && item.status === "scheduled" && item.scheduledDate <= getPhilippineCalendarDate()).length,
-  }), [budget.allocations, budget.liquidations, budget.releases, budget.requests, currentUserId, isDepartmentApprover,canRelease,canSettle, independent.contexts]);
+  }), [budget.allocations, budget.liquidations, budget.releases, budget.requests, currentUserId, canReviewBudget, isHead, isAdmin, canRelease, canSettle, independent.contexts, workflowStates]);
   const total = counts.allocations + counts.requests + counts.liquidations + counts.releases;
   const waitingForAccounting = Object.values(independent.contexts).filter(review => review.eligibleSettlers === 0 && !needsLeadershipReview(review)).length;
 
@@ -143,7 +205,7 @@ export function BudgetReviewInbox({
       </div>}
 
       {focusYear && focusYear.key === focusKey && focusYear.error && <p role="alert" className="text-sm text-destructive">{focusYear.error}</p>}
-      {isDepartmentApprover && orgId && (
+      {!isAdmin && orgId && (
         <ProjectFundingCertificationQueue
           orgId={orgId}
           focusProjectId={focus?.financialRecordType === "project_funding" ? focus.projectId : undefined}
@@ -166,7 +228,12 @@ export function BudgetReviewInbox({
             <BudgetCard label="Cash releases" value={String(counts.releases)} note="Scheduled tranches due" icon={<ReceiptText size={15} />} tone={counts.releases ? "warn" : "good"} />
           </div>
           <IndependentReviewQueueContents data={budget} onChanged={budget.refresh} focusRecordId={staffingFocus || (cashReviewFocus?.independentReview ? cashReviewFocus.recordId : undefined)} independent={independent} />
-          <BudgetApprovalQueue data={budget} onChanged={budget.refresh} focusRecordId={cashReviewFocus?.independentReview ? undefined : cashReviewFocus?.recordId || (staffingFocus ? undefined : focus?.financialRecordId)} />
+          <BudgetApprovalQueue
+            data={budget}
+            onChanged={budget.refresh}
+            workflowStates={workflowStates}
+            focusRecordId={cashReviewFocus?.independentReview ? undefined : cashReviewFocus?.recordId || (staffingFocus ? undefined : focus?.financialRecordId)}
+          />
         </div>
       )}
     </div>

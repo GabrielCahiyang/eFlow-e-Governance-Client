@@ -8,7 +8,13 @@ import type {
   WorkCashAssignment,
   WorkCashSourceKind,
 } from "../types";
-import { toCents, fromCents, formatCents } from "./subtaskDistribution";
+import {
+  formatCentavos,
+  fromCentavos,
+  gtCentavos,
+  lteCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 
 export type UnifiedFundingOptionKind =
   | "task_cash_release"
@@ -94,7 +100,7 @@ export function resolveCashPools(
       r.taskId === taskId &&
       !r.subtaskId &&
       OPEN_RELEASED_STATES.has(r.status) &&
-      (r.releasedAmount ?? 0) > 0,
+      gtCentavos(r.releasedAmount ?? 0, 0),
   );
   const releases = options?.releases ?? [];
   const currentUserId = options?.currentUserId ?? "";
@@ -138,7 +144,7 @@ export function resolveCashPools(
 
   const cashOnHandTaskCents = taskCashReleases
     .filter((r) => r.acknowledged)
-    .reduce((sum, r) => sum + toCents(r.releasedAmount), 0);
+    .reduce((sum, r) => sum + toCentavos(r.releasedAmount), 0);
 
   return {
     canAssignCash: Boolean(context?.canManageDistribution),
@@ -146,9 +152,9 @@ export function resolveCashPools(
     officePettyCashReleases: [],
     assignments: [],
     totals: {
-      cashOnHandTask: fromCents(cashOnHandTaskCents),
+      cashOnHandTask: fromCentavos(cashOnHandTaskCents),
       cashOnHandAssigned: 0,
-      cashOnHandUnassigned: fromCents(cashOnHandTaskCents),
+      cashOnHandUnassigned: fromCentavos(cashOnHandTaskCents),
       officePettyCashOnHand: 0,
       officePettyCashAssigned: 0,
       subtaskTaskCashAssigned: 0,
@@ -212,11 +218,11 @@ export function buildUnifiedFundingOptions(
             pool.requestId,
             line.allocationLineId,
           );
-          const existingCents = toCents(existing?.amount ?? 0);
-          const lineReleasedCents = toCents(line.amount);
+          const existingCents = toCentavos(existing?.amount ?? 0);
+          const lineReleasedCents = toCentavos(line.amount);
           const lineAssignedElsewhereCents =
             line.unassignedAmount !== undefined
-              ? Math.max(0, lineReleasedCents - toCents(line.unassignedAmount))
+              ? Math.max(0, lineReleasedCents - toCentavos(line.unassignedAmount))
               : assignments
                   .filter(
                     (a) =>
@@ -225,13 +231,13 @@ export function buildUnifiedFundingOptions(
                       a.sourceRequestId === pool.requestId &&
                       (a.allocationLineId ?? null) === line.allocationLineId,
                   )
-                  .reduce((sum, a) => sum + toCents(a.amount), 0);
+                  .reduce((sum, a) => sum + toCentavos(a.amount), 0);
           const unassignedCents =
             line.unassignedAmount !== undefined
-              ? toCents(line.unassignedAmount)
+              ? toCentavos(line.unassignedAmount)
               : Math.max(0, lineReleasedCents - lineAssignedElsewhereCents);
           const maxCents = unassignedCents + existingCents;
-          const minCents = toCents(existing?.recordedSpent ?? 0);
+          const minCents = toCentavos(existing?.recordedSpent ?? 0);
           const ctxLine = contextLinesById.get(line.allocationLineId);
           const rawName = line.sourceName || ctxLine?.category || "Approved source";
           const sourceName = compactLabelText(rawName, 24) || "Approved source";
@@ -245,18 +251,18 @@ export function buildUnifiedFundingOptions(
             allocationLineId: line.allocationLineId,
             sourceName,
             requestCode: frCode,
-            releasedAmount: fromCents(lineReleasedCents),
+            releasedAmount: fromCentavos(lineReleasedCents),
             allocatedAmount,
             unrequestedAmount,
             label: `${sourceName} · ${frCode}`,
             subtitle: existing
-              ? `${formatCents(existingCents)} assigned · ${formatCents(unassignedCents)} free`
-              : `${formatCents(unassignedCents)} of ${formatCents(lineReleasedCents)} released`,
-            available: fromCents(unassignedCents),
-            maxForTarget: fromCents(maxCents),
-            minForTarget: fromCents(minCents),
+              ? `${formatCentavos(existingCents)} assigned · ${formatCentavos(unassignedCents)} free`
+              : `${formatCentavos(unassignedCents)} of ${formatCentavos(lineReleasedCents)} released`,
+            available: fromCentavos(unassignedCents),
+            maxForTarget: fromCentavos(maxCents),
+            minForTarget: fromCentavos(minCents),
             supportsTaskSelf: true,
-            existingTargetAmount: fromCents(existingCents),
+            existingTargetAmount: fromCentavos(existingCents),
             existingAssignmentId: existing?.id,
           };
         });
@@ -264,10 +270,10 @@ export function buildUnifiedFundingOptions(
 
       // Legacy fallback when a cash request has no line-level rows
       const existing = findExistingAssignment("task_cash_release", pool.requestId, null);
-      const existingCents = toCents(existing?.amount ?? 0);
-      const unassignedCents = toCents(pool.unassignedAmount);
+      const existingCents = toCentavos(existing?.amount ?? 0);
+      const unassignedCents = toCentavos(pool.unassignedAmount);
       const maxCents = unassignedCents + existingCents;
-      const minCents = toCents(existing?.recordedSpent ?? 0);
+      const minCents = toCentavos(existing?.recordedSpent ?? 0);
       const shortPurpose = compactLabelText(pool.purpose, 24);
       const label = shortPurpose ? `${frCode} · ${shortPurpose}` : frCode;
 
@@ -281,13 +287,13 @@ export function buildUnifiedFundingOptions(
           releasedAmount: pool.releasedAmount,
           label,
           subtitle: existing
-            ? `${formatCents(existingCents)} assigned · ${formatCents(unassignedCents)} free`
-            : `${formatCents(unassignedCents)} of ${formatCents(toCents(pool.releasedAmount))} released`,
-          available: fromCents(unassignedCents),
-          maxForTarget: fromCents(maxCents),
-          minForTarget: fromCents(minCents),
+            ? `${formatCentavos(existingCents)} assigned · ${formatCentavos(unassignedCents)} free`
+            : `${formatCentavos(unassignedCents)} of ${formatCentavos(toCentavos(pool.releasedAmount))} released`,
+          available: fromCentavos(unassignedCents),
+          maxForTarget: fromCentavos(maxCents),
+          minForTarget: fromCentavos(minCents),
           supportsTaskSelf: true,
-          existingTargetAmount: fromCents(existingCents),
+          existingTargetAmount: fromCentavos(existingCents),
           existingAssignmentId: existing?.id,
         },
       ];
@@ -300,10 +306,10 @@ export function buildUnifiedFundingOptions(
         "office_petty_cash",
         pool.officeCashRequestId,
       );
-      const existingCents = toCents(existing?.amount ?? 0);
-      const unassignedCents = toCents(pool.unassignedAmount);
+      const existingCents = toCentavos(existing?.amount ?? 0);
+      const unassignedCents = toCentavos(pool.unassignedAmount);
       const maxCents = unassignedCents + existingCents;
-      const minCents = toCents(existing?.recordedSpent ?? 0);
+      const minCents = toCentavos(existing?.recordedSpent ?? 0);
       const shortPurpose = compactLabelText(pool.purpose, 24);
       const label = shortPurpose
         ? `Office Petty Cash · ${shortPurpose}`
@@ -316,13 +322,13 @@ export function buildUnifiedFundingOptions(
         releasedAmount: pool.releasedAmount,
         label,
         subtitle: existing
-          ? `${formatCents(existingCents)} assigned · ${formatCents(unassignedCents)} free`
-          : `${formatCents(unassignedCents)} of ${formatCents(toCents(pool.releasedAmount))} released`,
-        available: fromCents(unassignedCents),
-        maxForTarget: fromCents(maxCents),
-        minForTarget: fromCents(minCents),
+          ? `${formatCentavos(existingCents)} assigned · ${formatCentavos(unassignedCents)} free`
+          : `${formatCentavos(unassignedCents)} of ${formatCentavos(toCentavos(pool.releasedAmount))} released`,
+        available: fromCentavos(unassignedCents),
+        maxForTarget: fromCentavos(maxCents),
+        minForTarget: fromCentavos(minCents),
         supportsTaskSelf: true,
-        existingTargetAmount: fromCents(existingCents),
+        existingTargetAmount: fromCentavos(existingCents),
         existingAssignmentId: existing?.id,
       };
     });
@@ -336,13 +342,13 @@ export function buildUnifiedFundingOptions(
       ? (context?.parentSources ?? []).map((src) => {
           const isExistingCapLine = existingSubtaskRow?.sourceId === src.id;
           const existingCapCents = isExistingCapLine
-            ? toCents(existingSubtaskRow?.amount ?? 0)
+            ? toCentavos(existingSubtaskRow?.amount ?? 0)
             : 0;
           const returnableCents = isExistingCapLine
-            ? toCents(existingSubtaskRow?.returnable ?? 0)
+            ? toCentavos(existingSubtaskRow?.returnable ?? 0)
             : 0;
           const minCents = Math.max(0, existingCapCents - returnableCents);
-          const availCents = toCents(src.available);
+          const availCents = toCentavos(src.available);
           const maxCents = availCents + existingCapCents;
           return {
             key: `budget_cap:${src.id}`,
@@ -350,12 +356,12 @@ export function buildUnifiedFundingOptions(
             sourceId: src.id,
             sourceName: src.name,
             label: src.name,
-            subtitle: `${formatCents(availCents)} unrequested task budget · requires cash request & Accounting release`,
-            available: fromCents(availCents),
-            maxForTarget: fromCents(maxCents),
-            minForTarget: fromCents(minCents),
+            subtitle: `${formatCentavos(availCents)} unrequested task budget · requires cash request & Accounting release`,
+            available: fromCentavos(availCents),
+            maxForTarget: fromCentavos(maxCents),
+            minForTarget: fromCentavos(minCents),
             supportsTaskSelf: false,
-            existingTargetAmount: fromCents(existingCapCents),
+            existingTargetAmount: fromCentavos(existingCapCents),
             existingCapId: isExistingCapLine ? existingSubtaskRow?.capId : undefined,
           };
         })
@@ -374,9 +380,9 @@ export function pickDefaultFundingOption(
   options: UnifiedFundingOption[],
 ): UnifiedFundingOption | undefined {
   return (
-    options.find((opt) => opt.kind === "task_cash_release" && opt.maxForTarget > 0) ||
-    options.find((opt) => opt.kind === "office_petty_cash" && opt.maxForTarget > 0) ||
-    options.find((opt) => opt.kind === "budget_cap" && opt.maxForTarget > 0) ||
+    options.find((opt) => opt.kind === "task_cash_release" && gtCentavos(opt.maxForTarget, 0)) ||
+    options.find((opt) => opt.kind === "office_petty_cash" && gtCentavos(opt.maxForTarget, 0)) ||
+    options.find((opt) => opt.kind === "budget_cap" && gtCentavos(opt.maxForTarget, 0)) ||
     options[0]
   );
 }
@@ -398,17 +404,17 @@ export function validateCashAssignmentAmount(
     return "Enter a valid peso amount with up to two decimal places.";
   }
   const numeric = Number(trimmed);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
+  if (!Number.isFinite(numeric) || lteCentavos(numeric, 0)) {
     return "Enter an amount greater than ₱0.00.";
   }
-  const enteredCents = toCents(numeric);
-  const maxCents = toCents(option.maxForTarget);
-  const minCents = toCents(option.minForTarget);
+  const enteredCents = toCentavos(numeric);
+  const maxCents = toCentavos(option.maxForTarget);
+  const minCents = toCentavos(option.minForTarget);
   if (minCents > 0 && enteredCents < minCents) {
-    return `Keep at least ${formatCents(minCents)} to cover receipts already logged on this assignment.`;
+    return `Keep at least ${formatCentavos(minCents)} to cover receipts already logged on this assignment.`;
   }
   if (enteredCents > maxCents) {
-    return `Amount exceeds the ${formatCents(maxCents)} available in ${option.label}.`;
+    return `Amount exceeds the ${formatCentavos(maxCents)} available in ${option.label}.`;
   }
   return "";
 }

@@ -258,7 +258,9 @@ export function StaffingReviewPanel({
     } catch (error) {
       setSaveError(
         isNonRetryableAiError(error) || isAiUpstreamUnavailableError(error)
-          ? error.message
+          ? error instanceof Error
+            ? error.message
+            : String(error)
           : readableUiError(error, "Team suggestions could not be loaded.", 'read'),
       );
     } finally {

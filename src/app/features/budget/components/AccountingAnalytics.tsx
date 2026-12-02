@@ -1,4 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
+import { formatManilaDate } from "../../../shared/calendarDisplay";
 import { AnalyticsBars, AnalyticsDonut } from "../../analytics";
 import { OfficeCashOverview } from "../../office-petty-cash";
 import type { DepartmentBudgetBundle } from "../types";
@@ -15,8 +16,9 @@ export function AccountingAnalytics({
   onSettlements?: () => void;
   onBudgets?: () => void;
 }) {
+  const now = Date.now();
   const { spent, returned, outstanding, open, ages, available, scheduled } =
-    accountingOverviewMetrics(budget);
+    accountingOverviewMetrics(budget, now);
   const confirmations = scheduled.length;
   const cards = [
     {
@@ -40,7 +42,7 @@ export function AccountingAnalytics({
     {
       label: "Overdue liquidations",
       value: open.filter(
-        (r) => r.liquidationDueAt && r.liquidationDueAt < Date.now(),
+        (r) => r.liquidationDueAt && r.liquidationDueAt < now,
       ).length,
       click: onSettlements,
     },
@@ -105,7 +107,7 @@ export function AccountingAnalytics({
                 <strong>{release.account}</strong>
                 <span className="ea-help">
                   {" "}
-                  · {release.date} · {peso.format(release.amount)} · Accounting
+                  · {formatManilaDate(release.date, release.date)} · {peso.format(release.amount)} · Accounting
                   confirmation needed
                 </span>
               </p>

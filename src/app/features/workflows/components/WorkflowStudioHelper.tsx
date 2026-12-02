@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowDown,
+  BookOpen,
   CheckCircle2,
+  Clock3,
+  CornerUpLeft,
   GitBranch,
   HelpCircle,
   Lightbulb,
   Lock,
   MessageSquare,
-  MousePointer2,
   Pause,
   Play,
   Plus,
@@ -17,16 +19,21 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  Users,
   Wand2,
   Wrench,
   X,
+  XCircle,
 } from "lucide-react";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { Button } from "../../../components/ui/button";
+import {
+  getWorkflowEntityCapabilities,
+  type WorkflowNodeType,
+} from "../types";
 import type {
   WorkflowAdvisorFinding,
   WorkflowAdvisorQuickFix,
-  WorkflowHealthReport,
 } from "../engine/workflowFlowAdvisor";
 import {
   HELPER_QUICK_QUESTIONS,
@@ -57,294 +64,594 @@ interface ChatEntry {
   reply: WorkflowHelperReply;
 }
 
-const DEMO_SCENES: ReadonlyArray<{
+const GUIDE_SCENES: ReadonlyArray<{
   id: HelperDemoSceneId;
   shortLabel: string;
   title: string;
-  steps: readonly string[];
+  subtitle: string;
+  animated: boolean;
+  steps?: readonly string[];
 }> = [
   {
+    id: "blocks",
+    shortLabel: "Blocks",
+    title: "Block & Arrow Reference",
+    subtitle: "Exact visual key matching every card and arrow on your canvas.",
+    animated: false,
+  },
+  {
     id: "add_drag",
-    shortLabel: "1. Add & Drag",
-    title: "Add a stage & drag blocks freely",
+    shortLabel: "Add & Wire",
+    title: "Add, Drag & Connect Stages",
+    subtitle: "Direct canvas editing in Draft mode — no tool switching needed.",
+    animated: true,
     steps: [
-      'Click "+ Add Stage" at the bottom dock (or drag directly from the tray).',
-      'Grab "Approval Stage" and drag it right onto the canvas.',
-      "Drop it in place — drag any block anytime to move, or drag empty space to pan.",
-      "Click the block to set its LEDIPO Role or Project Sub-Role in the Inspector.",
+      'Click "+ Add Stage" on the bottom dock to open the stage tray.',
+      'Drag "Approval Stage" directly onto the canvas (or click to auto-place).',
+      "Drag from the bottom handle dot to connect — the transition pill snaps in.",
+      "Click the block to set its LEDIPO Role, Target SLA, and Send-back path.",
     ],
   },
   {
     id: "connect_branch",
-    shortLabel: "2. Connect & Branch",
-    title: "Connect stages & insert Amount Check",
+    shortLabel: "Amount Split",
+    title: "₱ Amount Check & Rule 6 Budget Sync",
+    subtitle: "Centavo-exact operators (≥, >, ≤, <) synced with Office Budget.",
+    animated: true,
     steps: [
-      "Hover the bottom dot of a stage and drag down to connect to the next block.",
-      "The transition arrow snaps into place cleanly with a clickable label pill.",
-      'Click the inline "+" button on an arrow to splice an Amount Check (≥ ₱50,000).',
-      "Both paths (≥ ₱50,000 → Office Head & Otherwise → Accounting) route cleanly.",
+      'Task Cash Request defaults straight to Accounting Verification; add an Amount Check when you need tiered sign-offs.',
+      "Pick any operator (≥, >, ≤, <) and a positive ₱ threshold (Office Petty Cash is capped by Office Budget's revolving fund).",
+      'Connect BOTH paths to distinct stages: matching rule (e.g. "≥ ₱10,000.00") and "Otherwise".',
+      "Rule 6: Unlocked Office Budgets sync ₱ thresholds bi-directionally; locked Office Budgets freeze ₱ rules while roles & SLAs remain editable.",
     ],
   },
   {
     id: "subroles",
-    shortLabel: "3. Sub-Roles",
-    title: "Project, Task & Subtask Lead auto-climb",
+    shortLabel: "Sub-Roles",
+    title: "Dynamic Lead Auto-Climb & SoD",
+    subtitle: "Nearest Work Lead (Parent Subtask Lead / Task Leader) prevents self-approval.",
+    animated: true,
     steps: [
-      "A contributor submits a Subtask output in LEDIPO.",
-      "Nearest Work Lead routes to the independent Subtask / Task Lead first.",
-      "If the Task Lead submitted it, Nearest Work Lead auto-climbs to Project Lead.",
-      "If Project Lead submitted it, it climbs to Office Head — zero self-approval.",
+      "Contributor submits subtask → Nearest Work Lead assigns Parent Subtask Lead / Task Leader.",
+      "Subtask Lead submits → skipped (SoD) and auto-climbs to Task Lead.",
+      "Task Lead submits → skipped (SoD) and auto-climbs to Project Lead.",
+      "Project Lead submits → climbs straight to Office Head (zero deadlock).",
     ],
   },
   {
     id: "simulate_publish",
-    shortLabel: "4. Test & Publish",
-    title: "Simulate Route & Active-Project Lock",
+    shortLabel: "AI & Publish",
+    title: "AI Builder (13 Gates), Simulate & Locks",
+    subtitle: "Verify every path safely before making a new version live.",
+    animated: true,
     steps: [
-      'Click "Simulate Route" to dry-run your flow before publishing.',
-      "Enter a test peso amount (₱65,000) and submitting role to trace every step.",
-      "Green cards show the exact approval chain & flag any SoD self-approval clash.",
-      "Save Draft anytime; Publish unlocks once all active projects finish or archive.",
+      'Use "AI Builder" to draft or modify flows — 13-gate verification includes Rule 6 Office Budget Monetary Lock.',
+      'Click "Simulate Route" with a test peso amount (e.g. ₱15,000.00) to trace green approval paths.',
+      'Use "Flow Actions" anytime to Restore System Default (Task Cash → Accounting; Office Petty Cash → Head) or Restore Archived versions.',
+      "Drafts save freely anytime; Publish unlocks once active LEDIPO projects finish (and syncs unlocked budget thresholds).",
     ],
   },
 ];
 
-function AnimatedWorkflowDemoStage({
+interface MiniFlowBlockProps {
+  kind: WorkflowNodeType;
+  title: string;
+  rolePill?: string;
+  secondaryPill?: string;
+  secondaryIcon?: "sparkles" | "users";
+  slaLabel?: string;
+  thresholdLabel?: string;
+  hookLabel?: string;
+  subtitle?: string;
+  selected?: boolean;
+  simHit?: boolean;
+  simOrder?: number;
+  skipped?: boolean;
+  dim?: boolean;
+  dragging?: boolean;
+  showTopHandle?: boolean;
+  showBottomHandle?: boolean;
+  compact?: boolean;
+  statusTag?: string;
+}
+
+/**
+ * Authentic miniature replica of the real `WorkflowStepNode` canvas block
+ * so every Helper guide matches the live Approval Flow canvas 1:1.
+ */
+function MiniFlowBlock({
+  kind,
+  title,
+  rolePill,
+  secondaryPill,
+  secondaryIcon,
+  slaLabel,
+  thresholdLabel,
+  hookLabel,
+  subtitle,
+  selected = false,
+  simHit = false,
+  simOrder,
+  skipped = false,
+  dim = false,
+  dragging = false,
+  showTopHandle = false,
+  showBottomHandle = false,
+  compact = false,
+  statusTag,
+}: MiniFlowBlockProps) {
+  const meta =
+    kind === "start"
+      ? { label: "SUBMISSION", Icon: Play, tone: "eflow-wf-mnode--start" }
+      : kind === "condition_gateway"
+        ? { label: "AMOUNT CHECK", Icon: GitBranch, tone: "eflow-wf-mnode--condition" }
+        : kind === "terminal_approved"
+          ? { label: "FINAL APPROVAL", Icon: CheckCircle2, tone: "eflow-wf-mnode--approved" }
+          : kind === "terminal_rejected"
+            ? { label: "REJECTION", Icon: XCircle, tone: "eflow-wf-mnode--rejected" }
+            : { label: "APPROVAL", Icon: UserCheck, tone: "eflow-wf-mnode--role" };
+
+  const Icon = meta.Icon;
+
+  const cls = [
+    "eflow-wf-mnode",
+    meta.tone,
+    compact ? "eflow-wf-mnode--compact" : "",
+    selected ? "is-selected" : "",
+    simHit ? "is-sim-hit" : "",
+    skipped ? "is-skipped" : "",
+    dim ? "is-dim" : "",
+    dragging ? "is-dragging" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div className={cls}>
+      {showTopHandle && <span className="eflow-wf-mnode__handle eflow-wf-mnode__handle--top" />}
+      <div className="eflow-wf-mnode__head">
+        <span className="eflow-wf-mnode__kind">
+          {typeof simOrder === "number" && (
+            <span className="eflow-wf-mnode__simnum tabular-nums">{simOrder}</span>
+          )}
+          <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{meta.label}</span>
+        </span>
+        {slaLabel && (
+          <span className="eflow-wf-mpill eflow-wf-mpill--info tabular-nums">
+            <Clock3 className="h-2.5 w-2.5" aria-hidden="true" />
+            {slaLabel}
+          </span>
+        )}
+        {statusTag && (
+          <span
+            className={`eflow-wf-mpill ${
+              simHit
+                ? "eflow-wf-mpill--positive"
+                : skipped
+                  ? "eflow-wf-mpill--neutral"
+                  : "eflow-wf-mpill--info"
+            }`}
+          >
+            {statusTag}
+          </span>
+        )}
+      </div>
+
+      <div className="eflow-wf-mnode__title">{title}</div>
+
+      <div className="eflow-wf-mnode__meta">
+        {kind === "start" && (
+          <span className="text-[10px] text-[var(--eflow-text-muted)]">
+            {subtitle || "Request Submitted"}
+          </span>
+        )}
+        {kind === "role_step" && (
+          <>
+            {rolePill && (
+              <span className="eflow-wf-mpill eflow-wf-mpill--info">{rolePill}</span>
+            )}
+            {secondaryPill && (
+              <span className="eflow-wf-mpill eflow-wf-mpill--neutral">
+                {secondaryIcon === "sparkles" && (
+                  <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+                {secondaryIcon === "users" && (
+                  <Users className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+                {secondaryPill}
+              </span>
+            )}
+          </>
+        )}
+        {kind === "condition_gateway" && thresholdLabel && (
+          <span className="eflow-wf-mpill eflow-wf-mpill--warning tabular-nums">
+            {thresholdLabel}
+          </span>
+        )}
+        {kind === "terminal_approved" && hookLabel && (
+          <span className="eflow-wf-mpill eflow-wf-mpill--positive">{hookLabel}</span>
+        )}
+        {kind === "terminal_rejected" && (
+          <span className="eflow-wf-mpill eflow-wf-mpill--negative">
+            {subtitle || "Denies request"}
+          </span>
+        )}
+      </div>
+
+      {showBottomHandle && (
+        <span className="eflow-wf-mnode__handle eflow-wf-mnode__handle--bottom" />
+      )}
+    </div>
+  );
+}
+
+function MiniEdgePill({
+  label,
+  tone = "primary",
+  showPlus = false,
+  pulse = false,
+}: {
+  label: string;
+  tone?: "primary" | "positive" | "warning" | "negative" | "neutral";
+  showPlus?: boolean;
+  pulse?: boolean;
+}) {
+  return (
+    <span
+      className={`eflow-wf-medge-pill eflow-wf-medge-pill--${tone} ${pulse ? "is-pulse" : ""}`}
+    >
+      <span className="eflow-wf-medge-pill__dot" />
+      <span>{label}</span>
+      {showPlus && (
+        <span className="eflow-wf-medge-pill__plus" aria-hidden="true">
+          <Plus className="h-2.5 w-2.5" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function VerticalWire({
+  label,
+  tone = "primary",
+  showPlus = false,
+  pulse = false,
+  dashed = false,
+}: {
+  label?: string;
+  tone?: "primary" | "positive" | "warning" | "negative" | "neutral";
+  showPlus?: boolean;
+  pulse?: boolean;
+  dashed?: boolean;
+}) {
+  return (
+    <div className="eflow-wf-mwire" aria-hidden="true">
+      <span className={`eflow-wf-mwire__line ${dashed ? "is-dashed" : ""}`} />
+      {label && <MiniEdgePill label={label} tone={tone} showPlus={showPlus} pulse={pulse} />}
+      <ArrowDown className="h-3 w-3 eflow-wf-mwire__arrow" />
+    </div>
+  );
+}
+
+function InteractiveGuideStage({
   scene,
   phase,
+  entityType,
 }: {
   scene: HelperDemoSceneId;
   phase: number;
+  entityType: string;
 }) {
-  if (scene === "add_drag") {
-    // Cursor coordinates & click pulse across 4 phases
-    const cursorPos =
-      phase === 0
-        ? { x: 86, y: 174, clicking: true }
-        : phase === 1
-          ? { x: 162, y: 102, clicking: true }
-          : phase === 2
-            ? { x: 204, y: 106, clicking: false }
-            : { x: 196, y: 108, clicking: true };
+  const caps = getWorkflowEntityCapabilities(entityType);
 
+  // ── GUIDE 1: AUTHENTIC BLOCK & ARROW REFERENCE ──
+  if (scene === "blocks") {
     return (
-      <div className="eflow-wf-demo-canvas" aria-hidden="true">
-        {/* Static Submission block */}
-        <div
-          className="eflow-wf-demo-node eflow-wf-demo-node--start"
-          style={{ left: 96, top: 14 }}
-        >
-          <span className="eflow-wf-demo-node__tag">SUBMISSION</span>
-          <strong>Work Submitted</strong>
+      <div className="eflow-wf-ref-stack">
+        <div className="eflow-wf-ref-item">
+          <MiniFlowBlock kind="start" title="Request Submitted" subtitle="Entry point (always 1)" />
+          <p className="eflow-wf-ref-note">
+            Every flow starts here when a staff member submits a request or work output.
+          </p>
         </div>
 
-        {/* Connector line appears on drop */}
-        <svg className="eflow-wf-demo-svg" viewBox="0 0 320 204">
-          <path
-            d={
-              phase >= 2
-                ? "M 156 54 L 156 72 L 196 72 L 196 86"
-                : "M 156 54 L 156 84"
-            }
-            className={`eflow-wf-demo-wire ${phase >= 2 ? "is-visible" : ""}`}
+        <div className="eflow-wf-ref-item">
+          <MiniFlowBlock
+            kind="role_step"
+            title="Accounting Verification"
+            rolePill="Accounting Staff"
+            secondaryPill="2 eligible"
+            secondaryIcon="users"
+            slaLabel="24h"
           />
-        </svg>
-
-        {/* New draggable block moving across phases */}
-        <div
-          className={`eflow-wf-demo-node eflow-wf-demo-node--role ${
-            phase === 0
-              ? "is-hidden"
-              : phase === 1
-                ? "is-dragging"
-                : phase === 3
-                  ? "is-selected"
-                  : ""
-          }`}
-          style={{
-            left: phase <= 1 ? 104 : 136,
-            top: phase === 0 ? 150 : phase === 1 ? 78 : 88,
-          }}
-        >
-          <span className="eflow-wf-demo-node__tag">APPROVAL</span>
-          <strong>Project Lead Review</strong>
-          <span className="eflow-wf-demo-chip">Project Lead · Per project</span>
+          <p className="eflow-wf-ref-note">
+            Assigns a LEDIPO office role or dynamic lead, showing live active staff count & Target SLA.
+          </p>
         </div>
 
-        {/* Mini Add Stage tray */}
-        <div className={`eflow-wf-demo-tray ${phase === 0 ? "is-open" : ""}`}>
-          <span className="eflow-wf-demo-tray__item is-focus">
-            <UserCheck className="h-3 w-3" /> Approval Stage
-          </span>
-          <span className="eflow-wf-demo-tray__item">
-            <GitBranch className="h-3 w-3" /> Amount Check
-          </span>
+        <div className={`eflow-wf-ref-item ${!caps.allowAmountCheck ? "is-muted" : ""}`}>
+          <MiniFlowBlock
+            kind="condition_gateway"
+            title="Threshold Check"
+            thresholdLabel="Amount ≥ ₱10,000.00"
+            dim={!caps.allowAmountCheck}
+          />
+          <p className="eflow-wf-ref-note">
+            {caps.allowAmountCheck
+              ? "Enabled on this flow — supports ≥, >, ≤, < rules. Frozen when Office Budget is locked; synced bi-directionally when unlocked (Rule 6)."
+              : "Hidden on this flow (no ₱ request amount). Available on Task Cash Request, Office Petty Cash & Project Funding."}
+          </p>
         </div>
 
-        {/* Mini bottom dock */}
-        <div className="eflow-wf-demo-dock">
-          <span className={`eflow-wf-demo-dock__btn ${phase === 0 ? "is-pulse" : ""}`}>
-            <Plus className="h-2.5 w-2.5" /> Add Stage
-          </span>
-          <span className="eflow-wf-demo-dock__hint">Drag blocks or empty canvas</span>
+        <div className="eflow-wf-ref-item">
+          <MiniFlowBlock
+            kind="terminal_approved"
+            title="Final Approval"
+            hookLabel={
+              caps.recommendedActionHook === "release_cash_and_post_ledger"
+                ? "Prepare cash release"
+                : caps.recommendedActionHook === "certify_project_funding"
+                  ? "Certify & commit funding"
+                  : caps.recommendedActionHook === "complete_work_item"
+                    ? "Mark task completed"
+                    : caps.recommendedActionHook === "approve_subtask_output"
+                      ? "Mark subtask verified"
+                      : caps.recommendedActionHook === "approve_project_opening"
+                        ? "Open & activate project"
+                        : caps.recommendedActionHook === "archive_and_seal_project"
+                          ? "Ready for archive & seal"
+                          : "Completes request"
+            }
+          />
+          <p className="eflow-wf-ref-note">
+            Strictly 1 per flow. Triggers the connected automatic system action when approved.
+          </p>
         </div>
 
-        {/* Animated Cursor */}
-        <div
-          className={`eflow-wf-demo-cursor ${cursorPos.clicking ? "is-click" : ""}`}
-          style={{ transform: `translate(${cursorPos.x}px, ${cursorPos.y}px)` }}
-        >
-          <MousePointer2 className="h-4 w-4" />
-          <span className="eflow-wf-demo-cursor__ring" />
+        <div className={`eflow-wf-ref-item ${!caps.allowRejection ? "is-muted" : ""}`}>
+          <MiniFlowBlock
+            kind="terminal_rejected"
+            title="Request Rejected"
+            subtitle={caps.rejectionSummary || "Not used on work reviews"}
+            dim={!caps.allowRejection}
+          />
+          <p className="eflow-wf-ref-note">
+            {caps.allowRejection
+              ? "Optional permanent denial endpoint (max 1)."
+              : 'Disabled on work reviews — use dashed "Send back" so staff can revise & resubmit.'}
+          </p>
+        </div>
+
+        {/* Real Transition Wire Legend */}
+        <div className="eflow-wf-ref-wires">
+          <span className="eflow-wf-section-eyebrow">Transition arrows & pills</span>
+          <div className="eflow-wf-ref-wire-row">
+            <span className="eflow-wf-ref-swatch eflow-wf-ref-swatch--solid" />
+            <MiniEdgePill label="Approve" tone="primary" />
+            <span className="eflow-wf-ref-wire-desc">Moves forward to next stage</span>
+          </div>
+          <div className="eflow-wf-ref-wire-row">
+            <span className="eflow-wf-ref-swatch eflow-wf-ref-swatch--dashed" />
+            <MiniEdgePill label="Send back" tone="warning" />
+            <span className="eflow-wf-ref-wire-desc">Outer-margin revision loop</span>
+          </div>
+          {caps.allowAmountCheck && (
+            <div className="eflow-wf-ref-wire-row">
+              <span className="eflow-wf-ref-swatch eflow-wf-ref-swatch--warn" />
+              <MiniEdgePill label="≥ ₱10,000" tone="warning" />
+              <span className="eflow-wf-ref-wire-desc">Matches peso threshold (≥, &gt;, ≤, &lt;)</span>
+            </div>
+          )}
+          {caps.allowRejection && (
+            <div className="eflow-wf-ref-wire-row">
+              <span className="eflow-wf-ref-swatch eflow-wf-ref-swatch--danger" />
+              <MiniEdgePill label="Reject" tone="negative" />
+              <span className="eflow-wf-ref-wire-desc">Permanently denies request</span>
+            </div>
+          )}
         </div>
       </div>
     );
   }
 
-  if (scene === "connect_branch") {
-    const cursorPos =
-      phase === 0
-        ? { x: 158, y: 66, clicking: true }
-        : phase === 1
-          ? { x: 158, y: 122, clicking: false }
-          : phase === 2
-            ? { x: 174, y: 82, clicking: true }
-            : { x: 242, y: 146, clicking: false };
-
+  // ── GUIDE 2: ADD, DRAG & CONNECT (AUTHENTIC DOTTED CANVAS) ──
+  if (scene === "add_drag") {
     return (
-      <div className="eflow-wf-demo-canvas" aria-hidden="true">
-        <div
-          className="eflow-wf-demo-node eflow-wf-demo-node--start"
-          style={{ left: 96, top: 10 }}
-        >
-          <span className="eflow-wf-demo-node__tag">SUBMISSION</span>
-          <strong>Cash Request</strong>
+      <div className="eflow-wf-guide-canvas" aria-hidden="true">
+        <div className="eflow-wf-guide-flow">
+          <MiniFlowBlock
+            kind="start"
+            title="Task Submitted"
+            subtitle="Request Submitted"
+            showBottomHandle={phase >= 2}
+          />
+
+          <div className={`eflow-wf-guide-appear ${phase >= 2 ? "is-shown" : ""}`}>
+            <VerticalWire
+              label={phase >= 2 ? "Submit output" : undefined}
+              tone="primary"
+              pulse={phase === 2}
+            />
+          </div>
+
+          <div
+            className={`eflow-wf-guide-drop ${
+              phase === 0 ? "is-hidden" : phase === 1 ? "is-floating" : "is-landed"
+            }`}
+          >
+            <MiniFlowBlock
+              kind="role_step"
+              title="Project Lead Review"
+              rolePill="Project Lead"
+              secondaryPill="Per project"
+              secondaryIcon="sparkles"
+              slaLabel={phase >= 3 ? "24h" : undefined}
+              dragging={phase === 1}
+              selected={phase === 3}
+              showTopHandle={phase >= 2}
+              showBottomHandle={phase === 3}
+            />
+          </div>
+
+          {phase === 3 && (
+            <div className="eflow-wf-guide-inspector-chip">
+              <CornerUpLeft className="h-3 w-3 text-[var(--eflow-warning-text)]" />
+              <span>Inspector: Role = Project Lead · SLA = 24h · Send back → Submission</span>
+            </div>
+          )}
         </div>
 
-        <svg className="eflow-wf-demo-svg" viewBox="0 0 320 204">
-          {phase < 3 ? (
-            <path
-              d={phase === 0 ? "M 156 50 L 156 90" : "M 156 50 L 156 126"}
-              className={`eflow-wf-demo-wire is-visible ${phase === 0 ? "is-dashed" : ""}`}
-            />
-          ) : (
+        {/* Authentic mini Add-Stage tray + floating dock */}
+        <div className="eflow-wf-guide-dock-wrap">
+          {phase === 0 && (
+            <div className="eflow-wf-guide-tray">
+              <span className="eflow-wf-guide-tray__item is-focus">
+                <UserCheck className="h-3 w-3 text-[var(--eflow-primary)]" />
+                Approval Stage
+              </span>
+              <span className="eflow-wf-guide-tray__item">
+                <GitBranch className="h-3 w-3 text-[var(--eflow-warning-text)]" />
+                Amount Check
+              </span>
+            </div>
+          )}
+          <div className="eflow-wf-guide-dock">
+            <span className={`eflow-wf-guide-dock__primary ${phase === 0 ? "is-pulse" : ""}`}>
+              <Plus className="h-3 w-3" /> Add Stage
+            </span>
+            <span className="text-[10px] text-[var(--eflow-text-muted)]">
+              {phase === 0
+                ? "Click or drag a stage"
+                : phase === 1
+                  ? "Drop anywhere on canvas"
+                  : phase === 2
+                    ? "Drag dot → dot to connect"
+                    : "Click card to edit in Inspector"}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── GUIDE 3: AMOUNT CHECK BRANCHING (ZERO CLIPPING FLEX GRID) ──
+  if (scene === "connect_branch") {
+    return (
+      <div className="eflow-wf-guide-canvas" aria-hidden="true">
+        <div className="eflow-wf-guide-flow">
+          <MiniFlowBlock kind="start" title="Task Cash Request" subtitle="Request Submitted" compact />
+
+          {phase === 0 ? (
             <>
-              <path d="M 156 50 L 156 68" className="eflow-wf-demo-wire is-visible" />
-              <path
-                d="M 156 108 L 156 120 L 76 120 L 76 138"
-                className="eflow-wf-demo-wire is-visible is-warn"
-              />
-              <path
-                d="M 156 108 L 156 120 L 236 120 L 236 138"
-                className="eflow-wf-demo-wire is-visible is-ok"
+              <VerticalWire label="Submit" tone="primary" showPlus pulse />
+              <MiniFlowBlock
+                kind="role_step"
+                title="Accounting Verification"
+                rolePill="Accounting Staff"
+                secondaryPill="Default 1-stage"
+                secondaryIcon="users"
+                slaLabel="24h"
+                compact
               />
             </>
+          ) : (
+            <>
+              <VerticalWire label="Submit" tone="primary" />
+              <MiniFlowBlock
+                kind="condition_gateway"
+                title="Amount Check"
+                thresholdLabel="Amount ≥ ₱10,000.00"
+                selected={phase === 1}
+                compact
+              />
+
+              {/* Clean responsive 2-branch fork */}
+              <div className={`eflow-wf-guide-fork ${phase >= 2 ? "is-shown" : ""}`}>
+                <div className="eflow-wf-guide-branch">
+                  <MiniEdgePill label="≥ ₱10,000" tone="warning" pulse={phase === 2} />
+                  <MiniFlowBlock
+                    kind="role_step"
+                    title="Accounting → Head"
+                    rolePill="Office Head"
+                    slaLabel="24h"
+                    simHit={phase === 3}
+                    compact
+                  />
+                </div>
+                <div className="eflow-wf-guide-branch">
+                  <MiniEdgePill label="Otherwise" tone="neutral" />
+                  <MiniFlowBlock
+                    kind="role_step"
+                    title="Accounting Verification"
+                    rolePill="Accounting Staff"
+                    slaLabel="12h"
+                    compact
+                  />
+                </div>
+              </div>
+
+              {phase === 3 && (
+                <>
+                  <VerticalWire label="Approve" tone="positive" />
+                  <MiniFlowBlock
+                    kind="terminal_approved"
+                    title="Ready for Cash Release"
+                    hookLabel="Synced w/ unlocked budget"
+                    simHit
+                    compact
+                  />
+                </>
+              )}
+            </>
           )}
-        </svg>
-
-        {/* Inline + pill on edge (phase 1 & 2) */}
-        {phase >= 1 && phase <= 2 && (
-          <div
-            className={`eflow-wf-demo-edgepill ${phase === 2 ? "is-pulse" : ""}`}
-            style={{ left: 156, top: 88 }}
-          >
-            Submit <Plus className="h-2.5 w-2.5" />
-          </div>
-        )}
-
-        {/* Spliced Amount Check (phase 3) */}
-        {phase === 3 && (
-          <>
-            <div
-              className="eflow-wf-demo-node eflow-wf-demo-node--cond"
-              style={{ left: 96, top: 68 }}
-            >
-              <span className="eflow-wf-demo-node__tag">AMOUNT CHECK</span>
-              <strong>≥ ₱50,000.00?</strong>
-            </div>
-            <div className="eflow-wf-demo-edgepill is-warn" style={{ left: 76, top: 120 }}>
-              ≥ ₱50k
-            </div>
-            <div className="eflow-wf-demo-edgepill" style={{ left: 236, top: 120 }}>
-              Otherwise
-            </div>
-            <div
-              className="eflow-wf-demo-node eflow-wf-demo-node--role eflow-wf-demo-node--sm"
-              style={{ left: 14, top: 138 }}
-            >
-              <strong>Office Head</strong>
-            </div>
-            <div
-              className="eflow-wf-demo-node eflow-wf-demo-node--role eflow-wf-demo-node--sm"
-              style={{ left: 174, top: 138 }}
-            >
-              <strong>Accounting</strong>
-            </div>
-          </>
-        )}
-
-        {phase < 3 && (
-          <div
-            className={`eflow-wf-demo-node eflow-wf-demo-node--role ${
-              phase === 1 ? "is-selected" : ""
-            }`}
-            style={{ left: 96, top: 128 }}
-          >
-            <span className="eflow-wf-demo-node__tag">APPROVAL</span>
-            <strong>Accounting Check</strong>
-          </div>
-        )}
-
-        <div
-          className={`eflow-wf-demo-cursor ${cursorPos.clicking ? "is-click" : ""}`}
-          style={{ transform: `translate(${cursorPos.x}px, ${cursorPos.y}px)` }}
-        >
-          <MousePointer2 className="h-4 w-4" />
-          <span className="eflow-wf-demo-cursor__ring" />
         </div>
       </div>
     );
   }
 
+  // ── GUIDE 4: SUB-ROLES AUTO-CLIMB (AUTHENTIC ROLE CARDS) ──
   if (scene === "subroles") {
-    const chain = [
-      { label: "Subtask Lead", sub: "Nested item lead" },
-      { label: "Task Lead", sub: "Parent task lead" },
-      { label: "Project Lead", sub: "Project lead" },
-      { label: "Office Head", sub: "LEDIPO Head" },
+    const rungs = [
+      { title: "Subtask Lead Review", role: "Subtask Lead", sub: "Nested item lead" },
+      { title: "Task Lead Review", role: "Task Lead", sub: "Parent task lead" },
+      { title: "Project Lead Review", role: "Project Lead", sub: "Project lead" },
+      { title: "Office Head Review", role: "Office Head", sub: "LEDIPO Head" },
     ];
+    const bannerCopy =
+      phase === 0
+        ? "Contributor submits → routes to Subtask Lead"
+        : phase === 1
+          ? "Subtask Lead submits → auto-climbs to Task Lead"
+          : phase === 2
+            ? "Task Lead submits → auto-climbs to Project Lead"
+            : "Project Lead submits → climbs to Office Head";
+
     return (
-      <div className="eflow-wf-demo-canvas eflow-wf-demo-canvas--chain" aria-hidden="true">
-        <div className="eflow-wf-demo-chain-banner">
-          <Sparkles className="h-3 w-3" />
-          <span>
-            {phase === 0
-              ? "Contributor submits subtask"
-              : phase === 1
-                ? "Nearest Lead picks independent Task Lead"
-                : phase === 2
-                  ? "Task Lead submits → auto-climbs to Project Lead"
-                  : "Project Lead submits → climbs to Office Head"}
-          </span>
+      <div className="eflow-wf-guide-canvas" aria-hidden="true">
+        <div className="eflow-wf-guide-banner">
+          <Sparkles className="h-3 w-3 shrink-0" />
+          <span>{bannerCopy}</span>
         </div>
-        <div className="eflow-wf-demo-ladder">
-          {chain.map((item, idx) => {
-            const isSkipped = phase > idx && idx < phase;
+
+        <div className="eflow-wf-guide-ladder">
+          {rungs.map((rung, idx) => {
+            const isSkipped = idx < phase;
             const isActive = idx === phase;
             return (
-              <div
-                key={item.label}
-                className={`eflow-wf-demo-rung ${isActive ? "is-active" : ""} ${
-                  isSkipped ? "is-skipped" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <strong>{item.label}</strong>
-                  <span className="eflow-wf-demo-rung__tag">
-                    {isActive ? "Approver" : isSkipped ? "Submitter (SoD skip)" : item.sub}
-                  </span>
-                </div>
-              </div>
+              <MiniFlowBlock
+                key={rung.role}
+                kind="role_step"
+                title={rung.title}
+                rolePill={rung.role}
+                secondaryPill={rung.sub}
+                compact
+                simHit={isActive}
+                simOrder={isActive ? 1 : undefined}
+                skipped={isSkipped}
+                dim={!isActive && !isSkipped}
+                statusTag={isActive ? "Approver" : isSkipped ? "Skipped (SoD)" : undefined}
+              />
             );
           })}
         </div>
@@ -352,62 +659,142 @@ function AnimatedWorkflowDemoStage({
     );
   }
 
-  // scene === "simulate_publish"
-  const cursorPos =
-    phase === 0
-      ? { x: 248, y: 18, clicking: true }
-      : phase === 1
-        ? { x: 84, y: 50, clicking: true }
-        : phase === 2
-          ? { x: 162, y: 112, clicking: false }
-          : { x: 266, y: 170, clicking: true };
-
+  // ── GUIDE 5: AI BUILDER, SIMULATE, RESTORE & PUBLISH LOCK ──
   return (
-    <div className="eflow-wf-demo-canvas" aria-hidden="true">
-      <div className="eflow-wf-demo-topbar">
-        <span className="eflow-wf-demo-pill">v2 · Draft</span>
-        <span className={`eflow-wf-demo-btn ${phase >= 1 ? "is-on" : ""}`}>
-          <Play className="h-2.5 w-2.5" /> Simulate Route
-        </span>
-      </div>
+    <div className="eflow-wf-guide-canvas" aria-hidden="true">
+      {phase === 0 && (
+        <div className="eflow-wf-guide-flow">
+          <div className="eflow-wf-guide-banner">
+            <Sparkles className="h-3 w-3 shrink-0" />
+            <span>AI Builder · 13-Gate Grounded Verification</span>
+          </div>
+          <div className="eflow-wf-guide-prompt-mock">
+            "Route Task Cash Requests directly to Accounting Staff (24h)…"
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="eflow-wf-mpill eflow-wf-mpill--positive">
+              <CheckCircle2 className="h-2.5 w-2.5" /> Verified · 0 errors
+            </span>
+            <span className="eflow-wf-mpill eflow-wf-mpill--info">Rule 6 Lock Guard</span>
+            <span className="eflow-wf-mpill eflow-wf-mpill--neutral">Ctrl+Z undoable</span>
+          </div>
+          <MiniFlowBlock
+            kind="role_step"
+            title="Accounting Verification"
+            rolePill="Accounting Staff"
+            secondaryPill="2 eligible"
+            secondaryIcon="users"
+            slaLabel="24h"
+            selected
+            compact
+          />
+        </div>
+      )}
 
-      <div className={`eflow-wf-demo-simbar ${phase >= 1 ? "is-visible" : ""}`}>
-        <span>Amount: <strong>₱65,000</strong></span>
-        <span className="eflow-wf-demo-pill is-ok">Approved · 2 stages</span>
-      </div>
+      {phase === 1 && (
+        <div className="eflow-wf-guide-flow">
+          <div className="eflow-wf-guide-simbar">
+            <span>
+              Simulate: <strong>₱15,000.00</strong>
+            </span>
+            <span className="eflow-wf-mpill eflow-wf-mpill--positive">Approved · 48h SLA</span>
+          </div>
+          <MiniFlowBlock
+            kind="role_step"
+            title="Accounting Verification"
+            rolePill="Accounting Staff"
+            slaLabel="24h"
+            simHit
+            simOrder={1}
+            compact
+          />
+          <VerticalWire label="Forward" tone="positive" />
+          <MiniFlowBlock
+            kind="role_step"
+            title="Office Head Approval"
+            rolePill="Office Head"
+            slaLabel="24h"
+            simHit
+            simOrder={2}
+            compact
+          />
+          <VerticalWire label="Approve" tone="positive" />
+          <MiniFlowBlock
+            kind="terminal_approved"
+            title="Ready for Cash Release"
+            hookLabel="Prepare cash release"
+            simHit
+            simOrder={3}
+            compact
+          />
+        </div>
+      )}
 
-      <div className="eflow-wf-demo-simrow">
-        <div className={`eflow-wf-demo-step ${phase >= 2 ? "is-hit" : ""}`}>1. Submit</div>
-        <ArrowRight className="h-3 w-3 opacity-50" />
-        <div className={`eflow-wf-demo-step ${phase >= 2 ? "is-hit" : ""}`}>2. Head</div>
-        <ArrowRight className="h-3 w-3 opacity-50" />
-        <div className={`eflow-wf-demo-step ${phase >= 2 ? "is-hit" : ""}`}>3. Accounting</div>
-      </div>
+      {phase === 2 && (
+        <div className="eflow-wf-guide-flow">
+          <div className="eflow-wf-guide-banner">
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span>Flow Actions · Safe Version Recovery</span>
+          </div>
+          <div className="eflow-wf-guide-menu-mock">
+            <div className="eflow-wf-guide-menu-row is-focus">
+              <RotateCcw className="h-3 w-3 text-[var(--eflow-primary)]" />
+              <span>Restore Default Flow</span>
+            </div>
+            <div className="eflow-wf-guide-menu-row">
+              <Clock3 className="h-3 w-3 text-[var(--eflow-text-muted)]" />
+              <span>Restore Archived v1 to Draft</span>
+            </div>
+          </div>
+          <p className="m-0 text-[11px] leading-snug text-[var(--eflow-text-secondary)]">
+            Both actions load safely into an editable Draft so you can inspect and simulate before publishing.
+          </p>
+        </div>
+      )}
 
-      <div className={`eflow-wf-demo-lock ${phase === 3 ? "is-visible" : ""}`}>
-        <Lock className="h-3 w-3 shrink-0" />
-        <span>Publish locks while active LEDIPO projects are open — drafts still save freely.</span>
-      </div>
-
-      <div
-        className={`eflow-wf-demo-cursor ${cursorPos.clicking ? "is-click" : ""}`}
-        style={{ transform: `translate(${cursorPos.x}px, ${cursorPos.y}px)` }}
-      >
-        <MousePointer2 className="h-4 w-4" />
-        <span className="eflow-wf-demo-cursor__ring" />
-      </div>
+      {phase === 3 && (
+        <div className="eflow-wf-guide-flow">
+          <MiniFlowBlock
+            kind="terminal_approved"
+            title="Draft v2 Saved"
+            hookLabel="Ready once projects close"
+            compact
+          />
+          <div className="eflow-wf-guide-lockbox">
+            <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <strong className="block text-[11px]">Publish Lock Protection</strong>
+              <span className="text-[10.5px] leading-snug opacity-90">
+                Publish stays locked while active LEDIPO projects are running so in-flight records never break mid-approval. Drafts still save freely anytime.
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function categoryBadge(category: WorkflowAdvisorFinding["category"]) {
+function categoryMeta(category: WorkflowAdvisorFinding["category"]) {
   if (category === "useless") {
-    return { label: "Useless Block", cls: "eflow-wf-pill--negative" };
+    return {
+      label: "Useless Block",
+      pillCls: "eflow-wf-pill--negative",
+      accentCls: "eflow-wf-finding--negative",
+    };
   }
   if (category === "weird") {
-    return { label: "Weird Flow", cls: "eflow-wf-pill--warning" };
+    return {
+      label: "Weird Flow",
+      pillCls: "eflow-wf-pill--warning",
+      accentCls: "eflow-wf-finding--warning",
+    };
   }
-  return { label: "Optimization", cls: "eflow-wf-pill--info" };
+  return {
+    label: "Optimization",
+    pillCls: "eflow-wf-pill--info",
+    accentCls: "eflow-wf-finding--info",
+  };
 }
 
 export function WorkflowStudioHelper({
@@ -422,25 +809,37 @@ export function WorkflowStudioHelper({
   onOpenAiBuilder,
 }: WorkflowStudioHelperProps) {
   const [activeTab, setActiveTab] = useState<HelperTabId>(initialTab);
-  const [scene, setScene] = useState<HelperDemoSceneId>("add_drag");
+  const [scene, setScene] = useState<HelperDemoSceneId>("blocks");
   const [phase, setPhase] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [questionInput, setQuestionInput] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatEntry[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
+  const nodeLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of context.nodes) map.set(n.id, n.label);
+    return map;
+  }, [context.nodes]);
+
+  const activeSceneMeta = useMemo(
+    () => GUIDE_SCENES.find((s) => s.id === scene) || GUIDE_SCENES[0],
+    [scene],
+  );
+
   useEffect(() => {
     if (open) setActiveTab(initialTab);
   }, [open, initialTab]);
 
-  // Smooth timed phase progression for Watch How It Works demos
+  // Timed phase progression ONLY for animated walkthrough scenes
   useEffect(() => {
-    if (!open || activeTab !== "watch" || !playing) return;
+    if (!open || activeTab !== "watch" || !playing || !activeSceneMeta.animated) return;
+    const stepCount = activeSceneMeta.steps?.length || 4;
     const timer = window.setInterval(() => {
-      setPhase((prev) => (prev + 1) % 4);
-    }, 2200);
+      setPhase((prev) => (prev + 1) % stepCount);
+    }, 2600);
     return () => window.clearInterval(timer);
-  }, [open, activeTab, playing, scene]);
+  }, [open, activeTab, playing, scene, activeSceneMeta]);
 
   useEffect(() => {
     if (chatHistory.length > 0) {
@@ -451,7 +850,6 @@ export function WorkflowStudioHelper({
   if (!open) return null;
 
   const { health, validation, isDraft } = context;
-  const activeSceneMeta = DEMO_SCENES.find((s) => s.id === scene) || DEMO_SCENES[0];
 
   const handleAsk = (text: string) => {
     const trimmed = text.trim();
@@ -483,6 +881,8 @@ export function WorkflowStudioHelper({
       onOpenSimulator();
     } else if (action.kind === "create_draft") {
       onCreateOrOpenDraft();
+    } else if (action.kind === "open_ai_builder") {
+      onOpenAiBuilder?.();
     }
   };
 
@@ -493,20 +893,32 @@ export function WorkflowStudioHelper({
         ? "eflow-wf-pill--warning"
         : "eflow-wf-pill--negative";
 
+  const totalAlerts = validation.errors.length + health.findings.length;
+
   return (
     <aside className="eflow-wf-helper" aria-label="Approval Flow Helper">
+      {/* Studio-Matched Header */}
       <div className="eflow-wf-helper__head">
         <div className="flex items-center gap-2 min-w-0">
-          <Sparkles className="h-4 w-4 shrink-0 text-[var(--eflow-primary)]" aria-hidden="true" />
-          <h4 className="truncate">Flow Helper</h4>
-          <span className={`eflow-wf-pill tabular-nums ${healthToneClass}`}>
-            {health.score}/100
+          <span className="eflow-wf-helper__badge" aria-hidden="true">
+            <BookOpen className="h-3.5 w-3.5" />
           </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h4 className="truncate">Flow Helper</h4>
+              <span className={`eflow-wf-pill tabular-nums ${healthToneClass}`}>
+                {health.score}/100
+              </span>
+            </div>
+            <p className="m-0 text-[11px] text-[var(--eflow-text-muted)] truncate">
+              {context.blueprintName} · {isDraft ? "Draft" : "Read-only"}
+            </p>
+          </div>
         </div>
         <button
           type="button"
           aria-label="Close helper"
-          className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)]"
+          className="rounded-md p-1 text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)] shrink-0"
           onClick={onClose}
         >
           <X className="h-4 w-4" />
@@ -524,10 +936,8 @@ export function WorkflowStudioHelper({
         >
           <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
           Audit
-          {(health.findings.length > 0 || validation.errors.length > 0) && (
-            <span className="eflow-wf-helper__tab-count tabular-nums">
-              {validation.errors.length + health.findings.length}
-            </span>
+          {totalAlerts > 0 && (
+            <span className="eflow-wf-helper__tab-count tabular-nums">{totalAlerts}</span>
           )}
         </button>
         <button
@@ -537,8 +947,8 @@ export function WorkflowStudioHelper({
           aria-pressed={activeTab === "watch"}
           onClick={() => setActiveTab("watch")}
         >
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-          Watch
+          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          Guides
         </button>
         <button
           type="button"
@@ -570,73 +980,135 @@ export function WorkflowStudioHelper({
               ) : (
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               )}
-              <div className="min-w-0">
-                <strong className="block text-[12.5px]">{health.headline}</strong>
-                <span className="text-[11.5px] opacity-85">
-                  {health.verdict === "clean"
-                    ? "No useless blocks, weird role order, or missing controls detected."
-                    : `${health.uselessCount} useless · ${health.weirdCount} weird · ${health.optimizationCount} optimizations`}
-                </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[12.5px]">{health.headline}</strong>
+                  <span className="text-[11px] font-bold tabular-nums">{health.score}%</span>
+                </div>
+                <div className="eflow-wf-health-bar" aria-hidden="true">
+                  <span
+                    className="eflow-wf-health-bar__fill"
+                    style={{ width: `${Math.max(4, Math.min(100, health.score))}%` }}
+                  />
+                </div>
+                <div className="eflow-wf-health-stats">
+                  <span className="tabular-nums">{validation.errors.length} blocking</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{health.uselessCount} useless</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{health.weirdCount} weird</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{health.optimizationCount} tips</span>
+                </div>
               </div>
             </div>
           </div>
 
           {/* Blocking Structural Errors */}
-          {validation.errors.map((err, idx) => (
-            <div key={`err-${idx}`} className="eflow-wf-advisor-card is-error">
-              <div className="eflow-wf-advisor-card__top">
-                <span className="eflow-wf-pill eflow-wf-pill--negative">Blocking Error</span>
-                {err.nodeId && (
-                  <button
-                    type="button"
-                    className="eflow-wf-link-btn"
-                    onClick={() => onFocusNode(err.nodeId!)}
-                  >
-                    Focus
-                  </button>
-                )}
+          {validation.errors.map((err, idx) => {
+            const stageName = err.nodeId ? nodeLabelById.get(err.nodeId) : undefined;
+            return (
+              <div
+                key={`err-${idx}`}
+                className="eflow-wf-advisor-card eflow-wf-finding--negative is-error"
+              >
+                <div className="eflow-wf-advisor-card__top">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="eflow-wf-pill eflow-wf-pill--negative">Blocking Error</span>
+                    {stageName && (
+                      <span className="text-[11px] font-medium text-[var(--eflow-text-muted)] truncate">
+                        {stageName}
+                      </span>
+                    )}
+                  </div>
+                  {err.nodeId && (
+                    <button
+                      type="button"
+                      className="eflow-wf-link-btn shrink-0"
+                      onClick={() => onFocusNode(err.nodeId!)}
+                    >
+                      Focus stage
+                    </button>
+                  )}
+                </div>
+                <p className="m-0 text-[12px] leading-snug text-[var(--eflow-text)]">
+                  {err.message}
+                </p>
               </div>
-              <p className="text-[12px] text-[var(--eflow-text)]">{err.message}</p>
-            </div>
-          ))}
+            );
+          })}
 
           {/* Advisor Findings */}
           {health.findings.length === 0 && validation.errors.length === 0 ? (
             <div className="eflow-wf-advisor-empty">
-              <CheckCircle2 className="h-5 w-5 text-[var(--eflow-positive-text)]" aria-hidden="true" />
+              <CheckCircle2
+                className="h-5 w-5 shrink-0 text-[var(--eflow-positive-text)]"
+                aria-hidden="true"
+              />
               <div>
-                <strong>This flow is sharp.</strong>
+                <strong className="block text-[12.5px]">This flow is sharp.</strong>
                 <p>
                   Every stage has a clear LEDIPO role, valid transitions, revision handling, and SLA
                   tracking.
                 </p>
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  <button
+                    type="button"
+                    className="eflow-wf-helper-action-btn"
+                    onClick={onOpenSimulator}
+                  >
+                    <Play className="h-3 w-3" aria-hidden="true" />
+                    Simulate Route
+                  </button>
+                  {onOpenAiBuilder && (
+                    <button
+                      type="button"
+                      className="eflow-wf-helper-action-btn"
+                      onClick={onOpenAiBuilder}
+                    >
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      Edit with AI
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
             health.findings.map((finding) => {
-              const badge = categoryBadge(finding.category);
+              const meta = categoryMeta(finding.category);
+              const stageName = finding.nodeId ? nodeLabelById.get(finding.nodeId) : undefined;
               return (
-                <div key={finding.id} className="eflow-wf-advisor-card">
+                <div
+                  key={finding.id}
+                  className={`eflow-wf-advisor-card ${meta.accentCls}`}
+                >
                   <div className="eflow-wf-advisor-card__top">
-                    <span className={`eflow-wf-pill ${badge.cls}`}>{badge.label}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`eflow-wf-pill ${meta.pillCls}`}>{meta.label}</span>
+                      {stageName && (
+                        <span className="text-[11px] font-medium text-[var(--eflow-text-muted)] truncate">
+                          {stageName}
+                        </span>
+                      )}
+                    </div>
                     {finding.nodeId && (
                       <button
                         type="button"
-                        className="eflow-wf-link-btn"
+                        className="eflow-wf-link-btn shrink-0"
                         onClick={() => onFocusNode(finding.nodeId!)}
                       >
                         Focus
                       </button>
                     )}
                   </div>
-                  <strong className="text-[12.5px] text-[var(--eflow-text)]">
+                  <strong className="text-[12px] text-[var(--eflow-text)]">
                     {finding.title}
                   </strong>
-                  <p className="text-[12px] leading-relaxed text-[var(--eflow-text-secondary)]">
+                  <p className="m-0 text-[11.5px] leading-relaxed text-[var(--eflow-text-secondary)]">
                     {finding.detail}
                   </p>
                   {finding.quickFix && (
-                    <div className="pt-1">
+                    <div className="pt-1 flex items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
@@ -652,6 +1124,15 @@ export function WorkflowStudioHelper({
                         <Wrench className="h-3 w-3" aria-hidden="true" />
                         {finding.quickFix.label}
                       </Button>
+                      {!isDraft && (
+                        <button
+                          type="button"
+                          className="eflow-wf-link-btn"
+                          onClick={onCreateOrOpenDraft}
+                        >
+                          Open Draft
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -661,15 +1142,15 @@ export function WorkflowStudioHelper({
         </div>
       )}
 
-      {/* ── TAB 2: WATCH HOW IT WORKS (LIVE ANIMATED MOUSE WALKTHROUGH) ── */}
+      {/* ── TAB 2: VISUAL GUIDES & AUTHENTIC BLOCK REFERENCE ── */}
       {activeTab === "watch" && (
         <div className="eflow-wf-helper__body">
-          <div className="eflow-wf-demo-scenes" role="group" aria-label="Walkthrough scenes">
-            {DEMO_SCENES.map((item) => (
+          <div className="eflow-wf-guide-pills" role="group" aria-label="Approval Flow guides">
+            {GUIDE_SCENES.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`eflow-wf-demo-scene-btn ${scene === item.id ? "is-active" : ""}`}
+                className={`eflow-wf-guide-pill ${scene === item.id ? "is-active" : ""}`}
                 aria-pressed={scene === item.id}
                 onClick={() => {
                   setScene(item.id);
@@ -683,54 +1164,67 @@ export function WorkflowStudioHelper({
           </div>
 
           <div className="eflow-wf-demo-card">
-            <div className="flex items-center justify-between gap-2">
-              <strong className="text-[12.5px] text-[var(--eflow-text)]">
-                {activeSceneMeta.title}
-              </strong>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  className="eflow-wf-dock__btn"
-                  title={playing ? "Pause animation" : "Play animation"}
-                  aria-label={playing ? "Pause animation" : "Play animation"}
-                  onClick={() => setPlaying((p) => !p)}
-                >
-                  {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                </button>
-                <button
-                  type="button"
-                  className="eflow-wf-dock__btn"
-                  title="Replay from step 1"
-                  aria-label="Replay walkthrough"
-                  onClick={() => {
-                    setPhase(0);
-                    setPlaying(true);
-                  }}
-                >
-                  <RotateCcw className="h-3 w-3" />
-                </button>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <strong className="block text-[12.5px] text-[var(--eflow-text)]">
+                  {activeSceneMeta.title}
+                </strong>
+                <p className="m-0 text-[11px] text-[var(--eflow-text-muted)] leading-snug">
+                  {activeSceneMeta.subtitle}
+                </p>
               </div>
+              {activeSceneMeta.animated && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    className="eflow-wf-dock__btn"
+                    title={playing ? "Pause walkthrough" : "Play walkthrough"}
+                    aria-label={playing ? "Pause walkthrough" : "Play walkthrough"}
+                    onClick={() => setPlaying((p) => !p)}
+                  >
+                    {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="eflow-wf-dock__btn"
+                    title="Replay from step 1"
+                    aria-label="Replay walkthrough"
+                    onClick={() => {
+                      setPhase(0);
+                      setPlaying(true);
+                    }}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            <AnimatedWorkflowDemoStage scene={scene} phase={phase} />
+            <InteractiveGuideStage
+              scene={scene}
+              phase={phase}
+              entityType={context.entityType}
+            />
 
-            {/* Step scrubber dots */}
-            <div className="eflow-wf-demo-steps">
-              {activeSceneMeta.steps.map((caption, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className={`eflow-wf-demo-step-item ${phase === idx ? "is-active" : ""}`}
-                  onClick={() => {
-                    setPhase(idx);
-                    setPlaying(false);
-                  }}
-                >
-                  <span className="eflow-wf-demo-step-num tabular-nums">{idx + 1}</span>
-                  <span>{caption}</span>
-                </button>
-              ))}
-            </div>
+            {/* Interactive step selector for animated walkthrough scenes */}
+            {activeSceneMeta.animated && activeSceneMeta.steps && (
+              <div className="eflow-wf-demo-steps">
+                {activeSceneMeta.steps.map((caption, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`eflow-wf-demo-step-item ${phase === idx ? "is-active" : ""}`}
+                    onClick={() => {
+                      setPhase(idx);
+                      setPlaying(false);
+                    }}
+                  >
+                    <span className="eflow-wf-demo-step-num tabular-nums">{idx + 1}</span>
+                    <span>{caption}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -746,7 +1240,10 @@ export function WorkflowStudioHelper({
                 className="eflow-wf-helper-chip"
                 onClick={() => handleAsk(q)}
               >
-                <Lightbulb className="h-3 w-3 shrink-0 text-[var(--eflow-primary)]" aria-hidden="true" />
+                <Lightbulb
+                  className="h-3 w-3 shrink-0 text-[var(--eflow-primary)]"
+                  aria-hidden="true"
+                />
                 <span>{q}</span>
               </button>
             ))}
@@ -754,15 +1251,15 @@ export function WorkflowStudioHelper({
 
           <div className="eflow-wf-helper-chat" aria-live="polite">
             {chatHistory.length === 0 ? (
-              <div className="eflow-wf-advisor-card">
+              <div className="eflow-wf-advisor-card eflow-wf-finding--info">
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--eflow-text)]">
                   <HelpCircle className="h-3.5 w-3.5 text-[var(--eflow-primary)]" />
                   Live LEDIPO Flow Assistant
                 </div>
-                <p className="text-[12px] leading-relaxed text-[var(--eflow-text-secondary)]">
-                  Ask me anything about <strong>{context.blueprintName}</strong> — why Publish is
-                  locked, whether any block is useless, how Project/Task/Subtask Leads work, or how
-                  to connect stages.
+                <p className="m-0 text-[11.5px] leading-relaxed text-[var(--eflow-text-secondary)]">
+                  Ask anything about <strong>{context.blueprintName}</strong> — what each block
+                  means, why Publish is locked, how Project/Task/Subtask Leads work, or how to
+                  restore Default or Archived versions.
                 </p>
                 {onOpenAiBuilder && (
                   <button
@@ -798,7 +1295,8 @@ export function WorkflowStudioHelper({
                             className="eflow-wf-helper-action-btn"
                             onClick={() => handleReplyAction(act)}
                           >
-                            {act.kind === "watch_demo" && <Play className="h-3 w-3" />}
+                            {act.kind === "watch_demo" && <BookOpen className="h-3 w-3" />}
+                            {act.kind === "open_ai_builder" && <Sparkles className="h-3 w-3" />}
                             {act.label}
                           </button>
                         ))}
@@ -818,7 +1316,7 @@ export function WorkflowStudioHelper({
                 aria-label="Ask a question about Approval Flows"
                 value={questionInput}
                 maxLength={300}
-                placeholder="Ask e.g. Is my flow weird?"
+                placeholder="Ask e.g. What does each block mean?"
                 onChange={(e) => setQuestionInput(e.target.value)}
               />
             </div>
@@ -834,15 +1332,20 @@ export function WorkflowStudioHelper({
         </div>
       )}
 
-      {/* Compact Shortcuts Footer */}
+      {/* Keycap Shortcuts Footer */}
       <div className="eflow-wf-helper__foot">
-        <span>Ctrl+Z Undo</span>
-        <span>·</span>
-        <span>Ctrl+S Save</span>
-        <span>·</span>
-        <span>0 Fit</span>
-        <span>·</span>
-        <span>Del Remove</span>
+        <span className="eflow-wf-kbd-item">
+          <kbd>Ctrl+Z</kbd> Undo
+        </span>
+        <span className="eflow-wf-kbd-item">
+          <kbd>Ctrl+S</kbd> Save
+        </span>
+        <span className="eflow-wf-kbd-item">
+          <kbd>0</kbd> Fit
+        </span>
+        <span className="eflow-wf-kbd-item">
+          <kbd>Del</kbd> Remove
+        </span>
       </div>
     </aside>
   );

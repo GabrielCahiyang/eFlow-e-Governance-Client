@@ -61,6 +61,7 @@ vi.mock("../../src/app/shared/navigationGuard", () => ({
 import { ControlPanelUnavailableError } from "../../src/app/shared/controlPanelClient";
 import {
   DEFAULT_BACKUP_JOB_FILTERS,
+  IMPORTANT_DATA_PRESETS,
   filterBackupJobs,
   paginateItems,
 } from "../../src/app/features/administration/selectors/backupSelectors";
@@ -195,6 +196,36 @@ describe("Backup selectors and error classification", () => {
         new BackupServiceError("Denied", { status: 403, gatewayUnavailable: false }),
       ),
     ).toBe(false);
+  });
+
+  it("includes workflow, role hierarchy, workload threshold, process mining, and AI usage tables in presets", () => {
+    const allPresetTables = new Set(IMPORTANT_DATA_PRESETS.flatMap((preset) => preset.tables));
+    expect(IMPORTANT_DATA_PRESETS.map((preset) => preset.id)).toEqual(
+      expect.arrayContaining([
+        "projects_work",
+        "finance_budget",
+        "people_offices",
+        "workflow_engine",
+        "proposals_governance",
+        "audit_comms",
+      ]),
+    );
+    for (const table of [
+      "workflow_blueprints",
+      "workflow_versions",
+      "workflow_nodes",
+      "workflow_edges",
+      "workflow_instances",
+      "workflow_active_tokens",
+      "workflow_action_logs",
+      "role_hierarchy",
+      "workload_threshold_settings",
+      "process_mining_snapshots",
+      "process_mining_runs",
+      "ai_provider_usage",
+    ]) {
+      expect(allPresetTables.has(table)).toBe(true);
+    }
   });
 });
 

@@ -1,3 +1,8 @@
+import {
+  formatCentavos,
+  fromCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import type { SubtaskBudgetRow, TaskFundingContext, WorkCashAssignment } from "../types";
 
 export type SubtaskBudgetActionMode = "save" | "return";
@@ -37,28 +42,15 @@ export type SubtaskDistributionCommand =
     };
 
 const MAX_PESOS = 100_000_000_000_000;
-const peso = new Intl.NumberFormat("en-PH", {
-  style: "currency",
-  currency: "PHP",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
 /** Convert a peso amount to integer cents without binary floating-point drift. */
-export function toCents(amount: number): number {
-  if (!Number.isFinite(amount)) return 0;
-  return Math.round((amount + Number.EPSILON) * 100);
-}
+export const toCents = toCentavos;
 
 /** Convert integer cents back to a two-decimal peso number. */
-export function fromCents(value: number): number {
-  return Math.round(value) / 100;
-}
+export const fromCents = fromCentavos;
 
 /** Format an integer-cent value as Philippine pesos. */
-export function formatCents(value: number): string {
-  return peso.format(fromCents(value));
-}
+export const formatCents = formatCentavos;
 
 /** Parse a user-entered peso string into positive integer cents, or null when invalid. */
 export function parsePesoCents(raw: string): number | null {

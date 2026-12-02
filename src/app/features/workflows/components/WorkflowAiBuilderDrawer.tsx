@@ -7,6 +7,7 @@ import {
   ChevronUp,
   GitBranch,
   Loader2,
+  Lock,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -31,6 +32,7 @@ import {
   WORKFLOW_ACTION_HOOK_OPTIONS,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
+  isMonetaryWorkflowEntityType,
   isProjectSubRoleKey,
   type WorkflowEdgeRecord,
   type WorkflowLayoutDirection,
@@ -44,6 +46,7 @@ import {
   getEntityLabel,
   getEntityStarterPrompts,
   type AiWorkflowCompiledResult,
+  type WorkflowAiBudgetMonetaryLock,
 } from "../engine/workflowAiCompiler";
 import {
   requestWorkflowAiBuild,
@@ -64,6 +67,7 @@ export interface WorkflowAiBuilderDrawerProps {
   staff: readonly WorkflowStaffMember[];
   currentNodes: readonly WorkflowNodeRecord[];
   currentEdges: readonly WorkflowEdgeRecord[];
+  budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock;
   applying?: boolean;
   onClose: () => void;
   onApplyToDraft: (nodes: WorkflowNodeRecord[], edges: WorkflowEdgeRecord[]) => void;
@@ -143,6 +147,7 @@ export function WorkflowAiBuilderDrawer({
   staff,
   currentNodes,
   currentEdges,
+  budgetMonetaryLock,
   applying = false,
   onClose,
   onApplyToDraft,
@@ -167,7 +172,12 @@ export function WorkflowAiBuilderDrawer({
     for (const r of validRoles) map[r.key] = r.label;
     return map;
   }, [validRoles]);
-  const starterPrompts = useMemo(() => getEntityStarterPrompts(entityType), [entityType]);
+  const isMonetaryFlow = isMonetaryWorkflowEntityType(entityType);
+  const monetaryLocked = Boolean(isMonetaryFlow && budgetMonetaryLock?.locked);
+  const starterPrompts = useMemo(
+    () => getEntityStarterPrompts(entityType, { budgetMonetaryLock }),
+    [entityType, budgetMonetaryLock],
+  );
   const entityLabel = useMemo(() => getEntityLabel(entityType), [entityType]);
   const caps = useMemo(() => getWorkflowEntityCapabilities(entityType), [entityType]);
 
@@ -253,6 +263,7 @@ export function WorkflowAiBuilderDrawer({
         staff,
         currentNodes,
         currentEdges,
+        budgetMonetaryLock,
         signal: controller.signal,
       });
 
@@ -414,13 +425,35 @@ export function WorkflowAiBuilderDrawer({
               ))}
             </div>
             <div className="eflow-wf-ai-caps-line">
-              <span>{caps.allowAmountCheck ? "₱ Amount Checks allowed" : "No ₱ Amount Checks"}</span>
+              <span>
+                {monetaryLocked
+                  ? `₱ Thresholds locked (FY ${budgetMonetaryLock?.fiscalYear ?? new Date().getFullYear()})`
+                  : caps.allowAmountCheck
+                    ? entityType === "office_petty_cash"
+                      ? `₱ Amount Checks (max ${formatPeso(budgetMonetaryLock?.officePettyCashCap ?? 30000)})`
+                      : "₱ Amount Checks allowed"
+                    : "No ₱ Amount Checks"}
+              </span>
               <span>·</span>
               <span>{caps.allowRejection ? "Send back & Reject" : "Send back only"}</span>
             </div>
           </div>
         )}
       </div>
+
+      {/* Inline Rule 6 Office Budget Lock Hint */}
+      {monetaryLocked && (
+        <div className="eflow-wf-ai-lock-hint" role="status">
+          <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="min-w-0 leading-snug">
+            <strong className="font-semibold">
+              FY {budgetMonetaryLock?.fiscalYear ?? new Date().getFullYear()} Office Budget is locked:
+            </strong>{" "}
+            AI can adjust approver roles, stages, and SLAs, but cannot add, remove, or modify ₱
+            thresholds.
+          </div>
+        </div>
+      )}
 
       {/* Conversation & Preview Feed */}
       <div className="eflow-wf-helper__body eflow-wf-ai-body">
@@ -834,9 +867,11 @@ export function WorkflowAiBuilderDrawer({
             error={inputError}
             disabled={busy}
             placeholder={
-              caps.allowAmountCheck
-                ? "Describe roles, ₱ thresholds, SLAs, or edits (Enter to send, Shift+Enter for new line)…"
-                : "Describe approver roles, review order, SLAs, or edits (Enter to send)…"
+              monetaryLocked
+                ? "Describe role, stage, or SLA changes (₱ thresholds are locked while Office Budget is locked)…"
+                : caps.allowAmountCheck
+                  ? "Describe roles, ₱ thresholds, SLAs, or edits (Enter to send, Shift+Enter for new line)…"
+                  : "Describe approver roles, review order, SLAs, or edits (Enter to send)…"
             }
             className="eflow-wf-ai-textarea"
             onChange={(e) => {

@@ -53,8 +53,15 @@ it('shows a due tranche as released only after the server records it',()=>{
  expect(screen.getByText(/5,000.00 pending/)).toBeVisible();
  expect(screen.getByText('Scheduled',{exact:true})).toBeVisible();
 });
-it('selects dates without changing the saved schedule',()=>{
- render(<BudgetReleaseCalendar data={data()}/>);fireEvent.click(screen.getByRole('button',{name:'Show releases for 2026-11-02'}));
+it('selects dates without changing the saved schedule and formats dates in Philippine MM/DD/YYYY',()=>{
+ render(<BudgetReleaseCalendar data={data()}/>);
+ expect(screen.getByText('November 2026')).toBeVisible();
+ expect(screen.getByText('11/01/2026')).toBeVisible();
+ expect(screen.getByText('11/02/2026')).toBeVisible();
+ expect(screen.queryByText('2026-11-01')).toBeNull();
+ expect(screen.queryByText('2026-11-02')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Show releases for 11/02/2026'}));
+ expect(screen.getByText('Releases on 11/02/2026')).toBeVisible();
  expect(within(screen.getByLabelText('Office budget release calendar')).getAllByText('Supplies')).toHaveLength(1);
 });
 it('includes Q4 target and calendar edits in the version history',()=>{

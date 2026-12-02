@@ -19,6 +19,7 @@ export interface OfficeReceipt {
   amount: number;
   path: string;
   description?: string;
+  overrideReason?: string;
   originLabel?: string;
   locked?: boolean;
   approvedByName?: string;
@@ -79,6 +80,12 @@ export interface OfficeCashRequest {
   headCanSettle?: boolean;
   settlementBlocked?: boolean;
   headNotified?: boolean;
+  workflowTokenId?: string | null;
+  workflowStageLabel?: string | null;
+  workflowRoleLabel?: string | null;
+  workflowDueAt?: string | null;
+  canApproveWorkflow?: boolean;
+  canRelease?: boolean;
 }
 
 export interface OfficeCashEvent {
@@ -93,6 +100,12 @@ export interface OfficeCashEvent {
 export interface OfficeCashSnapshot {
   ceiling: number;
   receiptLimit: number;
+  allowReceiptOverride?: boolean;
+  liquidationDueDays?: number;
+  budgetStatus?: string;
+  fiscalYear?: number;
+  canReplenish?: boolean;
+  canReleaseAny?: boolean;
   cash: number;
   reserved: number;
   available: number;

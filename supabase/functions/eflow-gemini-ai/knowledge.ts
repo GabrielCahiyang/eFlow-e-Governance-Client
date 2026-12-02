@@ -206,7 +206,7 @@ Keywords: budget budjet task amount estimate from plan reserve deduct eat money 
 Intents: annual budget; fiscal budget
 Keywords: annual appropriation section account partition fiscal year lock save budget setup annual authority
 - Open Office Budget for the correct office and fiscal year. Build annual sections/accounts, review totals and cash limits, save the draft, then use the authorized lock action before funding work.
-- Annual setup includes daily petty-cash release limits, per-receipt limits, liquidation due days and permitted override settings. Saved limits constrain later cash actions; they are not decorative fields.
+- Annual setup includes the office petty cash revolving fund cap, per-receipt limits, liquidation due days and permitted override settings. Saved limits constrain later cash actions; they are not decorative fields.
 - Locked or closed years have stricter editing rules. Use the permitted adjustment action and reason where available, rather than replacing a budget to hide a commitment or bypass a year guard.
 
 ## budget_position | Available budget, commitments and cash returns | head,member,accounting_staff

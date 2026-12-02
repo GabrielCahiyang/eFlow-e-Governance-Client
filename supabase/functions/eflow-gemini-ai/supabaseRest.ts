@@ -235,6 +235,25 @@ export class SupabaseRest {
     }
   }
 
+  async callerRpc<T>(
+    token: string,
+    fnName: string,
+    args: Record<string, unknown>,
+  ): Promise<T> {
+    const res = await fetch(`${this.baseUrl}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+      method: "POST",
+      headers: this.callerHeaders(token, { "Content-Type": "application/json" }),
+      body: JSON.stringify(args),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      const status = res.status === 403 || text.includes("42501") ? 403 : res.status >= 400 && res.status < 500 ? res.status : 503;
+      throw new HttpStatusError(status, text.slice(0, 260) || `RPC ${fnName} failed.`, "RPC_FAILED");
+    }
+    const raw = await res.text();
+    return (raw ? JSON.parse(raw) : null) as T;
+  }
+
   async serviceRpc<T>(fnName: string, args: Record<string, unknown>): Promise<T> {
     const res = await fetch(`${this.baseUrl}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
       method: "POST",

@@ -1,4 +1,14 @@
-import { getPhilippineMonthIndex, getPhilippineYear } from "../../../shared/calendarDates";
+import {
+  getPhilippineCalendarDate,
+  getPhilippineMonthIndex,
+  getPhilippineYear,
+} from "../../../shared/calendarDates";
+import {
+  diffCentavos,
+  fromCentavos,
+  sumCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import type {
   BudgetLineInput,
   DepartmentBudgetBundle,
@@ -10,8 +20,12 @@ import type {
   TaskBudgetDecision,
   WorkBudgetAllocation,
 } from "../types";
-import { moneyCents } from "./budgetSections";
-import {budgetLineError} from '../validation/financialValidation';
+import { budgetLineError } from "../validation/financialValidation";
+
+function getPhilippineMonthKey(timestamp: number): string {
+  if (!Number.isFinite(timestamp)) return "";
+  return getPhilippineCalendarDate(new Date(timestamp)).slice(0, 7);
+}
 
 export function getTaskScopedBudgetBundle(data: DepartmentBudgetBundle, taskIds: string[]): DepartmentBudgetBundle {
   const taskIdSet = new Set(taskIds);
@@ -24,14 +38,31 @@ export function getTaskScopedBudgetBundle(data: DepartmentBudgetBundle, taskIds:
     ...allocations.map((item) => item.commitmentId),
     ...requests.map((item) => item.commitmentId),
   ]);
-  const fundedAmount = allocations.filter(a => !a.subtaskId && a.status === "approved")
-    .reduce((sum,a) => sum + moneyCents(a.amount),0) / 100;
-  const spentAmount = requests.filter(r => r.status === "settled").reduce((sum,r) => sum + moneyCents(r.actualSpent || 0),0) / 100;
+  const fundedAmount = sumCentavos(
+    allocations
+      .filter((a) => !a.subtaskId && a.status === "approved")
+      .map((a) => a.amount),
+  );
+  const spentAmount = sumCentavos(
+    requests
+      .filter((r) => r.status === "settled")
+      .map((r) => r.actualSpent || 0),
+  );
+  const cashPosition = getAllocationCashPosition(fundedAmount, requests);
   return {
     ...data,
-    summary: data.summary ? { ...data.summary, approvedAmount: fundedAmount, committedAmount: fundedAmount,
-      heldAmount: 0, budgetReleasedAmount: fundedAmount, spentAmount, availableAmount: getAllocationCashPosition(fundedAmount,requests).remaining, commitmentRemaining: fundedAmount - spentAmount,
-      pettyCashSpent: spentAmount, pettyCashReserved: getAllocationCashPosition(fundedAmount,requests).reserved } : null,
+    summary: data.summary ? {
+      ...data.summary,
+      approvedAmount: fundedAmount,
+      committedAmount: fundedAmount,
+      heldAmount: 0,
+      budgetReleasedAmount: fundedAmount,
+      spentAmount,
+      availableAmount: cashPosition.remaining,
+      commitmentRemaining: diffCentavos(fundedAmount, spentAmount),
+      pettyCashSpent: spentAmount,
+      pettyCashReserved: cashPosition.reserved,
+    } : null,
     sections: undefined,
     lines: data.allocationLines.filter(l=>allocations.some(a=>a.id===l.allocationId&&!a.subtaskId&&a.status==="approved")).map(l=>({...l,fiscalBudgetId:data.summary?.id||""})),
     commitments: data.commitments.filter((item) => commitmentIds.has(item.id)),
@@ -79,11 +110,13 @@ export interface TaskBudgetSource {
 }
 
 export function getBudgetLineAmount(line: BudgetLineInput) {
-  if(budgetLineError(line))return 0;
+  if (budgetLineError(line)) return 0;
   const quantity = Math.max(0, Number(line.quantity) || 0);
   const unitCost = Math.max(0, Number(line.unitCost) || 0);
-  if (quantity > 0 && unitCost > 0) return Math.round((quantity * unitCost+Number.EPSILON)*100)/100;
-  return Math.max(0, Number(line.amount) || 0);
+  if (quantity > 0 && unitCost > 0) {
+    return fromCentavos(Math.round((Math.round(quantity * 100) * toCentavos(unitCost)) / 100));
+  }
+  return fromCentavos(toCentavos(Math.max(0, Number(line.amount) || 0)));
 }
 
 export function normalizeTaskBudgetLines(taskKey: string, lines: BudgetLineInput[]) {
@@ -111,7 +144,7 @@ export function buildProposalBudgetFromTasks(
         taskTitle: task.title,
         decision,
         noCostReason: task.budgetNoCostReason,
-        totalAmount: lines.reduce((sum, line) => sum + line.amount, 0),
+        totalAmount: sumCentavos(lines.map((line) => line.amount)),
         lines,
       };
     });
@@ -120,7 +153,7 @@ export function buildProposalBudgetFromTasks(
     fiscalYear,
     lines,
     taskBudgets,
-    totalAmount: lines.reduce((sum, line) => sum + line.amount, 0),
+    totalAmount: sumCentavos(lines.map((line) => line.amount)),
   };
 }
 
@@ -171,10 +204,14 @@ export function groupProposalBudgetLines(lines: BudgetLineInput[]): ProposalBudg
       expenseGroup.categories.push(categoryGroup);
     }
 
-    const amount = getBudgetLineAmount(line);
     categoryGroup.particulars.push(line);
-    categoryGroup.amount += amount;
-    expenseGroup.amount += amount;
+  }
+
+  for (const expenseGroup of expenseGroups.values()) {
+    for (const categoryGroup of expenseGroup.categories) {
+      categoryGroup.amount = sumCentavos(categoryGroup.particulars.map((item) => getBudgetLineAmount(item)));
+    }
+    expenseGroup.amount = sumCentavos(expenseGroup.categories.map((category) => category.amount));
   }
 
   return Array.from(expenseGroups.values());
@@ -188,15 +225,22 @@ export function getBudgetScheduleTotals(lines: BudgetLineInput[]) {
     const categoryTotals = totals.get(expenseClass) || new Map<string, number>();
     categoryTotals.set(
       category,
-      (categoryTotals.get(category) || 0) + getBudgetLineAmount(line),
+      (categoryTotals.get(category) || 0) + toCentavos(getBudgetLineAmount(line)),
     );
     totals.set(expenseClass, categoryTotals);
   }
-  return Array.from(totals, ([expenseClass, categoryTotals]) => ({
-    expenseClass,
-    amount: Array.from(categoryTotals.values()).reduce((sum, amount) => sum + amount, 0),
-    categories: Array.from(categoryTotals, ([category, amount]) => ({ category, amount })),
-  }));
+  return Array.from(totals, ([expenseClass, categoryTotals]) => {
+    let expenseCentavos = 0;
+    const categories = Array.from(categoryTotals, ([category, centavos]) => {
+      expenseCentavos += centavos;
+      return { category, amount: fromCentavos(centavos) };
+    });
+    return {
+      expenseClass,
+      amount: fromCentavos(expenseCentavos),
+      categories,
+    };
+  });
 }
 
 const NON_RESERVING_REQUEST_STATES = new Set([
@@ -213,17 +257,21 @@ export function getAllocationCashPosition(
   allocationAmount: number,
   requests: PettyCashRequest[],
 ) {
-  const reserved = requests
-    .filter((request) => !NON_RESERVING_REQUEST_STATES.has(request.status))
-    .reduce((total, request) => total + (request.approvedAmount ?? request.requestedAmount), 0);
-  const spent = requests
-    .filter((request) => request.status === "settled")
-    .reduce((total, request) => total + (request.actualSpent || 0), 0);
+  const reserved = sumCentavos(
+    requests
+      .filter((request) => !NON_RESERVING_REQUEST_STATES.has(request.status))
+      .map((request) => request.approvedAmount ?? request.requestedAmount),
+  );
+  const spent = sumCentavos(
+    requests
+      .filter((request) => request.status === "settled")
+      .map((request) => request.actualSpent || 0),
+  );
 
   return {
     reserved,
     spent,
-    remaining: Math.max(0, allocationAmount - reserved - spent),
+    remaining: Math.max(0, diffCentavos(allocationAmount, sumCentavos([reserved, spent]))),
   };
 }
 
@@ -238,28 +286,34 @@ export function getTaskBudgetDistribution(
   subtaskAllocations: WorkBudgetAllocation[],
 ) {
   const taskCash = getAllocationCashPosition(taskAllocationAmount, taskLevelRequests);
-  const taskCashCommitted = taskLevelRequests
-    .filter((request) => ![
-      "draft",
-      "rejected",
-      "cancelled",
-      "expired",
-    ].includes(request.status))
-    .reduce(
-      (total, request) => total + (request.status === "settled"
-        ? request.actualSpent || 0
-        : request.approvedAmount || request.requestedAmount || 0),
-      0,
-    );
-  const allocatedToSubtasks = subtaskAllocations
-    .filter((allocation) => ["pending", "approved"].includes(allocation.status))
-    .reduce((total, allocation) => total + allocation.amount, 0);
+  const taskCashCommitted = sumCentavos(
+    taskLevelRequests
+      .filter((request) => ![
+        "draft",
+        "rejected",
+        "cancelled",
+        "expired",
+      ].includes(request.status))
+      .map((request) =>
+        request.status === "settled"
+          ? request.actualSpent || 0
+          : request.approvedAmount || request.requestedAmount || 0,
+      ),
+  );
+  const allocatedToSubtasks = sumCentavos(
+    subtaskAllocations
+      .filter((allocation) => ["pending", "approved"].includes(allocation.status))
+      .map((allocation) => allocation.amount),
+  );
 
   return {
     taskCash,
     taskCashCommitted,
     allocatedToSubtasks,
-    distributable: Math.max(0, taskAllocationAmount - taskCashCommitted - allocatedToSubtasks),
+    distributable: Math.max(
+      0,
+      diffCentavos(taskAllocationAmount, sumCentavos([taskCashCommitted, allocatedToSubtasks])),
+    ),
   };
 }
 
@@ -267,8 +321,9 @@ export function getBudgetUtilizationSignal(
   summary: DepartmentBudgetSummary,
   monthIndex = getPhilippineMonthIndex(),
 ) {
-  const utilization = summary.approvedAmount > 0
-    ? (summary.spentAmount / summary.approvedAmount) * 100
+  const approvedCentavos = toCentavos(summary.approvedAmount);
+  const utilization = approvedCentavos > 0
+    ? (toCentavos(summary.spentAmount) / approvedCentavos) * 100
     : 0;
   const isQ4 = monthIndex >= 9;
 
@@ -323,11 +378,11 @@ export function buildBudgetExpenseReportRows(data: DepartmentBudgetBundle): Budg
         purpose: request.purpose,
         expenseClasses: Array.from(new Set(lines.map((line) => line.expenseClass).filter(Boolean))),
         categories: Array.from(new Set(lines.map((line) => line.category).filter(Boolean))),
-        actualAmount: request.actualSpent ?? latest?.declaredSpent ?? 0,
-        returnedAmount: request.returnedAmount ?? latest?.returnedAmount ?? 0,
+        actualAmount: fromCentavos(toCentavos(request.actualSpent ?? latest?.declaredSpent ?? 0)),
+        returnedAmount: fromCentavos(toCentavos(request.returnedAmount ?? latest?.returnedAmount ?? 0)),
         receiptCount: latest?.receipts.length || 0,
         settledAt,
-        monthKey: new Date(settledAt).toISOString().slice(0, 7),
+        monthKey: getPhilippineMonthKey(settledAt),
       };
     })
     .sort((a, b) => b.settledAt - a.settledAt);

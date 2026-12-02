@@ -15,6 +15,7 @@ from services.workload_scoring import (
     MANILA,
     add_business_days,
     compute_member_workload,
+    load_office_thresholds,
 )
 
 import supabase  # pre-import once so PyO3 cryptography stays initialized across unittest modules
@@ -39,21 +40,58 @@ class WorkloadScoringTests(unittest.TestCase):
         self.assertEqual(add_business_days(fri, 1).isoformat(), "2026-11-23")
         self.assertEqual(add_business_days(fri, 3).isoformat(), "2026-11-25")
 
+    def test_defaults_match_postgres_100_point_scale(self):
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["heavy_points"], 70.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["overload_points"], 100.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["max_active_project_leads"], 3)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["max_active_task_leads"], 10)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["max_overdue_items"], 3)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["due_soon_business_days"], 3)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_active_project_lead"], 40.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_planning_project_lead"], 20.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_project_member"], 3.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_task_lead"], 5.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_task_contributor"], 2.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_subtask_lead"], 3.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_subtask_contributor"], 1.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_pending_review"], 3.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_overdue_penalty"], 6.0)
+        self.assertEqual(DEFAULT_WORKLOAD_THRESHOLDS["weight_due_soon_penalty"], 3.0)
+        self.assertIs(DEFAULT_WORKLOAD_THRESHOLDS["require_override_reason"], True)
+
+    def test_load_office_thresholds_preserves_boolean_override_flag(self):
+        client = MagicMock()
+        client.table.return_value.select.return_value.execute.return_value = SimpleNamespace(
+            data=[
+                {
+                    "org_id": None,
+                    "weight_project_member": 4.5,
+                    "require_override_reason": False,
+                }
+            ]
+        )
+        loaded = load_office_thresholds(client, None)
+        self.assertEqual(loaded["weight_project_member"], 4.5)
+        self.assertIs(loaded["require_override_reason"], False)
+
     def test_projects_tasks_subtasks_overdue_and_for_review_exclusion(self):
         now = datetime(2026, 11, 22, 10, 0, tzinfo=MANILA)
         projects = [
-            {"id": "p1", "project_lead_id": "u1", "status": "active"},  # 3.0
-            {"id": "p2", "project_lead_id": "u1", "status": "planning"},  # 1.5
+            {"id": "p1", "project_lead_id": "u1", "status": "active"},  # 40.0
+            {"id": "p2", "project_lead_id": "u1", "status": "planning"},  # 20.0
             {"id": "p3", "project_lead_id": "u1", "status": "completed"},  # ignored
+            {"id": "p4", "project_lead_id": "u2", "status": "active", "member_ids": ["u1"]},  # 3.0 project member
         ]
         tasks = [
-            {"id": "t1", "assigned_to": "u1", "status": "in_progress", "due_date": "2026-11-20"},  # 2.0 + 1.5 overdue
-            {"id": "t2", "assigned_to": "u1", "status": "todo", "due_date": "2026-11-24"},  # 2.0 + 0.5 due soon
-            {"id": "t3", "assigned_to": "u1", "status": "for_review", "due_date": "2026-11-18"},  # 2.0 (NOT overdue!)
-            {"id": "t4", "assigned_to": "u2", "linked_project_id": "p1", "status": "for_review"},  # +0.5 pending review for u1
+            {"id": "t1", "assigned_to": "u1", "status": "in_progress", "due_date": "2026-11-20"},  # 5.0 + 6.0 overdue
+            {"id": "t2", "assigned_to": "u1", "status": "todo", "due_date": "2026-11-24"},  # 5.0 + 3.0 due soon
+            {"id": "t3", "assigned_to": "u1", "status": "for_review", "due_date": "2026-11-18"},  # 5.0 (NOT overdue!)
+            {"id": "t4", "assigned_to": "u2", "linked_project_id": "p1", "status": "for_review"},  # +3.0 pending review for u1
+            {"id": "t5", "assigned_to": "u1", "status": "in_progress", "due_date": "2026-12-10"},  # 5.0
+            {"id": "t6", "assigned_to": "u1", "status": "in_progress", "due_date": "2026-12-10"},  # 5.0
         ]
         subtasks = [
-            {"id": "s1", "lead_id": "u1", "status": "in_progress", "due_date": "2026-12-10"},  # 1.0
+            {"id": "s1", "lead_id": "u1", "status": "in_progress", "due_date": "2026-12-10"},  # 3.0
         ]
         out = compute_member_workload(
             "u1",
@@ -63,8 +101,9 @@ class WorkloadScoringTests(unittest.TestCase):
             thresholds=DEFAULT_WORKLOAD_THRESHOLDS,
             now_manila=now,
         )
-        # 3.0 + 1.5 + 2.0*3 + 1.0 + 0.5 (review) + 1.5 (overdue) + 0.5 (due soon) = 14.0
-        self.assertEqual(out["loadPoints"], 14.0)
+        # 40.0 + 20.0 + 3.0 (proj member) + 5.0*5 + 3.0 (subtask) + 3.0 (review) + 6.0 (overdue) + 3.0 (due soon) = 103.0
+        self.assertEqual(out["loadPoints"], 103.0)
+        self.assertEqual(out["projectMemberships"], 1)
         self.assertEqual(out["overdueCount"], 1)
         self.assertEqual(out["dueSoonCount"], 1)
         self.assertEqual(out["pendingReviewsCount"], 1)
@@ -75,12 +114,12 @@ class WorkloadScoringTests(unittest.TestCase):
         now = datetime(2026, 11, 22, 10, 0, tzinfo=MANILA)
         out = compute_member_workload(
             "u2",
-            tasks=[{"id": "t1", "assigned_to": "u2", "status": "todo"}],  # 2.0
-            planned_task_leads=5,  # +10.0 => 12.0 & 6 task leads >= 5 cap
+            tasks=[{"id": "t1", "assigned_to": "u2", "status": "todo"}],  # 5.0
+            planned_task_leads=9,  # +45.0 => 50.0 pts & 10 task leads >= 10 cap
             now_manila=now,
         )
-        self.assertEqual(out["loadPoints"], 12.0)
-        self.assertEqual(out["tasksLed"], 6)
+        self.assertEqual(out["loadPoints"], 50.0)
+        self.assertEqual(out["tasksLed"], 10)
         self.assertTrue(out["isOverloaded"])
 
     def test_collaboration_deterministic_ranking_prefers_non_overloaded(self):

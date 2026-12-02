@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   fetchOverview: vi.fn(),
@@ -11,10 +11,25 @@ const mocks = vi.hoisted(() => ({
   executePurge: vi.fn(),
   runMaintenance: vi.fn(),
   fetchCert: vi.fn(),
+  phase2Request: vi.fn(),
+  supabaseRpc: vi.fn(),
+  realService: null as null | typeof import("../../src/app/features/administration/retention/retentionService"),
+}));
+
+vi.mock("../../src/app/shared/phase2Api", () => ({
+  phase2Request: mocks.phase2Request,
+  jsonRequest: (method: string, body: unknown) => ({ method, body: JSON.stringify(body) }),
+}));
+
+vi.mock("../../src/lib/supabase", () => ({
+  supabase: {
+    rpc: mocks.supabaseRpc,
+  },
 }));
 
 vi.mock("../../src/app/features/administration/retention/retentionService", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/app/features/administration/retention/retentionService")>();
+  mocks.realService = actual;
   return {
     ...actual,
     fetchRetentionOverview: mocks.fetchOverview,
@@ -221,4 +236,95 @@ it("opens dry-run purge preview, shows preserved trails, and requires exact titl
       }),
     ),
   );
+});
+
+describe("retentionService direct Supabase RPC fallback", () => {
+  it("falls back to Admin-guarded Supabase RPCs when the local Python server is offline", async () => {
+    const svc = mocks.realService!;
+    const offlineError = Object.assign(new Error("Local eFlow gateway (port 8322) is offline."), {
+      name: "GatewayHttpStatusError",
+      status: 503,
+    });
+    mocks.phase2Request.mockRejectedValue(offlineError);
+
+    mocks.supabaseRpc.mockResolvedValueOnce({ data: sampleOverview, error: null });
+    const overview = await svc.fetchRetentionOverview();
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("admin_get_retention_overview");
+    expect(overview.archivedProjects).toHaveLength(2);
+
+    const updatedPolicy = { ...sampleOverview.policy, archive_retention_days: 3650 };
+    mocks.supabaseRpc.mockResolvedValueOnce({ data: updatedPolicy, error: null });
+    const saved = await svc.saveRetentionPolicy(updatedPolicy);
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("retention_admin_save_policy", {
+      p_policy: updatedPolicy,
+    });
+    expect(saved.archive_retention_days).toBe(3650);
+
+    mocks.supabaseRpc.mockResolvedValueOnce({
+      data: { projectId: "proj-sealed", projectTitle: "Public Market Drainage Upgrade" },
+      error: null,
+    });
+    const preview = await svc.fetchProjectPurgePreview("proj-sealed", "purge_all_public");
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("admin_preview_project_purge", {
+      p_project_id: "proj-sealed",
+      p_public_mode: "purge_all_public",
+    });
+    expect(preview.projectId).toBe("proj-sealed");
+
+    mocks.supabaseRpc.mockResolvedValueOnce({ data: {}, error: null });
+    const holdRes = await svc.updateProjectLegalHold("proj-sealed", true, "COA audit hold");
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("admin_set_project_legal_hold", {
+      p_project_id: "proj-sealed",
+      p_hold: true,
+      p_reason: "COA audit hold",
+    });
+    expect(holdRes).toEqual({ projectId: "proj-sealed", legalHold: true, saved: true });
+
+    mocks.supabaseRpc.mockResolvedValueOnce({
+      data: { purged: 1, notified: 2, blockedUnsealed: 1, autoPurgeEnabled: false },
+      error: null,
+    });
+    const maint = await svc.runRetentionMaintenanceNow();
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("admin_evaluate_retention_due");
+    expect(maint).toEqual({
+      evaluation: { purged: 1, notified: 2, blockedUnsealed: 1, autoPurgeEnabled: false },
+      storageDrain: { claimed: 0, deleted: 0, failed: 0 },
+    });
+
+    mocks.supabaseRpc.mockResolvedValueOnce({
+      data: { id: "disp-1", projectId: "proj-sealed" },
+      error: null,
+    });
+    const cert = await svc.fetchDispositionCertificate("disp-1");
+    expect(mocks.supabaseRpc).toHaveBeenLastCalledWith("admin_get_retention_disposition_detail", {
+      p_disposition_id: "disp-1",
+    });
+    expect(cert.id).toBe("disp-1");
+  });
+
+  it("keeps executeProjectPurge on phase2Request with a clear message when offline and never swallows 401/403/422 errors", async () => {
+    const svc = mocks.realService!;
+
+    // Offline purge must NOT silently fall back to RPC; it must explain the local worker requirement
+    mocks.phase2Request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(
+      svc.executeProjectPurge("proj-sealed", {
+        confirm_title: "Public Market Drainage Upgrade",
+        reason: "COA retention expired",
+        early_override: false,
+      }),
+    ).rejects.toThrow(/local eFlow maintenance worker/i);
+    expect(mocks.supabaseRpc).not.toHaveBeenCalled();
+
+    // Real 401/403/422 errors must propagate without triggering RPC fallback
+    for (const [status, message] of [
+      [401, "Your session needs to be refreshed. Please sign in again."],
+      [403, "Administrator settings permission is required."],
+      [422, "Auto-archive delay must be between 1 and 3,650 days."],
+    ] as const) {
+      mocks.phase2Request.mockRejectedValueOnce(Object.assign(new Error(message), { status }));
+      await expect(svc.fetchRetentionOverview()).rejects.toThrow(message);
+    }
+    expect(mocks.supabaseRpc).not.toHaveBeenCalled();
+  });
 });

@@ -7,17 +7,29 @@ import { MoneyInput } from '../../../components/ui/MoneyInput';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
 import { getPhilippineCalendarDate, isCalendarDate } from '../../../shared/calendarDates';
 import { formatManilaDate } from '../../../shared/calendarDisplay';
-import { exceedsCentavos, formatPeso } from '../../../shared/currency';
+import {
+  exceedsCentavos,
+  formatPeso,
+  gtCentavos,
+  lteCentavos,
+} from '../../../shared/currency';
 import { INPUT_LIMITS, textLengthError } from '../../../shared/inputLimits';
 import { OfficeReceiptsForm } from './OfficeReceiptsForm';
 import {
+  OFFICE_PETTY_CASH_CEILING,
+  OFFICE_PETTY_LIQUIDATION_DUE_DAYS,
   OFFICE_PETTY_RECEIPT_LIMIT,
   computeReturnedAmount,
   validateOfficeReceiptsSubmission,
 } from '../validation/officeCashValidation';
-import type { OfficeCashCommand, OfficeCashRequest, OfficeReceipt, PettyAction } from '../types';
+import type {
+  OfficeCashCommand,
+  OfficeCashRequest,
+  OfficeCashSnapshot,
+  OfficeReceipt,
+  PettyAction,
+} from '../types';
 
-const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 const MIN_REFERENCE_LENGTH = 5;
 const MAX_REFERENCE_LENGTH = 1000;
 
@@ -53,6 +65,11 @@ export function OfficeCashDialog({
   action,
   request,
   maximum,
+  snapshot,
+  ceiling,
+  receiptLimit,
+  allowReceiptOverride,
+  liquidationDueDays,
   pending,
   busy,
   error,
@@ -63,6 +80,14 @@ export function OfficeCashDialog({
   action: PettyAction;
   request?: OfficeCashRequest;
   maximum: number;
+  snapshot?: Pick<
+    OfficeCashSnapshot,
+    'ceiling' | 'receiptLimit' | 'allowReceiptOverride' | 'liquidationDueDays'
+  > | null;
+  ceiling?: number;
+  receiptLimit?: number;
+  allowReceiptOverride?: boolean;
+  liquidationDueDays?: number;
   pending: OfficeCashCommand | null;
   busy: boolean;
   error: string;
@@ -71,11 +96,42 @@ export function OfficeCashDialog({
   onSubmit: (command: OfficeCashCommand) => Promise<void>;
 }) {
   const today = getPhilippineCalendarDate();
+  const effectiveCeiling =
+    (ceiling !== undefined && Number.isFinite(ceiling) && ceiling > 0 ? ceiling : undefined) ??
+    (snapshot?.ceiling !== undefined && Number.isFinite(snapshot.ceiling) && snapshot.ceiling > 0
+      ? snapshot.ceiling
+      : undefined) ??
+    OFFICE_PETTY_CASH_CEILING;
+  const effectiveReceiptLimit =
+    (receiptLimit !== undefined && Number.isFinite(receiptLimit) && receiptLimit > 0
+      ? receiptLimit
+      : undefined) ??
+    (snapshot?.receiptLimit !== undefined &&
+    Number.isFinite(snapshot.receiptLimit) &&
+    snapshot.receiptLimit > 0
+      ? snapshot.receiptLimit
+      : undefined) ??
+    OFFICE_PETTY_RECEIPT_LIMIT;
+  const effectiveAllowReceiptOverride = Boolean(
+    allowReceiptOverride ?? snapshot?.allowReceiptOverride ?? false,
+  );
+  const effectiveLiquidationDueDays =
+    (liquidationDueDays !== undefined &&
+    Number.isFinite(liquidationDueDays) &&
+    liquidationDueDays > 0
+      ? Math.round(liquidationDueDays)
+      : undefined) ??
+    (snapshot?.liquidationDueDays !== undefined &&
+    Number.isFinite(snapshot.liquidationDueDays) &&
+    snapshot.liquidationDueDays > 0
+      ? Math.round(snapshot.liquidationDueDays)
+      : undefined) ??
+    OFFICE_PETTY_LIQUIDATION_DUE_DAYS;
   const amountId = useId();
   const referenceId = useId();
   const dateId = useId();
   const assignedAmount = Number(request?.assignedAmount ?? 0);
-  const canAttachReceipts = assignedAmount > 0;
+  const canAttachReceipts = gtCentavos(assignedAmount, 0);
   const returnedAmount = request ? computeReturnedAmount(request) : 0;
   const spentAmount = Number(request?.spent ?? 0);
   const [returnOnlyMode, setReturnOnlyMode] = useState(
@@ -88,7 +144,7 @@ export function OfficeCashDialog({
       pending?.data.reference ??
         (action === 'receipts'
           ? request?.liquidation_note || ''
-          : action === 'settle' && returnedAmount > 0
+          : action === 'settle' && gtCentavos(returnedAmount, 0)
             ? request?.cash_return_receive_reference || ''
             : ''),
     ),
@@ -148,7 +204,7 @@ export function OfficeCashDialog({
   const money = action === 'request' || action === 'replenish';
   const isHeadFallbackSettle = action === 'settle' && Boolean(request?.headCanSettle) && !request?.canSettle;
   // Accounting's click on "Confirm return & settle" is the attestation; the OR # is optional.
-  const optionalSettleReference = action === 'settle' && returnedAmount > 0;
+  const optionalSettleReference = action === 'settle' && gtCentavos(returnedAmount, 0);
 
   const referenceLabel =
     action === 'request'
@@ -172,14 +228,31 @@ export function OfficeCashDialog({
         refundReceiptNumber,
         refundDate,
         todayManila: today,
+        ceiling: effectiveCeiling,
+        receiptLimit: effectiveReceiptLimit,
+        allowReceiptOverride: effectiveAllowReceiptOverride,
+        liquidationDueDays: effectiveLiquidationDueDays,
       }),
-    [request?.amount, assignedAmount, date, reference, receipts, refundReceiptNumber, refundDate, today],
+    [
+      request?.amount,
+      assignedAmount,
+      date,
+      reference,
+      receipts,
+      refundReceiptNumber,
+      refundDate,
+      today,
+      effectiveCeiling,
+      effectiveReceiptLimit,
+      effectiveAllowReceiptOverride,
+      effectiveLiquidationDueDays,
+    ],
   );
 
   const amountExceedsMax = money && exceedsCentavos(amount, maximum);
   const amountError = !money
     ? ''
-    : !Number.isFinite(amount) || amount <= 0
+    : !Number.isFinite(amount) || lteCentavos(amount, 0)
       ? 'Enter an amount greater than ₱0.00.'
       : amountExceedsMax
         ? action === 'replenish'
@@ -244,7 +317,22 @@ export function OfficeCashDialog({
     }
     if (action === 'receipts') {
       const sanitizedReceipts = receipts.map(
-        ({ originLabel: _originLabel, locked: _locked, approvedByName: _approvedByName, ...rest }) => rest,
+        ({
+          originLabel: _originLabel,
+          locked: _locked,
+          approvedByName: _approvedByName,
+          overrideReason,
+          ...rest
+        }) => {
+          const trimmedOverride = overrideReason?.trim();
+          const includeOverride =
+            effectiveAllowReceiptOverride &&
+            exceedsCentavos(rest.amount, effectiveReceiptLimit) &&
+            Boolean(trimmedOverride);
+          return includeOverride
+            ? { ...rest, overrideReason: trimmedOverride }
+            : rest;
+        },
       );
       return {
         key: crypto.randomUUID(),
@@ -268,9 +356,9 @@ export function OfficeCashDialog({
       const typedRef = reference.trim();
       const effectiveRef =
         typedRef ||
-        (returnedAmount > 0
+        (gtCentavos(returnedAmount, 0)
           ? request?.refund_receipt_number?.trim() ||
-            `Accounting confirmed physical receipt of ${peso.format(returnedAmount)} unused cash on ${formatManilaDate(date, date)}`
+            `Accounting confirmed physical receipt of ${formatPeso(returnedAmount)} unused cash on ${formatManilaDate(date, date)}`
           : '');
       return {
         key: crypto.randomUUID(),
@@ -279,7 +367,7 @@ export function OfficeCashDialog({
           request: request?.id,
           amount,
           reference: effectiveRef || 'Receipts verified and settled',
-          ...(returnedAmount > 0 ? { returnReference: effectiveRef } : {}),
+          ...(gtCentavos(returnedAmount, 0) ? { returnReference: effectiveRef } : {}),
           date,
           receipts,
         },
@@ -305,37 +393,37 @@ export function OfficeCashDialog({
 
     const description = isReturnAck ? (
       <>
-        <strong>{request?.purpose}</strong> · Return amount <strong>{peso.format(returnedAmount)}</strong>
+        <strong>{request?.purpose}</strong> · Return amount <strong>{formatPeso(returnedAmount)}</strong>
         {request?.refund_receipt_number ? ` · Refund OR ${request.refund_receipt_number}` : ''}. Confirm you physically
-        received {peso.format(returnedAmount)}. This does not approve the return.
+        received {formatPeso(returnedAmount)}. This does not approve the return.
       </>
     ) : isReturnApprove ? (
       <>
-        <strong>{request?.purpose}</strong> · Return amount <strong>{peso.format(returnedAmount)}</strong>
+        <strong>{request?.purpose}</strong> · Return amount <strong>{formatPeso(returnedAmount)}</strong>
         {request?.refund_receipt_number ? ` · Refund OR ${request.refund_receipt_number}` : ''}.{' '}
         {request?.returnHeadFallback ? (
           <>
             No independent Accounting Officer is available in this office. Confirm you physically verified and approve
-            the {peso.format(returnedAmount)} cash return under audited Head fallback. Settlement is a separate action.
+            the {formatPeso(returnedAmount)} cash return under audited Head fallback. Settlement is a separate action.
           </>
         ) : (
           <>
             {request?.cash_return_receive_reference
               ? `Accounting receiving ref: "${request.cash_return_receive_reference}". `
               : ''}
-            Verify the {peso.format(returnedAmount)} return and Accounting acknowledgment. Settlement is a separate
+            Verify the {formatPeso(returnedAmount)} return and Accounting acknowledgment. Settlement is a separate
             action.
           </>
         )}
       </>
     ) : (
       <>
-        <strong>{request?.purpose}</strong> · ₱{Number(request?.amount || 0).toLocaleString()}
+        <strong>{request?.purpose}</strong> · {formatPeso(Number(request?.amount || 0))}
         {action === 'approve'
           ? ' This approves the request. Accounting records the cash release separately.'
           : action === 'endorse'
-            ? returnedAmount > 0
-              ? ` Accounting will confirm physical receipt of the ${peso.format(returnedAmount)} unused cash return and settle in one step.`
+            ? gtCentavos(returnedAmount, 0)
+              ? ` Accounting will confirm physical receipt of the ${formatPeso(returnedAmount)} unused cash return and settle in one step.`
               : ' Accounting will still need to settle these receipts.'
             : ''}
       </>
@@ -377,8 +465,8 @@ export function OfficeCashDialog({
     localError ||
     (action === 'receipts' && receiptsValidation.totalError
       ? receiptsValidation.totalError
-      : action === 'receipts' && receipts.some((r) => exceedsCentavos(r.amount, OFFICE_PETTY_RECEIPT_LIMIT))
-        ? `Each receipt must be at most ${formatPeso(OFFICE_PETTY_RECEIPT_LIMIT)}.`
+      : action === 'receipts' && receiptsValidation.overReceiptLimitBlocked
+        ? `Each receipt must be at most ${formatPeso(effectiveReceiptLimit)} (Office Budget single-receipt limit).`
         : '');
 
   const primaryLabel = busy
@@ -387,7 +475,7 @@ export function OfficeCashDialog({
       ? resumeLabel
       : isHeadFallbackSettle
         ? 'Confirm Head fallback settlement'
-        : action === 'settle' && returnedAmount > 0
+        : action === 'settle' && gtCentavos(returnedAmount, 0)
           ? 'Confirm return & settle'
           : action === 'receipts' && returnOnlyMode && receipts.length === 0
             ? 'Return unused cash'
@@ -403,10 +491,10 @@ export function OfficeCashDialog({
       isOpen
       title={
         isHeadFallbackSettle
-          ? returnedAmount > 0
+          ? gtCentavos(returnedAmount, 0)
             ? 'Confirm cash return & settle (Head fallback)'
             : 'Settle petty cash (Head fallback)'
-          : action === 'settle' && returnedAmount > 0
+          : action === 'settle' && gtCentavos(returnedAmount, 0)
             ? 'Confirm cash return & settle'
             : action === 'receipts' && returnOnlyMode && receipts.length === 0
               ? 'Return unused petty cash'
@@ -438,13 +526,13 @@ export function OfficeCashDialog({
       <div className="opc-form">
         <p>
           {action === 'replenish'
-            ? 'Replenish money used for settled expenses. Enter the amount and reference below. Unsettled cash cannot be replenished yet.'
+            ? `Replenish money used for settled expenses up to the ${formatPeso(effectiveCeiling)} revolving petty cash cap (refilled manually by Accounting, not daily). Enter the amount and reference below. Unsettled cash cannot be replenished yet.`
             : request
-              ? `${request.purpose} · Amount ₱${Number(request.amount).toLocaleString()}`
-              : 'Uses office petty cash only. Does not deduct from a project or task budget.'}
+              ? `${request.purpose} · Amount ${formatPeso(Number(request.amount))}`
+              : `Uses your office’s ${formatPeso(effectiveCeiling)} revolving petty cash fund (refilled manually by Accounting, not a daily limit; ${effectiveLiquidationDueDays}-day liquidation window). Does not deduct from a project or task budget.`}
         </p>
 
-        {action === 'request' && maximum <= 0 && !pending && (
+        {action === 'request' && lteCentavos(maximum, 0) && !pending && (
           <div className="opc-error" role="alert">
             No petty cash is available. Cancel an unused request or ask Accounting to replenish settled expenses. You
             can fill out this form or cancel.
@@ -485,6 +573,9 @@ export function OfficeCashDialog({
             refundDate={refundDate}
             validation={receiptsValidation}
             locked={lock}
+            receiptLimit={effectiveReceiptLimit}
+            allowReceiptOverride={effectiveAllowReceiptOverride}
+            liquidationDueDays={effectiveLiquidationDueDays}
             canAttachReceipts={canAttachReceipts}
             assignedAmount={assignedAmount}
             returnOnlyMode={returnOnlyMode}
@@ -509,27 +600,27 @@ export function OfficeCashDialog({
             <div className="opc-reconcile" aria-label="Settlement breakdown">
               <div>
                 <span>Released cash</span>
-                <strong>{peso.format(request.amount)}</strong>
+                <strong>{formatPeso(request.amount)}</strong>
               </div>
               <div>
                 <span>Verified receipts</span>
-                <strong>{peso.format(spentAmount)}</strong>
+                <strong>{formatPeso(spentAmount)}</strong>
               </div>
               <div>
                 <span>Cash returned to fund</span>
-                <strong className={returnedAmount > 0 ? 'opc-text-primary' : undefined}>
-                  {peso.format(returnedAmount)}
+                <strong className={gtCentavos(returnedAmount, 0) ? 'opc-text-primary' : undefined}>
+                  {formatPeso(returnedAmount)}
                 </strong>
               </div>
             </div>
-            {returnedAmount > 0 && (
+            {gtCentavos(returnedAmount, 0) && (
               <p className="opc-hint">
                 {request.refund_receipt_number ? `Requester refund note/OR: ${request.refund_receipt_number}. ` : ''}
-                Confirming below means you physically received <strong>{peso.format(returnedAmount)}</strong>. This
-                credits <strong>{peso.format(returnedAmount)}</strong> back to the office petty cash fund in one step
-                {spentAmount > 0 ? (
+                Confirming below means you physically received <strong>{formatPeso(returnedAmount)}</strong>. This
+                credits <strong>{formatPeso(returnedAmount)}</strong> back to the office petty cash fund in one step
+                {gtCentavos(spentAmount, 0) ? (
                   <>
-                    , making <strong>{peso.format(spentAmount)}</strong> eligible for replenishment
+                    , making <strong>{formatPeso(spentAmount)}</strong> eligible for replenishment
                   </>
                 ) : null}
                 . Your name and the time are recorded in the audit trail
@@ -563,7 +654,7 @@ export function OfficeCashDialog({
                   ? returnOnlyMode
                     ? 'Explain why the unused petty cash is being returned (at least 5 characters)'
                     : 'Summarize the receipts or liquidation reference (at least 5 characters)'
-                  : action === 'settle' && returnedAmount > 0
+                  : action === 'settle' && gtCentavos(returnedAmount, 0)
                     ? request?.refund_receipt_number
                       ? `Optional — leave blank to use Refund OR ${request.refund_receipt_number}`
                       : 'Optional official receiving OR # (leave blank if none)'

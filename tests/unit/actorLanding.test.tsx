@@ -12,9 +12,13 @@ it('redirects a restored Head session away from an unsupported Admin page',()=>{
  window.history.replaceState({},'','/users?page=All+Users&workspace=previous-office');render(<SignedInApp role="head" actorId="head"/>);
  expect(screen.getByText('Workspace mounted')).toBeTruthy();expect(state.mounts).toEqual(['/']);
 });
-it('preserves explicit support permissions instead of removing legitimate Head access',()=>{
+it('keeps Admin Center routes strictly locked to Admin even if a non-Admin mock grants user management',()=>{
  state.can.mockImplementation((key:string)=>key==='navigation.user_management');window.history.replaceState({},'','/users?page=All+Users');render(<SignedInApp role="head" actorId="head"/>);
- expect(window.location.pathname).toBe('/users');
+ expect(window.location.pathname).toBe('/');
+});
+it('preserves delegated accounting deep links for non-Admin custom/member accounts',()=>{
+ state.can.mockImplementation((key:string)=>key==='navigation.accounting_overview');window.history.replaceState({eflowActorId:'ojt-1',eflowActorRole:'member'},'','/accounting-overview?page=Accounting+Overview');render(<SignedInApp role="member" actorId="ojt-1"/>);
+ expect(window.location.pathname).toBe('/accounting-overview');
 });
 it('clears a foreign workspace before any workspace hooks mount',()=>{
  window.history.replaceState({eflowActorId:'admin',eflowActorRole:'admin'},'','/projects?page=Projects&workspace=admin-office');render(<SignedInApp role="head" actorId="head"/>);

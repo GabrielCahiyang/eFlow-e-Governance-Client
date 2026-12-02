@@ -71,7 +71,7 @@ export const IMPORTANT_DATA_PRESETS: ImportantTablePreset[] = [
   {
     id: "people_offices",
     label: "Offices, People & Access",
-    description: "Organizations, memberships, profiles, roles, permissions, and skill tags",
+    description: "Organizations, memberships, profiles, roles, hierarchy, permissions, workload thresholds, and skill tags",
     tables: [
       "organizations",
       "organization_memberships",
@@ -80,11 +80,27 @@ export const IMPORTANT_DATA_PRESETS: ImportantTablePreset[] = [
       "project_offices",
       "project_office_identities",
       "custom_roles",
+      "role_hierarchy",
       "role_permissions",
       "user_permission_overrides",
       "user_invitations",
       "skill_tag_definitions",
       "work_status_definitions",
+      "workload_threshold_settings",
+    ],
+  },
+  {
+    id: "workflow_engine",
+    label: "Workflow Studio & Runs",
+    description: "Workflow blueprints, versions, nodes, edges, active instances, tokens, and action logs",
+    tables: [
+      "workflow_blueprints",
+      "workflow_versions",
+      "workflow_nodes",
+      "workflow_edges",
+      "workflow_instances",
+      "workflow_active_tokens",
+      "workflow_action_logs",
     ],
   },
   {
@@ -105,12 +121,15 @@ export const IMPORTANT_DATA_PRESETS: ImportantTablePreset[] = [
   {
     id: "audit_comms",
     label: "Audit & Announcements",
-    description: "Administrative audit trail, announcements, and notifications",
+    description: "Administrative audit trail, announcements, notifications, process mining telemetry, and AI usage",
     tables: [
       "audit_events",
       "announcements",
       "announcement_recipients",
       "notifications",
+      "process_mining_snapshots",
+      "process_mining_runs",
+      "ai_provider_usage",
     ],
   },
 ];
@@ -127,6 +146,9 @@ export const QUICK_EXPLORER_TABLES: { table: string; label: string }[] = [
   { table: "budget_ledger_entries", label: "Budget Ledger" },
   { table: "audit_events", label: "Audit Events" },
   { table: "project_seal_certificates", label: "Project Seals" },
+  { table: "workflow_blueprints", label: "Workflows" },
+  { table: "process_mining_runs", label: "Process Mining" },
+  { table: "ai_provider_usage", label: "AI Usage" },
 ];
 
 export function hasBackupJobFilters(filters: BackupJobFilters): boolean {

@@ -67,8 +67,9 @@ function OfficeCashSummary({ office }: { office: string }) {
     <section className="ea-panel">
       <h2>Office petty cash</h2>
       <p className="ea-help">
-        Shared revolving fund. Separate from project budgets and task
-        allocations.
+        {state
+          ? `${money(state.ceiling)} revolving petty cash fund cap (replenished manually by Accounting, not a daily limit) · ${money(state.receiptLimit)} per receipt${state.allowReceiptOverride ? " (written override allowed)" : ""} · ${state.liquidationDueDays ?? 15}-day liquidation window. Separate from project budgets and task allocations.`
+          : "Shared revolving petty cash fund (replenished manually by Accounting, not a daily limit). Separate from project budgets and task allocations."}
       </p>
       {error ? (
         <p role="alert" className="ea-warning ea-error">

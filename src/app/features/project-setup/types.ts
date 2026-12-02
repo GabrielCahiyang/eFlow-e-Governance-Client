@@ -87,9 +87,15 @@ export interface ProjectFundingRequestItem {
   head_approved_at?: string | null;
   headApprovedByName?: string;
   totalAmount?: number;
+  workflowTokenId?: string | null;
+  workflowStageLabel?: string | null;
+  workflowRoleLabel?: string | null;
+  workflowDueAt?: string | null;
+  canActWorkflow?: boolean;
   canEndorse?: boolean;
   canCancel?: boolean;
   canCertify?: boolean;
+  canReview?: boolean;
 }
 export interface PendingFundingCertificationLine {
   partitionId: string;
@@ -116,8 +122,14 @@ export interface PendingFundingCertification {
   createdAt: string;
   totalAmount: number;
   lines: PendingFundingCertificationLine[];
+  workflowTokenId?: string | null;
+  workflowStageLabel?: string | null;
+  workflowRoleLabel?: string | null;
+  workflowDueAt?: string | null;
+  canActWorkflow?: boolean;
   canEndorse?: boolean;
   canCertify: boolean;
+  canReview?: boolean;
 }
 export interface ProjectFlow {
   canExtendTaskFunding?: boolean;
@@ -151,7 +163,19 @@ export interface ProjectFlow {
   returned?: number;
   outstanding?: number;
   closeoutSummary?: ProjectFinancialCloseoutSummary;
-  requests: { id: string; purpose: string; amount: number; status: string; requester: string; canReview: boolean }[];
+  requests: {
+    id: string;
+    purpose: string;
+    amount: number;
+    status: string;
+    requester: string;
+    workflowTokenId?: string | null;
+    workflowStageLabel?: string | null;
+    workflowRoleLabel?: string | null;
+    workflowDueAt?: string | null;
+    canActWorkflow?: boolean;
+    canReview: boolean;
+  }[];
   taskFunding: { sourceId?: string; fiscalYear?: number; id: string; taskId: string; task: string; source: string; amount: number; available: number }[];
   liquidations: { id: string; purpose: string; spent: number; canReview: boolean }[];
   fundingRequests: ProjectFundingRequestItem[];

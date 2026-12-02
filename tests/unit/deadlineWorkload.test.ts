@@ -28,4 +28,22 @@ describe('deadline workload without duration estimates', () => {
   expect(workloadDeadline(task('2026-09-28'))).toBe(Date.parse('2026-09-28T23:59:59.999+08:00'));
   expect(workingHoursBetween(Date.parse('2026-10-02T08:00+08:00'),Date.parse('2026-10-05T17:00+08:00'))).toBe(16);
  });
+ it('calculates a live 0-100% deadline pressure percentage across active, due-soon, and overdue work', () => {
+  expect(calculateDeadlineWorkload([], monday).pressurePercent).toBe(0);
+  const distantLead = calculateDeadlineWorkload([task('2026-10-09', { assigneeId: 'a' })], monday, 'a');
+  const contributor = calculateDeadlineWorkload([task('2026-10-09', { assigneeId: 'a', teamMemberIds: ['a', 'b'] })], monday, 'b');
+  const dueSoonLead = calculateDeadlineWorkload([task('2026-09-30', { assigneeId: 'a' })], monday, 'a');
+  const oneOverdue = calculateDeadlineWorkload([task('2026-09-27', { assigneeId: 'a' })], monday, 'a');
+  const threeOverdue = calculateDeadlineWorkload([
+   task('2026-09-27', { assigneeId: 'a' }),
+   task('2026-09-26', { assigneeId: 'a' }),
+   task('2026-09-25', { assigneeId: 'a' }),
+  ], monday, 'a');
+
+  expect(contributor.pressurePercent).toBeGreaterThan(0);
+  expect(distantLead.pressurePercent).toBeGreaterThan(contributor.pressurePercent);
+  expect(dueSoonLead.pressurePercent).toBeGreaterThan(distantLead.pressurePercent);
+  expect(oneOverdue.pressurePercent).toBeGreaterThan(dueSoonLead.pressurePercent);
+  expect(threeOverdue.pressurePercent).toBe(100);
+ });
 });

@@ -8,10 +8,10 @@ import {
 export const ADMIN_ONLY_PERMISSION_SET = new Set<string>(ADMIN_PERMISSIONS);
 
 /**
- * Accounting execution & treasury workspace permissions that enforce segregation
- * of duties on the backend (only Accounting Staff accounts or Accounting Staff-based
- * custom roles can hold them). Office Budget Ledgers (`navigation.department_budgets`)
- * remains shareable with Heads and custom roles.
+ * Accounting execution & treasury workspace permissions.
+ * Rule 5: Every non-Admin role (built-in or custom) is a first-class role and may
+ * be granted these permissions directly in Roles & Access; only System Admin
+ * remains strictly separated from operational & treasury execution.
  */
 export const ACCOUNTING_STAFF_ONLY_PERMISSIONS: readonly PermissionKey[] = [
   "navigation.accounting_overview",
@@ -69,12 +69,6 @@ export function getPermissionRestriction(
       reason: "Admin only — cannot be granted to non-Admin roles or users.",
     };
   }
-  if (baseRole !== "accounting_staff" && isAccountingOnlyPermission(permission)) {
-    return {
-      restricted: true,
-      reason: "Requires an Accounting Staff account type (segregation of duties).",
-    };
-  }
   return { restricted: false, reason: null };
 }
 
@@ -128,8 +122,7 @@ export function getPermissionDependents(permission: string): PermissionKey[] {
 /**
  * Filters a raw permission set so effective permissions always satisfy:
  *  1. Non-Admins never hold Admin-only permissions.
- *  2. Non-Accounting-Staff accounts never hold Accounting-Staff-only permissions.
- *  3. No permission is active unless all of its prerequisites are also active.
+ *  2. No permission is active unless all of its prerequisites are also active.
  */
 export function enforcePermissionDependencies(
   rawAllowed: Iterable<string>,
@@ -137,13 +130,10 @@ export function enforcePermissionDependencies(
 ): Set<string> {
   const effective = new Set<string>(rawAllowed);
   const isAdmin = Boolean(options.isAdmin);
-  const baseRole = options.baseRole;
 
   if (!isAdmin) {
     for (const perm of Array.from(effective)) {
       if (isAdminOnlyPermission(perm)) {
-        effective.delete(perm);
-      } else if (baseRole && baseRole !== "accounting_staff" && isAccountingOnlyPermission(perm)) {
         effective.delete(perm);
       }
     }
@@ -269,7 +259,7 @@ export const PERMISSION_MODULES: readonly PermissionModuleDefinition[] = [
   {
     id: "accounting",
     title: "Accounting & Office Budgets",
-    description: "Office budget ledgers and segregated Accounting Staff treasury workflows.",
+    description: "Office budget ledgers, cash disbursement, liquidation settlement, and journal workflows (available to any non-Admin role).",
     pageKeys: [
       "navigation.department_budgets",
       "navigation.accounting_overview",
@@ -285,7 +275,6 @@ export const PERMISSION_MODULES: readonly PermissionModuleDefinition[] = [
       {
         id: "view",
         label: "View accounting",
-        requiresAccountingRole: true,
         permissions: [
           "navigation.department_budgets",
           "navigation.accounting_overview",
@@ -297,7 +286,6 @@ export const PERMISSION_MODULES: readonly PermissionModuleDefinition[] = [
       {
         id: "full",
         label: "Full accounting",
-        requiresAccountingRole: true,
         permissions: [
           "navigation.department_budgets",
           "navigation.accounting_overview",
@@ -450,16 +438,6 @@ export function planModulePresetChange(
     return {
       allowed: false,
       error: "Choose a valid module access level.",
-      changes: {},
-      autoEnabled: [],
-      cascadeDisabled: [],
-      summary: null,
-    };
-  }
-  if (preset.requiresAccountingRole && baseRole !== "accounting_staff") {
-    return {
-      allowed: false,
-      error: "Accounting workspace access requires an Accounting Staff account type.",
       changes: {},
       autoEnabled: [],
       cascadeDisabled: [],

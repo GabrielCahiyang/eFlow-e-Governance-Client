@@ -2,12 +2,18 @@ import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTool
 import { useState } from 'react';
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react';
 import { getPhilippineCalendarDate } from '../../../shared/calendarDates';
+import { formatManilaDate, MANILA_TIMEZONE } from '../../../shared/calendarDisplay';
 import { pendingReleaseAmount } from '../selectors/budgetReleaseSchedule';
 import type { DepartmentBudgetBundle } from '../types';
 import { peso } from './budgetUi';
 import './budgetReleaseCalendar.css';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_HEADING_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: MANILA_TIMEZONE,
+  month: 'long',
+  year: 'numeric',
+});
 
 export function BudgetReleaseCalendar({ data }: { data: DepartmentBudgetBundle }) {
   const today = getPhilippineCalendarDate();
@@ -24,8 +30,9 @@ export function BudgetReleaseCalendar({ data }: { data: DepartmentBudgetBundle }
   const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
   const visible = releases.filter(({ release }) => release.date.startsWith(prefix) && (!day || release.date === day));
   const scheduledDates = new Set(releases.map(({ release }) => release.date));
-  const monthStart = new Date(year, month, 1);
-  const days = new Date(year, month + 1, 0).getDate();
+  const monthStart = new Date(`${prefix}-01T00:00:00+08:00`);
+  const leadingBlanks = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const pending = pendingReleaseAmount(releases.map(({ release }) => release));
   const changeMonth = (offset: number) => {
     setMonth(current => current + offset);
@@ -45,17 +52,18 @@ export function BudgetReleaseCalendar({ data }: { data: DepartmentBudgetBundle }
         <div className="budget-release-calendar__month">
           <nav aria-label="Release calendar month">
             <WorkspaceTooltip content="Previous release month"><button type="button" aria-label="Previous release month" disabled={month === 0} onClick={() => changeMonth(-1)}><ChevronLeft size={19} /></button></WorkspaceTooltip>
-            <strong>{monthStart.toLocaleDateString('en-US', { timeZone: 'Asia/Manila', month: 'long', year: 'numeric' })}</strong>
+            <strong>{MONTH_HEADING_FORMAT.format(monthStart)}</strong>
             <WorkspaceTooltip content="Next release month"><button type="button" aria-label="Next release month" disabled={month === 11} onClick={() => changeMonth(1)}><ChevronRight size={19} /></button></WorkspaceTooltip>
           </nav>
           <div className="budget-release-calendar__grid">
             {WEEKDAYS.map(label => <span className="budget-release-calendar__weekday" key={label}>{label}</span>)}
-            {Array.from({ length: monthStart.getDay() }, (_, i) => <span key={`blank-${i}`} />)}
+            {Array.from({ length: leadingBlanks }, (_, i) => <span key={`blank-${i}`} />)}
             {Array.from({ length: days }, (_, i) => {
               const date = `${prefix}-${String(i + 1).padStart(2, '0')}`;
+              const formattedDate = formatManilaDate(date, date);
               const scheduled = scheduledDates.has(date);
               return (
-                <button key={date} type="button" aria-label={`Show releases for ${date}`} aria-pressed={day === date}
+                <button key={date} type="button" aria-label={`Show releases for ${formattedDate}`} aria-pressed={day === date}
                   data-today={today === date} data-scheduled={scheduled} onClick={() => setDay(day === date ? '' : date)}>
                   {i + 1}{scheduled && <i aria-hidden="true" />}
                 </button>
@@ -65,14 +73,14 @@ export function BudgetReleaseCalendar({ data }: { data: DepartmentBudgetBundle }
           <button type="button" className="budget-release-calendar__all" onClick={() => setDay('')}>Show all releases this month</button>
         </div>
         <div className="budget-release-calendar__list">
-          <h4>{day ? `Releases on ${day}` : 'This month’s releases'}</h4>
+          <h4>{day ? `Releases on ${formatManilaDate(day, day)}` : 'This month’s releases'}</h4>
           {visible.length ? visible.map(({ account, release }) => {
             const released = release.status === 'confirmed';
             return (
               <article key={`${account.id}:${release.id}`}>
                 <div>
                   <strong>{account.name}</strong>
-                  <small>{release.date}</small>
+                  <small>{formatManilaDate(release.date, release.date)}</small>
                   <span className="budget-release-status" data-status={release.status}>
                     {released ? <CheckCircle2 size={14} /> : <Clock3 size={14} />}
                     {released ? 'Released' : data.summary?.status === 'locked' && release.date <= today ? 'Release due' : 'Scheduled'}

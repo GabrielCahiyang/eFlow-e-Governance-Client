@@ -1,14 +1,9 @@
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { formatManilaDate } from "../../../shared/calendarDisplay";
+import { formatManilaDate, formatManilaDateTime } from "../../../shared/calendarDisplay";
 import { Button } from "@vibe/core";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { Banknote, Check, FileCheck2, WalletCards, RotateCcw } from "lucide-react";
-import {
-  BxSliderAlt,
-  BxsBolt,
-  BxsCheckShield,
-} from "../../../components/ui/boxicons";
+import { Banknote, Check, Clock3, FileCheck2, WalletCards, RotateCcw, X } from "lucide-react";
 import {DecisionModal, DecisionResultModal} from '../../../components/ui/DecisionModal';
 import { ActionBlockerGroup } from "../../../components/ui/action-blockers";
 import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
@@ -16,8 +11,15 @@ import { useToast } from "../../../components/ui/Toast";
 import { readableUiError } from "../../../shared/userFacingError";
 import { useAuth } from "../../../contexts/AuthContext";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
+import { isAdminRole } from "../../../shared/roles";
 import { motionTransition } from "../../../shared/motion/motionTokens";
 import type { DepartmentBudgetBundle } from "../types";
+import type { WorkflowActiveEntityState } from "../../workflows/types";
+import {
+  advanceWorkflowToken,
+  fetchActiveEntityStates,
+  WORKFLOWS_CHANGED_EVENT,
+} from "../../workflows/services/workflowService";
 import {
   createReceiptSignedUrl,
   authorizeLateLiquidation,
@@ -28,10 +30,9 @@ import {
   decideWorkBudgetAllocation,
   markPettyCashReleased,
 } from "../services/budgetService";
-import { BudgetEmpty, peso, StatusPill } from "./budgetUi";
+import { BudgetEmpty, StatusPill } from "./budgetUi";
+import { formatPeso } from "../../../shared/currency";
 import { CashReturnPanel } from "./CashReturnPanel";
-import { useApprovalThreshold } from "../hooks/useApprovalThreshold";
-import { ApprovalThresholdDialog } from "./ApprovalThresholdDialog";
 import { DEFAULT_BUDGET_PAGE_SIZE, useBudgetPagination } from "../hooks/useBudgetPagination";
 import { BudgetPagination } from "./BudgetPagination";
 import {
@@ -49,73 +50,119 @@ import {
   recordFinancialOutcome,
   financialFailureIsUncertain,
   financialWriteFeedback,
-  financialErrorMessage,
 } from "../financialReceipts";
 type RejectionTarget = {
   id: string;
+  tokenId?: string;
   kind:
     | "allocation"
     | "request_leader"
     | "request_department"
+    | "workflow_return"
+    | "workflow_reject"
     | "liquidation_leader"
     | "liquidation_department";
   title: string;
 };
 
+const OPEN_CASH_REQUEST_STATUSES = new Set([
+  "pending",
+  "pending_leader_review",
+  "pending_department_approval",
+]);
+
 export function BudgetApprovalQueue({
   data,
   onChanged,
   focusRecordId,
+  workflowStates: suppliedWorkflowStates,
 }: {
   data: DepartmentBudgetBundle;
   onChanged: () => Promise<void>;
   focusRecordId?: string;
+  workflowStates?: Record<string, WorkflowActiveEntityState>;
 }) {
   const { userProfile, can } = useAuth();
   const { toast } = useToast();
   const currentUserId = userProfile?.id || "";
-  const orgId =
-    userProfile?.org_id ||
-    userProfile?.departmentId ||
-    data.summary?.orgId ||
-    "";
-  const isDepartmentApprover = userProfile?.role === "head";
-  const isHead = userProfile?.role === "head";
-  const canSettle =
-    userProfile?.role === "accounting_staff" &&
-    can("accounting.settle_liquidation");
-  const canRelease =
-    userProfile?.role === "accounting_staff" && can("accounting.release_cash");
-  const { threshold, setThreshold, defaultThreshold } =
-    useApprovalThreshold(orgId);
-  const [thresholdDialogOpen, setThresholdDialogOpen] = useState(false);
-  const [batchBusy, setBatchBusy] = useState(false);
+  const isAdmin = isAdminRole(userProfile?.role);
+  const hasPerm = (permission: string) =>
+    !isAdmin && typeof can === "function" && can(permission);
+  const isHead = !isAdmin && userProfile?.role === "head";
+  const canReviewBudget =
+    !isAdmin && (isHead || hasPerm("navigation.department_budgets"));
+  const canSettle = !isAdmin && hasPerm("accounting.settle_liquidation");
+  const canRelease = !isAdmin && hasPerm("accounting.release_cash");
+  const hasFinancialOversight =
+    !isAdmin &&
+    (canReviewBudget ||
+      canRelease ||
+      canSettle ||
+      hasPerm("navigation.accounting_overview"));
+  const [liveWorkflowStates, setLiveWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const openRequestIdsKey = useMemo(
+    () =>
+      data.requests
+        .filter((item) => OPEN_CASH_REQUEST_STATUSES.has(item.status))
+        .map((item) => item.id)
+        .sort()
+        .join(","),
+    [data.requests],
+  );
+  useEffect(() => {
+    if (suppliedWorkflowStates) return;
+    const ids = openRequestIdsKey ? openRequestIdsKey.split(",") : [];
+    if (!ids.length) {
+      setLiveWorkflowStates({});
+      return;
+    }
+    let active = true;
+    const loadStates = () => {
+      void fetchActiveEntityStates("petty_cash_request", ids)
+        .then((states) => {
+          if (active) setLiveWorkflowStates(states);
+        })
+        .catch(() => {});
+    };
+    loadStates();
+    if (typeof window === "undefined") return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadStates);
+    };
+  }, [openRequestIdsKey, suppliedWorkflowStates]);
+  const workflowStates = suppliedWorkflowStates ?? liveWorkflowStates;
+
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"success"|"returned"|"warning"|"error">("success");
   const [rejection, setRejection] = useState<RejectionTarget | null>(null);
   const pendingAllocations = data.allocations.filter(
     (item) =>
-      isDepartmentApprover &&
+      canReviewBudget &&
       item.status === "pending" &&
       item.requestedBy !== currentUserId,
   );
-  const pendingRequests = data.requests.filter(
-    (item) =>
-      (isDepartmentApprover &&
+  const pendingRequests = data.requests.filter((item) => {
+    if (!OPEN_CASH_REQUEST_STATUSES.has(item.status)) return false;
+    const wf = workflowStates[item.id];
+    if (wf) {
+      if (!isAdmin && wf.tokenId && wf.canAct) return true;
+      return hasFinancialOversight && wf.instanceStatus === "in_progress";
+    }
+    return (
+      (canReviewBudget &&
         item.status === "pending_department_approval" &&
         item.requesterId !== currentUserId) ||
-      (item.status === "pending_leader_review" &&
+      (!isAdmin &&
+        item.status === "pending_leader_review" &&
         item.taskLeaderId === currentUserId &&
-        item.requesterId !== currentUserId),
-  );
-  const tier1DepartmentRequests = isDepartmentApprover
-    ? pendingRequests.filter(
-        (item) =>
-          item.status === "pending_department_approval" &&
-          item.requestedAmount <= threshold,
-      )
-    : [];
+        item.requesterId !== currentUserId)
+    );
+  });
   const pendingLiquidations = data.liquidations.filter((item) => {
     const request = data.requests.find(
       (candidate) => candidate.id === item.requestId,
@@ -123,14 +170,15 @@ export function BudgetApprovalQueue({
     const lateAuthorization =
       isHead && isLiquidationLate(request, item) && !item.departmentDecidedAt;
     return (
-      ((lateAuthorization || canSettle) &&
+      !isAdmin &&
+      (((lateAuthorization || canSettle) &&
         item.status === "pending_department_settlement" &&
         request?.cashRecipientId !== currentUserId &&
         request?.requesterId !== currentUserId &&
         request?.taskLeaderId !== currentUserId) ||
-      (item.status === "pending_leader_review" &&
-        request?.taskLeaderId === currentUserId &&
-        request?.cashRecipientId !== currentUserId)
+        (item.status === "pending_leader_review" &&
+          request?.taskLeaderId === currentUserId &&
+          request?.cashRecipientId !== currentUserId))
     );
   });
   const dueReleases = data.releases.filter(
@@ -183,15 +231,24 @@ export function BudgetApprovalQueue({
   const draft = useExplicitDraft(
     "Financial review",
     false,
-    Boolean(busy || batchBusy),
+    Boolean(busy),
     () => {},
   );
-  const act = async (id: string, operation: () => Promise<void>) => {
+  const act = async (
+    id: string,
+    operation: () => Promise<void>,
+    workflowOverride?: {
+      tokenId?: string;
+      stageLabel?: string | null;
+      roleLabel?: string | null;
+      action?: "approve" | "return" | "reject";
+    },
+  ) => {
     const item = data.liquidations.find((row) => row.id === id);
     const request = data.requests.find(
       (row) => row.id === (item?.requestId || id),
     );
-    const key = `approval:${currentUserId}:${id}:${item?.status || request?.status || "pending"}:${item?.departmentDecidedAt || ""}`;
+    const key = `approval:${currentUserId}:${id}:${workflowOverride?.tokenId || item?.status || request?.status || "pending"}:${item?.departmentDecidedAt || ""}`;
     if (pending.current) return false;
     if (financialOutcome(key)) {
       setMessageTone("warning");
@@ -210,12 +267,32 @@ export function BudgetApprovalQueue({
         !rejection &&
         !(await confirmation.confirm({
           title:
-            item?.status === "pending_leader_review" ? "Endorse these receipts?" : item && isHead
-              ? "Authorize late liquidation package?"
-              : item ? "Record this settlement?" : dueReleases.some(row => row.id === id) ? "Record this cash release?" : request?.status === "pending_leader_review" ? "Endorse this cash request?" : "Approve this request?",
-          description: `Are you sure? ${request?.cashRecipientName || request?.requesterName || "Authorized work"} · ${request?.taskTitle || id}. ${item ? `${item.liquidationNumber || item.id} · version ${item.version} · expense ${peso.format(item.declaredSpent)} · returned ${peso.format(item.returnedAmount)} · ${formatEvidenceCount(item.receipts.length)}. ${item.status === "pending_leader_review" ? "This endorses the receipts. Independent Accounting settlement remains separate." : isHead ? "Head authorization permits a separate independent Accounting settlement. This does not settle the advance." : "Independent Accounting settlement records a balanced posting."}` : "Existing funding, independent-person and release limits remain in force."}`,
+            item?.status === "pending_leader_review"
+              ? "Endorse these receipts?"
+              : item && isHead
+                ? "Authorize late liquidation package?"
+                : item
+                  ? "Record this settlement?"
+                  : dueReleases.some((row) => row.id === id)
+                    ? "Record this cash release?"
+                    : workflowOverride?.stageLabel
+                      ? `Approve "${workflowOverride.stageLabel}"?`
+                      : request?.status === "pending_leader_review"
+                        ? "Endorse this cash request?"
+                        : "Approve this request?",
+          description: `Are you sure? ${request?.cashRecipientName || request?.requesterName || "Authorized work"} · ${request?.taskTitle || id}. ${item ? `${item.liquidationNumber || item.id} · version ${item.version} · expense ${formatPeso(item.declaredSpent)} · returned ${formatPeso(item.returnedAmount)} · ${formatEvidenceCount(item.receipts.length)}. ${item.status === "pending_leader_review" ? "This endorses the receipts. Independent Accounting settlement remains separate." : isHead ? "Head authorization permits a separate independent Accounting settlement. This does not settle the advance." : "Independent Accounting settlement records a balanced posting."}` : workflowOverride?.stageLabel ? `Advances this request through ${workflowOverride.stageLabel}${workflowOverride.roleLabel ? ` (${workflowOverride.roleLabel})` : ""}. Existing funding, independent-person and release limits remain in force.` : "Existing funding, independent-person and release limits remain in force."}`,
           actionLabel:
-            item?.status === "pending_leader_review" ? "Yes, endorse" : item && isHead ? "Yes, authorize" : item ? "Yes, record settlement" : dueReleases.some(row => row.id === id) ? "Yes, record release" : request?.status === "pending_leader_review" ? "Yes, endorse" : "Yes, approve",
+            item?.status === "pending_leader_review"
+              ? "Yes, endorse"
+              : item && isHead
+                ? "Yes, authorize"
+                : item
+                  ? "Yes, record settlement"
+                  : dueReleases.some((row) => row.id === id)
+                    ? "Yes, record release"
+                    : !workflowOverride?.stageLabel && request?.status === "pending_leader_review"
+                      ? "Yes, endorse"
+                      : "Yes, approve",
           tone: "approve",
         }))
       )
@@ -253,6 +330,25 @@ export function BudgetApprovalQueue({
 
   const confirmRejection = async (reason: string) => {
     if (!rejection) return;
+    if (
+      (rejection.kind === "workflow_return" || rejection.kind === "workflow_reject") &&
+      rejection.tokenId
+    ) {
+      const action = rejection.kind === "workflow_return" ? "return" : "reject";
+      const tokenId = rejection.tokenId;
+      if (
+        await act(
+          rejection.id,
+          async () => {
+            await advanceWorkflowToken(tokenId, action, reason);
+          },
+          { tokenId, action },
+        )
+      ) {
+        setRejection(null);
+      }
+      return;
+    }
     const operation =
       rejection.kind === "allocation"
         ? () => decideWorkBudgetAllocation(rejection.id, false, reason)
@@ -274,71 +370,6 @@ export function BudgetApprovalQueue({
     if (await act(rejection.id, operation)) setRejection(null);
   };
 
-  const handleBatchAuthorizeTier1 = async () => {
-    if (pending.current || batchBusy || !tier1DepartmentRequests.length) return;
-    pending.current = true;
-    draft.pendingRef.current = true;
-    setBatchBusy(true);
-    setMessage("");
-    try {
-      if (
-        !(await confirmation.confirm({
-          title: "Authorize selected funding requests?",
-          description: `${tier1DepartmentRequests.length} requests totaling ${peso.format(tier1DepartmentRequests.reduce((sum, item) => sum + item.requestedAmount, 0))}. Each request remains subject to server fiscal limits and independent-person rules.`,
-          actionLabel: "Yes, approve",
-          tone: "approve",
-          impact: (
-            <ul>
-              {tier1DepartmentRequests.map((item) => (
-                <li key={item.id}>
-                  {item.requestNumber}: {item.purpose} ·{" "}
-                  {peso.format(item.requestedAmount)}
-                </li>
-              ))}
-            </ul>
-          ),
-        }))
-      )
-        return;
-      for (const item of tier1DepartmentRequests) {
-        const key = `approval:${currentUserId}:${item.id}:pending_department_approval:`;
-        if (financialOutcome(key) === 'uncertain') {
-          throw new Error('We couldn’t confirm an earlier approval for a selected request.');
-        }
-        if (financialOutcome(key) === 'saved') continue;
-        try {
-          await decidePettyCashRequest(
-            item.id,
-            true,
-            "Approved under quick-approval limit",
-          );
-          recordFinancialOutcome(key, "saved");
-        } catch (caught) {
-          if (financialFailureIsUncertain(caught))
-            recordFinancialOutcome(key, "uncertain");
-          throw caught;
-        }
-      }
-      const summary = "The selected funding requests were approved.";
-      try {
-        await onChanged();
-        setMessage("");
-        toast(summary, "success");
-      } catch {
-        setMessageTone("warning");
-        setMessage("Approvals saved. Check the latest status before continuing.");
-      }
-    } catch (error) {
-      setMessageTone(financialFailureIsUncertain(error) ? "warning" : "error");
-      const detail = financialErrorMessage(error, "We couldn’t finish the approvals.", 'read');
-      setMessage(`${detail} Check the status of each selected request before approving any again. Earlier approvals may already be saved.`);
-    } finally {
-      pending.current = false;
-      draft.pendingRef.current = false;
-      setBatchBusy(false);
-    }
-  };
-
   const openReceiptFile = async (filePath: string) => {
     try {
       window.open(
@@ -350,39 +381,9 @@ export function BudgetApprovalQueue({
       toast(readableUiError(caught, "Could not open receipt file.", "read"), "error");
     }
   };
-  const anyBusy = Boolean(busy) || batchBusy;
+  const anyBusy = Boolean(busy);
 
   const resultDialog = message && !rejection && (messageTone === "error" || messageTone === "warning") && <DecisionResultModal title={messageTone === 'warning' ? 'Check the latest status' : 'Could not save this decision'} message={message} tone={messageTone} onClose={() => setMessage('')} onCheck={() => { void onChanged().then(() => setMessage('')).catch(() => { setMessageTone('error'); setMessage('Could not load the latest status. Please try again.'); }); }} />;
-  const governanceBanner = isDepartmentApprover ? (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-card px-4 py-3">
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-border bg-muted/60 text-foreground">
-          <BxSliderAlt size={16} />
-        </div>
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12px] font-semibold text-foreground">
-              Quick-approval limit
-            </span>
-            <span className="rounded-[5px] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-800">
-              Limit: {peso.format(threshold)}
-            </span>
-          </div>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Requests of {peso.format(threshold)} or less can be approved together. Larger requests are reviewed one by one.
-          </p>
-        </div>
-      </div>
-      <Button
-        kind="secondary"
-        size="small"
-        onClick={() => setThresholdDialogOpen(true)}
-      >
-        <BxSliderAlt size={13} className="mr-1" />
-        Change limit
-      </Button>
-    </div>
-  ) : null;
 
   if (
     !pendingAllocations.length &&
@@ -394,20 +395,11 @@ export function BudgetApprovalQueue({
       <div className="space-y-4">
         {confirmation.dialog}
         {resultDialog}
-        {governanceBanner}
         <BudgetEmpty
           illustration="complete"
           title="Approval inbox is clear"
           description="New task-linked cash requests, release actions, and receipt settlements will appear here."
         />
-        {thresholdDialogOpen && (
-          <ApprovalThresholdDialog
-            currentThreshold={threshold}
-            defaultThreshold={defaultThreshold}
-            onClose={() => setThresholdDialogOpen(false)}
-            onSave={setThreshold}
-          />
-        )}
       </div>
     );
   }
@@ -416,7 +408,6 @@ export function BudgetApprovalQueue({
     <div className="space-y-4">
       {confirmation.dialog}
       {resultDialog}
-      {governanceBanner}
 
       {pendingAllocations.length > 0 && (
         <QueueSection
@@ -441,7 +432,7 @@ export function BudgetApprovalQueue({
               recordId={item.id}
               focused={focusRecordId === item.id}
               title={item.reason}
-              meta={`Requested allocation · ${peso.format(item.amount)}`}
+              meta={`Requested allocation · ${formatPeso(item.amount)}`}
               status={item.status}
               actions={
                 <DecisionButtons
@@ -487,34 +478,6 @@ export function BudgetApprovalQueue({
               onPageSizeChange={requestPagination.setPageSize}
             />
           }
-          action={
-            isDepartmentApprover && tier1DepartmentRequests.length > 1 ? (
-              <WorkspaceTooltip
-                content={
-                  batchBusy
-                    ? "Approving quick-approval requests…"
-                    : busy
-                      ? "Wait for the active decision to finish before batch approving."
-                      : ""
-                }
-                disabled={!(batchBusy || Boolean(busy))}
-              >
-                <span className="inline-flex">
-                  <Button
-                    kind="primary"
-                    color="positive"
-                    size="small"
-                    disabled={batchBusy || Boolean(busy)}
-                    loading={batchBusy}
-                    onClick={() => void handleBatchAuthorizeTier1()}
-                  >
-                    <BxsBolt size={12} className="mr-1" />
-                    Approve ≤ {peso.format(threshold)} ({tier1DepartmentRequests.length})
-                  </Button>
-                </span>
-              </WorkspaceTooltip>
-            ) : undefined
-          }
         >
           {requestPagination.pageItems.map((item) => {
             const line = item.allocationLineId
@@ -530,19 +493,40 @@ export function BudgetApprovalQueue({
             ]
               .filter(Boolean)
               .join(" → ");
-            const isTier1 = item.requestedAmount <= threshold;
-            const isLeaderReview = item.status === "pending_leader_review";
-            const tierBadge = isTier1 ? (
-              <span className="inline-flex items-center gap-1 rounded-[5px] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                <BxsBolt size={11} className="text-emerald-700" />
-                Under limit
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                <BxsCheckShield size={11} className="text-amber-700" />
-                Over limit
-              </span>
+            const wf = workflowStates[item.id] ?? null;
+            const hasActiveWorkflow = Boolean(wf);
+            const canActOnWorkflow = Boolean(!isAdmin && wf?.tokenId && wf.canAct);
+            const isLeaderReview = !hasActiveWorkflow && item.status === "pending_leader_review";
+            const stageLabel = wf?.nodeLabel || (isLeaderReview ? "Task Lead endorsement" : "Approval review");
+            const dueLabel = wf?.dueAt ? formatManilaDateTime(wf.dueAt, "") : "";
+            const showQuorum = Boolean(
+              wf && wf.approvalPolicy === "all_in_scope" && wf.approvalsRequired > 1,
             );
+            const workflowBadges = hasActiveWorkflow ? (
+              <>
+                {wf?.nodeLabel && (
+                  <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                    {wf.nodeLabel}
+                  </span>
+                )}
+                {wf?.targetRoleLabel && (
+                  <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                    {wf.targetRoleLabel}
+                  </span>
+                )}
+                {showQuorum && wf && (
+                  <span className="inline-flex items-center rounded-[5px] border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800">
+                    {wf.approvalsRecorded} of {wf.approvalsRequired} approved
+                  </span>
+                )}
+                {dueLabel && (
+                  <span className="inline-flex items-center gap-1 rounded-[5px] border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <Clock3 size={11} aria-hidden="true" />
+                    Due {dueLabel}
+                  </span>
+                )}
+              </>
+            ) : undefined;
             const approveLabel = isLeaderReview ? "Endorse" : "Approve";
 
             return (
@@ -551,9 +535,10 @@ export function BudgetApprovalQueue({
                 recordId={item.id}
                 focused={focusRecordId === item.id}
                 title={`FR-${String(item.requestNumber).padStart(5, "0")} · ${hierarchy || "Funded work"}`}
-                meta={`${item.requesterName || "Member"} · ${item.purpose} · ${peso.format(item.requestedAmount)} · ${isLeaderReview ? "Task Lead endorsement" : "Project Lead approval"}${line ? ` · ${line.category} / ${line.particular} / ${line.fundSource}` : ""}`}
+                meta={`${item.requesterName || "Member"} · ${item.purpose} · ${formatPeso(item.requestedAmount)} · ${stageLabel}${wf?.targetRoleLabel ? ` (${wf.targetRoleLabel})` : ""}${line ? ` · ${line.category} / ${line.particular} / ${line.fundSource}` : ""}`}
                 status={item.status}
-                tierBadge={tierBadge}
+                hideStatusPill={Boolean(wf?.nodeLabel)}
+                badges={workflowBadges}
                 details={
                   attachments.length ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -571,42 +556,90 @@ export function BudgetApprovalQueue({
                   ) : undefined
                 }
                 actions={
-                  <DecisionButtons
-                    busy={busy === item.id || batchBusy}
-                    anyBusy={anyBusy}
-                    approveLabel={approveLabel}
-                    onApprove={() =>
-                      void act(item.id, () =>
-                        isLeaderReview
-                          ? decidePettyCashLeaderReview(
-                              item.id,
-                              true,
-                              isTier1
-                                ? "Endorsed under quick-approval limit"
-                                : "Endorsed for Project Lead approval",
-                            )
-                          : decidePettyCashRequest(
-                              item.id,
-                              true,
-                              isTier1
-                                ? "Approved under quick-approval limit"
-                                : "Approved",
-                            ),
-                      )
-                    }
-                    onReject={() => {
-                      setMessage('');
-                    setRejection({
-                        id: item.id,
-                        kind: isLeaderReview
-                          ? "request_leader"
-                          : "request_department",
-                        title: isLeaderReview
-                          ? "Return cash request"
-                          : "Decline cash request",
-                      });
-                    }}
-                  />
+                  hasActiveWorkflow ? (
+                    canActOnWorkflow && wf?.tokenId ? (
+                      <DecisionButtons
+                        busy={busy === item.id}
+                        anyBusy={anyBusy}
+                        approveLabel="Approve"
+                        showReject={wf.canReject}
+                        onReturn={
+                          wf.canReturn
+                            ? () => {
+                                setMessage("");
+                                setRejection({
+                                  id: item.id,
+                                  tokenId: wf.tokenId!,
+                                  kind: "workflow_return",
+                                  title: "Return cash request for correction",
+                                });
+                              }
+                            : undefined
+                        }
+                        onApprove={() =>
+                          void act(
+                            item.id,
+                            async () => {
+                              await advanceWorkflowToken(wf.tokenId!, "approve", "Approved");
+                            },
+                            {
+                              tokenId: wf.tokenId!,
+                              stageLabel: wf.nodeLabel,
+                              roleLabel: wf.targetRoleLabel,
+                              action: "approve",
+                            },
+                          )
+                        }
+                        onReject={() => {
+                          setMessage("");
+                          setRejection({
+                            id: item.id,
+                            tokenId: wf.tokenId!,
+                            kind: "workflow_reject",
+                            title: "Decline cash request",
+                          });
+                        }}
+                      />
+                    ) : (
+                      <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                        Waiting on: {wf?.nodeLabel || "Approval"}
+                        {wf?.targetRoleLabel ? ` (${wf.targetRoleLabel})` : ""}
+                      </span>
+                    )
+                  ) : (
+                    <DecisionButtons
+                      busy={busy === item.id}
+                      anyBusy={anyBusy}
+                      approveLabel={approveLabel}
+                      onApprove={() =>
+                        void act(item.id, () =>
+                          isLeaderReview
+                            ? decidePettyCashLeaderReview(
+                                item.id,
+                                true,
+                                "Endorsed for approval",
+                              )
+                            : decidePettyCashRequest(
+                                item.id,
+                                true,
+                                "Approved",
+                              ),
+                        )
+                      }
+                      onReject={() => {
+                        setMessage("");
+                        setRejection({
+                          id: item.id,
+                          kind: isLeaderReview
+                            ? "request_leader"
+                            : "request_department",
+                          title: isLeaderReview
+                            ? "Return cash request"
+                            : "Decline cash request",
+                        });
+                      }}
+                    />
+                  )
                 }
               />
             );
@@ -661,8 +694,8 @@ export function BudgetApprovalQueue({
                     </div>
                     <div className="mt-1 text-[10px] text-neutral-500">
                       {request?.requesterName} · spent{" "}
-                      {peso.format(item.declaredSpent)} · return{" "}
-                      {peso.format(item.returnedAmount)}
+                      {formatPeso(item.declaredSpent)} · return{" "}
+                      {formatPeso(item.returnedAmount)}
                     </div>
                     {late && (
                       <div className="mt-1 inline-flex rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700">
@@ -743,7 +776,7 @@ export function BudgetApprovalQueue({
                       className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-left text-[9.5px] text-neutral-600 hover:border-neutral-300"
                     >
                       <strong>{receipt.vendor}</strong> ·{" "}
-                      {peso.format(receipt.amount)}
+                      {formatPeso(receipt.amount)}
                       <br />
                       {receipt.fileName}
                     </button>
@@ -780,7 +813,7 @@ export function BudgetApprovalQueue({
                 recordId={release.id}
                 focused={focusRecordId === release.id}
                 title={`FR-${String(request?.requestNumber || 0).padStart(5, "0")} · ${[request ? commitmentById.get(request.commitmentId)?.title : undefined, request?.taskTitle, request?.subtaskTitle].filter(Boolean).join(" → ") || "Funded work"}`}
-                meta={`${formatManilaDate(release.scheduledDate, release.scheduledDate)} · recipient ${request?.cashRecipientName || request?.requesterName || "Member"} · ${peso.format(release.amount)}`}
+                meta={`${formatManilaDate(release.scheduledDate, release.scheduledDate)} · recipient ${request?.cashRecipientName || request?.requesterName || "Member"} · ${formatPeso(release.amount)}`}
                 status={release.status}
                 actions={
                   <button
@@ -808,15 +841,6 @@ export function BudgetApprovalQueue({
           busy={busy === rejection.id}
           onClose={() => {setRejection(null);setMessage('');}}
           onConfirm={confirmRejection}
-        />
-      )}
-
-      {thresholdDialogOpen && (
-        <ApprovalThresholdDialog
-          currentThreshold={threshold}
-          defaultThreshold={defaultThreshold}
-          onClose={() => setThresholdDialogOpen(false)}
-          onSave={setThreshold}
         />
       )}
     </div>
@@ -870,7 +894,8 @@ const QueueRow = forwardRef<HTMLDivElement, {
   actions: ReactNode;
   details?: ReactNode;
   focused?: boolean;
-  tierBadge?: ReactNode;
+  hideStatusPill?: boolean;
+  badges?: ReactNode;
 }>(function QueueRow({
   recordId,
   title,
@@ -879,7 +904,8 @@ const QueueRow = forwardRef<HTMLDivElement, {
   actions,
   details,
   focused = false,
-  tierBadge,
+  hideStatusPill = false,
+  badges,
 }, ref) {
   return (
     <m.div
@@ -897,8 +923,8 @@ const QueueRow = forwardRef<HTMLDivElement, {
           <div className="break-words text-sm font-semibold text-foreground">
             {title}
           </div>
-          <StatusPill status={status} />
-          {tierBadge}
+          {!hideStatusPill && <StatusPill status={status} />}
+          {badges}
         </div>
         <div className="mt-1 break-words text-xs text-muted-foreground">{meta}</div>
         {details}
@@ -912,7 +938,9 @@ function DecisionButtons({
   busy,
   anyBusy = false,
   onApprove,
+  onReturn,
   onReject,
+  showReject = true,
   approveLabel = "Approve",
   approveDisabled = false,
   approveDisabledReason,
@@ -921,7 +949,9 @@ function DecisionButtons({
   busy: boolean;
   anyBusy?: boolean;
   onApprove: () => void;
+  onReturn?: () => void;
   onReject: () => void;
+  showReject?: boolean;
   approveLabel?: string;
   approveDisabled?: boolean;
   approveDisabledReason?: string;
@@ -936,20 +966,38 @@ function DecisionButtons({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <WorkspaceTooltip content={rejectTip} disabled={!rejectTip}>
-        <span className="inline-flex">
-          <Button
-            kind="tertiary"
-            className="!text-[var(--eflow-warning-text)] !bg-[var(--eflow-warning-bg)]"
-            size="small"
-            disabled={isDisabled}
-            onClick={onReject}
-          >
-            <RotateCcw size={11} className="mr-1" />
-            Decline
-          </Button>
-        </span>
-      </WorkspaceTooltip>
+      {onReturn && (
+        <WorkspaceTooltip content={!isDisabled ? "Return this request for correction with a required reason." : ""} disabled={isDisabled}>
+          <span className="inline-flex">
+            <Button
+              kind="tertiary"
+              className="!text-[var(--eflow-warning-text)] !bg-[var(--eflow-warning-bg)]"
+              size="small"
+              disabled={isDisabled}
+              onClick={onReturn}
+            >
+              <RotateCcw size={11} className="mr-1" />
+              Return
+            </Button>
+          </span>
+        </WorkspaceTooltip>
+      )}
+      {showReject && (
+        <WorkspaceTooltip content={rejectTip} disabled={!rejectTip}>
+          <span className="inline-flex">
+            <Button
+              kind="tertiary"
+              className="!text-[var(--eflow-warning-text)] !bg-[var(--eflow-warning-bg)]"
+              size="small"
+              disabled={isDisabled}
+              onClick={onReject}
+            >
+              {onReturn ? <X size={11} className="mr-1" /> : <RotateCcw size={11} className="mr-1" />}
+              Decline
+            </Button>
+          </span>
+        </WorkspaceTooltip>
+      )}
       <ActionBlockerGroup
         actionLabel={approveLabel}
         blockers={approveBlockers}
@@ -986,7 +1034,7 @@ function RejectionDialog({
 }) {
   const [reason, setReason] = useState("");
   useExplicitDraft("Financial decision reason", Boolean(reason.trim()), busy, () => setReason(""));
-  const changes = /correction|changes/i.test(title);
+  const changes = /correction|changes|return/i.test(title);
   return (
     <DecisionModal
       title={title}

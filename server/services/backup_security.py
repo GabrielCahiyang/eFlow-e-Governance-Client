@@ -80,6 +80,14 @@ IMPORTANT_EFLOW_TABLES: frozenset[str] = frozenset(
         "workspaces",
         "workspace_members",
         "work_tree_events",
+        # Workflow Engine
+        "workflow_blueprints",
+        "workflow_versions",
+        "workflow_nodes",
+        "workflow_edges",
+        "workflow_instances",
+        "workflow_active_tokens",
+        "workflow_action_logs",
         # Budget & Accounting
         "department_fiscal_budgets",
         "department_budget_lines",
@@ -111,12 +119,14 @@ IMPORTANT_EFLOW_TABLES: frozenset[str] = frozenset(
         "project_office_identities",
         "project_office_members",
         "custom_roles",
+        "role_hierarchy",
         "role_permissions",
         "user_permission_overrides",
         "user_org_scope_grants",
         "user_invitations",
         "skill_tag_definitions",
         "work_status_definitions",
+        "workload_threshold_settings",
         # Proposals & Governance
         "proposal_collaboration_drafts",
         "proposal_collaboration_revisions",
@@ -127,16 +137,20 @@ IMPORTANT_EFLOW_TABLES: frozenset[str] = frozenset(
         "proposal_delivery_closeouts",
         "project_pdf_import_sessions",
         "project_import_batches",
-        # Audit & Communications
+        # Audit, Communications & Telemetry
         "audit_events",
         "announcements",
         "announcement_recipients",
         "notifications",
+        "process_mining_snapshots",
+        "process_mining_runs",
+        "ai_provider_usage",
     }
 )
 
 _EXPLICIT_TABLE_DOMAINS: dict[str, str] = {
     "accounting_accounts": "finance_budget",
+    "ai_provider_usage": "audit_comms",
     "announcements": "audit_comms",
     "announcement_recipients": "audit_comms",
     "app_config": "system_legacy",
@@ -180,6 +194,8 @@ _EXPLICIT_TABLE_DOMAINS: dict[str, str] = {
     "petty_cash_request_attachments": "finance_budget",
     "petty_cash_request_lines": "finance_budget",
     "petty_cash_requests": "finance_budget",
+    "process_mining_runs": "audit_comms",
+    "process_mining_snapshots": "audit_comms",
     "profiles": "people_offices",
     "project_access_grants": "people_offices",
     "project_field_history": "projects_work",
@@ -217,6 +233,7 @@ _EXPLICIT_TABLE_DOMAINS: dict[str, str] = {
     "proposal_governance_assignments": "proposals_governance",
     "proposal_governance_records": "proposals_governance",
     "proposal_governance_signoffs": "proposals_governance",
+    "role_hierarchy": "people_offices",
     "role_permissions": "people_offices",
     "server_logs": "audit_comms",
     "skill_tag_definitions": "people_offices",
@@ -250,6 +267,14 @@ _EXPLICIT_TABLE_DOMAINS: dict[str, str] = {
     "work_budget_allocations": "finance_budget",
     "work_status_definitions": "people_offices",
     "work_tree_events": "projects_work",
+    "workflow_action_logs": "projects_work",
+    "workflow_active_tokens": "projects_work",
+    "workflow_blueprints": "projects_work",
+    "workflow_edges": "projects_work",
+    "workflow_instances": "projects_work",
+    "workflow_nodes": "projects_work",
+    "workflow_versions": "projects_work",
+    "workload_threshold_settings": "people_offices",
     "workspace_members": "projects_work",
     "workspaces": "projects_work",
 }
@@ -265,11 +290,11 @@ def resolve_table_domain(table_name: str) -> str:
         return "finance_budget"
     if table_name.startswith("proposal_"):
         return "proposals_governance"
-    if table_name.startswith(("task_", "subtask_", "project_", "personal_", "milestone", "workspace")):
+    if table_name.startswith(("task_", "subtask_", "project_", "personal_", "milestone", "workspace", "workflow_")):
         return "projects_work"
-    if table_name.startswith(("user_", "organization", "profile", "role_")):
+    if table_name.startswith(("user_", "organization", "profile", "role_", "workload_")):
         return "people_offices"
-    if table_name.startswith(("audit_", "chat_", "notification", "announcement")):
+    if table_name.startswith(("audit_", "chat_", "notification", "announcement", "process_mining_", "ai_provider_")):
         return "audit_comms"
     return "system_legacy"
 

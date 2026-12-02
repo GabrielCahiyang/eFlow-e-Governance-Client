@@ -51,8 +51,13 @@ describe("task cash clearance", () => {
   it("routes partial releases only to an actionable tranche, not an empty review inbox", () => {
     const data = cashData([cashRequest({ status: "partially_released" })]);
     data.releases = [{ id: "release-1", requestId: "request-1", orgId: "org-1", scheduledDate: "2026-09-02", amount: 1000, status: "scheduled", createdAt: 1 }];
-    expect(getTaskCashBlockers("task-1", data, new Map(), "2026-08-31")[0].reviewTarget).toBeUndefined();
+    const upcomingBlocker = getTaskCashBlockers("task-1", data, new Map(), "2026-08-31")[0];
+    expect(upcomingBlocker.reviewTarget).toBeUndefined();
+    expect(upcomingBlocker.nextStep).toContain("09/02/2026");
+    expect(upcomingBlocker.nextStep).not.toContain("2026-09-02");
     expect(getTaskCashBlockers("task-1", data, new Map(), "2026-09-02")[0].reviewTarget?.recordId).toBe("release-1");
+    // 2026-09-02 01:00 AM PHT === 2026-09-01 17:00 UTC still resolves to Manila calendar day 2026-09-02
+    expect(getTaskCashBlockers("task-1", data, new Map(), "2026-09-01T17:00:00Z")[0].reviewTarget?.recordId).toBe("release-1");
   });
 
   it("does not offer self-settlement or leadership actions to an unrelated employee", () => {

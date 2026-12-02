@@ -5,6 +5,7 @@ import {
   Clock3,
   Copy,
   GitBranch,
+  Lock,
   Play,
   Plus,
   Sparkles,
@@ -14,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatPeso } from "../../../shared/currency";
+import { formatConditionOpSymbol } from "../engine/graphValidator";
 import type {
   WorkflowApprovalPolicy,
   WorkflowJoinPolicy,
@@ -34,6 +36,8 @@ export interface WorkflowCanvasNodeData extends Record<string, unknown> {
   incomingCount?: number;
   thresholdAmount?: number | null;
   thresholdOp?: string;
+  monetaryLocked?: boolean;
+  monetaryLockTooltip?: string;
   actionHookLabel?: string;
   rejectionSummary?: string;
   canDuplicate?: boolean;
@@ -253,11 +257,32 @@ export function WorkflowStepNode({
           </>
         )}
 
-        {data.nodeType === "condition_gateway" && typeof data.thresholdAmount === "number" && (
-          <span className="eflow-wf-pill eflow-wf-pill--warning tabular-nums">
-            {data.thresholdOp === "lt" ? "Amount < " : "Amount ≥ "}
-            {formatPeso(data.thresholdAmount)}
-          </span>
+        {data.nodeType === "condition_gateway" && (
+          <>
+            {typeof data.thresholdAmount === "number" &&
+            Number.isFinite(data.thresholdAmount) &&
+            data.thresholdAmount > 0 ? (
+              <span className="eflow-wf-pill eflow-wf-pill--warning tabular-nums">
+                {`Amount ${formatConditionOpSymbol(data.thresholdOp)} ${formatPeso(data.thresholdAmount)}`}
+              </span>
+            ) : (
+              <span className="eflow-wf-pill eflow-wf-pill--negative">
+                Set ₱ threshold
+              </span>
+            )}
+            {data.monetaryLocked && (
+              <span
+                className="eflow-wf-pill eflow-wf-pill--neutral"
+                title={
+                  data.monetaryLockTooltip ||
+                  "Office Budget is locked — ₱ threshold is read-only"
+                }
+              >
+                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                Locked
+              </span>
+            )}
+          </>
         )}
 
         {data.nodeType === "terminal_approved" && data.actionHookLabel && (

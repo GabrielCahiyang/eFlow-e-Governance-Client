@@ -61,7 +61,10 @@ import {
   validatePresentationSettings,
   validateGeneralSystemSettings,
   fetchPresentationSettings,
+  saveLoginBrandingSettings,
   DEFAULT_GENERAL_SETTINGS,
+  DEFAULT_PRESENTATION,
+  DEFAULT_LOGIN_BRANDING,
 } from "../../src/app/features/administration/configuration/settingsService";
 import {
   getDueSoonWindowDays,
@@ -74,6 +77,7 @@ import {
   getAuthorizedSupportPages,
 } from "../../src/app/features/navigation/administrativePages";
 let config: { key: string; value: string }[];
+let upsertSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   api.manage = true;
   api.role = "admin";
@@ -83,8 +87,8 @@ beforeEach(() => {
   api.phase2.mockImplementation(async (path: string, init?: { body?: string }) => {
     if (path === "/auth/public-branding") {
       return {
-        login_portal_title: "LGU Ormoc City",
-        login_portal_subtitle: "Use your official LGU account.",
+        login_portal_title: "LEDIPO",
+        login_portal_subtitle: "Use your official LEDIPO account.",
       };
     }
     if (path === "/admin/login-branding" && init?.body) {
@@ -95,26 +99,48 @@ beforeEach(() => {
   config = [
     { key: "organization_name", value: "Original City" },
     { key: "app_version", value: "2.0" },
-    { key: "login_portal_title", value: "LGU Ormoc City" },
-    { key: "login_portal_subtitle", value: "Use your official LGU account." },
+    { key: "login_portal_title", value: "LEDIPO" },
+    { key: "login_portal_subtitle", value: "Use your official LEDIPO account." },
   ];
+  upsertSpy = vi.fn(async (rows: Array<{ key: string; value: string }>) => {
+    for (const row of rows) {
+      const existing = config.find((c) => c.key === row.key);
+      if (existing) existing.value = row.value;
+      else config.push({ key: row.key, value: row.value });
+    }
+    return { data: rows, error: null };
+  });
   api.from.mockImplementation(() => ({
     select: () => ({
       in: () => Promise.resolve({ data: config, error: null }),
     }),
-    upsert: vi.fn(async (rows: Array<{ key: string; value: string }>) => {
-      for (const row of rows) {
-        const existing = config.find((c) => c.key === row.key);
-        if (existing) existing.value = row.value;
-        else config.push({ key: row.key, value: row.value });
+    upsert: upsertSpy,
+  }));
+  api.rpc.mockImplementation(async (name: string, p: any) => {
+    if (name === "save_login_branding_settings") {
+      const next = {
+        login_portal_title: p.p_title,
+        login_portal_subtitle: p.p_subtitle,
+      };
+      for (const [key, value] of Object.entries(next)) {
+        const existing = config.find((c) => c.key === key);
+        if (existing) existing.value = String(value);
+        else config.push({ key, value: String(value) });
       }
-      return { data: rows, error: null };
-    }),
-  }));
-  api.rpc.mockImplementation(async (_name: string, p: any) => ({
-    data: p.p_values,
-    error: null,
-  }));
+      return { data: next, error: null };
+    }
+    if (name === "save_general_system_settings" && p?.p_values) {
+      for (const [key, value] of Object.entries(p.p_values)) {
+        const existing = config.find((c) => c.key === key);
+        if (existing) existing.value = String(value);
+        else config.push({ key, value: String(value) });
+      }
+    }
+    return {
+      data: p.p_values,
+      error: null,
+    };
+  });
 });
 afterEach(cleanup);
 describe("R12 effective administration", () => {
@@ -152,6 +178,12 @@ describe("R12 effective administration", () => {
     expect(screen.queryByRole("button",{name:"Locked out accounts",exact:true})).toBeNull();
   });
   it("saves validated general system settings and updates runtime branding, deadlines, and exports cleanly", async () => {
+    expect(DEFAULT_PRESENTATION.organization_name).toBe("LEDIPO");
+    expect(DEFAULT_LOGIN_BRANDING).toEqual({
+      login_portal_title: "LEDIPO",
+      login_portal_subtitle: "Use your official LEDIPO account.",
+    });
+
     render(<ApplicationSettings />);
     await screen.findByDisplayValue("Original City");
     expect(screen.queryByLabelText(/Version String/)).toBeNull();
@@ -161,6 +193,19 @@ describe("R12 effective administration", () => {
     expect(
       screen.queryByText(/Optional reply-to address included in account activation and password recovery emails/i),
     ).toBeNull();
+
+    // Support Email & Maintenance Notice Banner controls are editable with live counters
+    const supportEmailInput = screen.getByLabelText(/Support Email/i);
+    const bannerToggle = screen.getByLabelText(/Show maintenance notice banner across active workspaces/i);
+    const bannerMessageInput = screen.getByLabelText(/Maintenance Notice Message/i);
+    expect(screen.getAllByText("0 / 160")).toHaveLength(2);
+    expect(screen.getByText("0 / 280")).toBeTruthy();
+
+    // Invalid support email disables save until fixed
+    fireEvent.change(supportEmailInput, { target: { value: "not-an-email" } });
+    expect((screen.getByRole("button", { name: "Save Settings" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Enter a valid support email address/i)).toBeTruthy();
+
     fireEvent.change(screen.getByLabelText(/Organization Name/), {
       target: { value: "LEDIPO City" },
     });
@@ -173,6 +218,14 @@ describe("R12 effective administration", () => {
     fireEvent.change(screen.getByLabelText(/Warning Window/i), {
       target: { value: "5" },
     });
+    fireEvent.change(supportEmailInput, {
+      target: { value: "support@ledipo.gov.ph" },
+    });
+    fireEvent.click(bannerToggle);
+    expect((screen.getByRole("button", { name: "Save Settings" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(bannerMessageInput, {
+      target: { value: "Scheduled maintenance tonight from 10:00 PM to 11:00 PM PHT." },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await screen.findByText(/General settings saved and audited/);
     expect(api.rpc).toHaveBeenCalledTimes(1);
@@ -182,7 +235,10 @@ describe("R12 effective administration", () => {
         ...DEFAULT_GENERAL_SETTINGS,
         organization_name: "LEDIPO City",
         organization_subtitle: "Investment Office",
+        support_email: "support@ledipo.gov.ph",
         activation_expiry_hours: "72",
+        maintenance_banner_enabled: "true",
+        maintenance_banner_message: "Scheduled maintenance tonight from 10:00 PM to 11:00 PM PHT.",
         due_soon_days: "5",
       },
       p_expected: {
@@ -192,6 +248,8 @@ describe("R12 effective administration", () => {
     });
     expect(getDueSoonWindowDays()).toBe(5);
     expect(getExportBrandHeader()).toBe("eFlow · LEDIPO City — Investment Office");
+
+    // Validation bounds match Wave 3 SQL RPC (280-char maintenance banner, 160-char support email)
     expect(() =>
       validateGeneralSystemSettings({
         ...DEFAULT_GENERAL_SETTINGS,
@@ -199,19 +257,60 @@ describe("R12 effective administration", () => {
         maintenance_banner_message: "   ",
       }),
     ).toThrow(/Enter a maintenance notice message/i);
+    expect(() =>
+      validateGeneralSystemSettings({
+        ...DEFAULT_GENERAL_SETTINGS,
+        maintenance_banner_enabled: "true",
+        maintenance_banner_message: "x".repeat(280),
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateGeneralSystemSettings({
+        ...DEFAULT_GENERAL_SETTINGS,
+        maintenance_banner_enabled: "true",
+        maintenance_banner_message: "x".repeat(281),
+      }),
+    ).toThrow(/280 characters/i);
+    expect(() =>
+      validateGeneralSystemSettings({
+        ...DEFAULT_GENERAL_SETTINGS,
+        support_email: `${"a".repeat(150)}@ledipo.ph`,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateGeneralSystemSettings({
+        ...DEFAULT_GENERAL_SETTINGS,
+        support_email: `${"a".repeat(152)}@ledipo.ph`,
+      }),
+    ).toThrow(/160 characters/i);
 
+    // Sign-in branding saves atomically through audited save_general_system_settings (never raw upsert)
     fireEvent.change(screen.getByLabelText(/Sign-in Organization Label/i), {
-      target: { value: "City of Ormoc Portal" },
+      target: { value: "LEDIPO Portal" },
     });
     fireEvent.change(screen.getByLabelText(/Sign-in Prompt Text/i), {
-      target: { value: "Sign in with your verified LGU account." },
+      target: { value: "Sign in with your verified LEDIPO account." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     await screen.findByText(/General settings saved and audited/);
-    expect(config.find((c) => c.key === "login_portal_title")?.value).toBe("City of Ormoc Portal");
+    expect(api.rpc).toHaveBeenCalledTimes(2);
+    expect(api.rpc.mock.calls[1][0]).toBe("save_general_system_settings");
+    expect(config.find((c) => c.key === "login_portal_title")?.value).toBe("LEDIPO Portal");
     expect(config.find((c) => c.key === "login_portal_subtitle")?.value).toBe(
-      "Sign in with your verified LGU account.",
+      "Sign in with your verified LEDIPO account.",
     );
+    expect(upsertSpy).not.toHaveBeenCalled();
+
+    // Standalone login branding helper uses audited RPC, never raw upsert
+    await saveLoginBrandingSettings({
+      login_portal_title: "LEDIPO Direct",
+      login_portal_subtitle: "Use your official LEDIPO credentials.",
+    });
+    expect(api.rpc).toHaveBeenLastCalledWith("save_login_branding_settings", {
+      p_title: "LEDIPO Direct",
+      p_subtitle: "Use your official LEDIPO credentials.",
+    });
+    expect(upsertSpy).not.toHaveBeenCalled();
   });
   it("keeps the same uncertain request and locks editing until verification succeeds", async () => {
     api.rpc.mockResolvedValueOnce({
@@ -311,6 +410,6 @@ describe("R12 effective administration", () => {
       expect(hook.result.current.organization_name).toBe("Changed City"),
     );
     hook.rerender({ actor: "two" });
-    expect(hook.result.current.organization_name).toBe("LGU Ormoc City");
+    expect(hook.result.current.organization_name).toBe("LEDIPO");
   });
 });

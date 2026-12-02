@@ -1,6 +1,6 @@
 import { historicalDateError } from "../../../shared/calendarDates";
+import { formatCentavos, formatPeso, fromCentavos } from "../../../shared/currency";
 import { attachmentError } from "../../../shared/fileValidation";
-import { peso } from "../components/budgetUi";
 import { moneyCents } from "../selectors/budgetSections";
 import type { CashFundingLine, ReceiptDraft, ReceiptItem } from "../types";
 import { financialAmountError, receiptQuantityError } from "./financialValidation";
@@ -28,11 +28,17 @@ export interface ReceiptItemValidation {
   hasError: boolean;
 }
 
+export const LIQUIDATION_OVERRIDE_MIN_LENGTH = 10;
+export const LIQUIDATION_OVERRIDE_MAX_LENGTH = 300;
+
 export interface ReceiptValidation {
   id: string;
   vendor: string;
   receiptDate: string;
   amount: string;
+  exceedsPerReceiptLimit: boolean;
+  perReceiptLimitError: string;
+  overrideReason: string;
   description: string;
   file: string;
   itemsSummary: string;
@@ -49,6 +55,9 @@ export interface LiquidationValidationResult {
   exceedsReleased: boolean;
   releasedError: string;
   receiptMismatchError: string;
+  perReceiptLimit: number;
+  allowReceiptLimitOverride: boolean;
+  perReceiptLimitBlocked: boolean;
   sourceUsage: SourceUsageSummary[];
   exceededSources: SourceUsageSummary[];
   receipts: ReceiptValidation[];
@@ -81,7 +90,7 @@ export function validateReceiptItem(
 
   const usage = item.allocationLineId ? sourceUsageById.get(item.allocationLineId) : undefined;
   const sourceExceeded = usage?.exceeded
-    ? `${usage.label} total (${peso.format(usage.usedAmount)}) exceeds its approved funding of ${peso.format(usage.approvedAmount)} by ${peso.format(usage.overByAmount)}.`
+    ? `${usage.label} total (${formatPeso(usage.usedAmount)}) exceeds its approved funding of ${formatPeso(usage.approvedAmount)} by ${formatPeso(usage.overByAmount)}.`
     : "";
 
   return {
@@ -105,11 +114,24 @@ export function validateCashLiquidation(input: {
   refundReceiptNumber: string;
   refundDate: string;
   note: string;
+  perReceiptLimit?: number;
+  allowReceiptLimitOverride?: boolean;
+  allowReceiptOverride?: boolean;
 }): LiquidationValidationResult {
   const approved = Number.isFinite(input.approved) ? Math.max(0, input.approved) : 0;
   const approvedCents = safeCents(approved);
+  const effectivePerReceiptLimit =
+    input.perReceiptLimit !== undefined &&
+    Number.isFinite(input.perReceiptLimit) &&
+    input.perReceiptLimit > 0
+      ? input.perReceiptLimit
+      : 0;
+  const perReceiptLimitCents = safeCents(effectivePerReceiptLimit);
+  const allowReceiptLimitOverride = Boolean(
+    input.allowReceiptLimitOverride ?? input.allowReceiptOverride ?? false,
+  );
   const receiptTotalCents = input.receipts.reduce((sum, receipt) => sum + safeCents(Number(receipt.amount)), 0);
-  const spent = input.itemized ? receiptTotalCents / 100 : input.spent;
+  const spent = input.itemized ? fromCentavos(receiptTotalCents) : input.spent;
   const spentCents = Number.isFinite(spent) ? safeCents(spent) : -1;
   const overReleasedCents = spentCents > approvedCents ? spentCents - approvedCents : 0;
   const exceedsReleased = overReleasedCents > 0;
@@ -120,14 +142,14 @@ export function validateCashLiquidation(input: {
     : spent < 0
       ? "Actual spending cannot be negative."
       : exceedsReleased
-        ? `Total spending (${peso.format(spentCents / 100)}) exceeds the released cash (${peso.format(approved)}) by ${peso.format(overReleasedCents / 100)}. Reduce receipt amounts to ${peso.format(approved)} or less.`
+        ? `Total spending (${formatCentavos(spentCents)}) exceeds the released cash (${formatPeso(approved)}) by ${formatCentavos(overReleasedCents)}. Reduce receipt amounts to ${formatPeso(approved)} or less.`
         : "";
 
   const receiptMismatchError =
     !input.itemized && spentCents >= 0 && Math.abs(receiptTotalCents - spentCents) > 0
       ? receiptTotalCents > spentCents
-        ? `Receipt total (${peso.format(receiptTotalCents / 100)}) is ${peso.format((receiptTotalCents - spentCents) / 100)} higher than actual spending (${peso.format(spentCents / 100)}).`
-        : `Receipt total (${peso.format(receiptTotalCents / 100)}) is ${peso.format((spentCents - receiptTotalCents) / 100)} short of actual spending (${peso.format(spentCents / 100)}).`
+        ? `Receipt total (${formatCentavos(receiptTotalCents)}) is ${formatCentavos(receiptTotalCents - spentCents)} higher than actual spending (${formatCentavos(spentCents)}).`
+        : `Receipt total (${formatCentavos(receiptTotalCents)}) is ${formatCentavos(spentCents - receiptTotalCents)} short of actual spending (${formatCentavos(spentCents)}).`
       : "";
 
   // Compute itemized usage per approved funding source across all receipts.
@@ -151,12 +173,12 @@ export function validateCashLiquidation(input: {
     return {
       allocationLineId: source.allocationLineId,
       label: source.sourceName || `Funding line ${idx + 1}`,
-      approvedAmount: approvedSourceCents / 100,
+      approvedAmount: fromCentavos(approvedSourceCents),
       approvedCents: approvedSourceCents,
-      usedAmount: usedCents / 100,
+      usedAmount: fromCentavos(usedCents),
       usedCents,
-      remainingAmount: Math.max(0, approvedSourceCents - usedCents) / 100,
-      overByAmount: Math.max(0, usedCents - approvedSourceCents) / 100,
+      remainingAmount: fromCentavos(Math.max(0, approvedSourceCents - usedCents)),
+      overByAmount: fromCentavos(Math.max(0, usedCents - approvedSourceCents)),
       exceeded,
     };
   });
@@ -167,7 +189,7 @@ export function validateCashLiquidation(input: {
   if (releasedError) blockingErrors.push(releasedError);
   for (const source of exceededSources) {
     blockingErrors.push(
-      `Total for ${source.label} (${peso.format(source.usedAmount)}) exceeds its approved funding of ${peso.format(source.approvedAmount)} by ${peso.format(source.overByAmount)}.`,
+      `Total for ${source.label} (${formatPeso(source.usedAmount)}) exceeds its approved funding of ${formatPeso(source.approvedAmount)} by ${formatPeso(source.overByAmount)}.`,
     );
   }
   if (receiptMismatchError) blockingErrors.push(receiptMismatchError);
@@ -177,11 +199,29 @@ export function validateCashLiquidation(input: {
     const vendor = !receipt.vendor.trim() ? "Enter the vendor or payee name." : "";
     const receiptDate = historicalDateError(receipt.receiptDate, "Receipt date");
     const rawAmountErr = financialAmountError(receipt.amount, "Receipt amount", true);
+    const receiptCents = safeCents(receipt.amount);
     const receiptOverReleased =
-      !input.itemized && !rawAmountErr && safeCents(receipt.amount) > approvedCents
-        ? `Receipt amount (${peso.format(receipt.amount)}) exceeds the released cash (${peso.format(approved)}).`
+      !input.itemized && !rawAmountErr && receiptCents > approvedCents
+        ? `Receipt amount (${formatPeso(receipt.amount)}) exceeds the released cash (${formatPeso(approved)}).`
         : "";
-    const amount = rawAmountErr || receiptOverReleased;
+    const exceedsPerReceiptLimit =
+      perReceiptLimitCents > 0 && !rawAmountErr && receiptCents > perReceiptLimitCents;
+    const perReceiptLimitError =
+      exceedsPerReceiptLimit && !allowReceiptLimitOverride
+        ? `Receipt exceeds the ${formatPeso(effectivePerReceiptLimit)} single-receipt limit set in Office Budget.`
+        : "";
+    const trimmedOverrideReason = (receipt.overrideReason ?? "").trim();
+    const overrideReason =
+      exceedsPerReceiptLimit && allowReceiptLimitOverride
+        ? !trimmedOverrideReason
+          ? `Enter a written override reason explaining why this receipt exceeds the ${formatPeso(effectivePerReceiptLimit)} Office Budget single-receipt limit.`
+          : trimmedOverrideReason.length < LIQUIDATION_OVERRIDE_MIN_LENGTH
+            ? `Override reason must be at least ${LIQUIDATION_OVERRIDE_MIN_LENGTH} characters.`
+            : trimmedOverrideReason.length > LIQUIDATION_OVERRIDE_MAX_LENGTH
+              ? `Override reason must be ${LIQUIDATION_OVERRIDE_MAX_LENGTH} characters or less.`
+              : ""
+        : "";
+    const amount = rawAmountErr || receiptOverReleased || perReceiptLimitError;
 
     const items = (receipt.items ?? []).map((item) => validateReceiptItem(item, input.sources, sourceUsageById));
     const description =
@@ -205,6 +245,7 @@ export function validateCashLiquidation(input: {
     if (vendor) blockingErrors.push(`${label}: ${vendor}`);
     if (receiptDate) blockingErrors.push(`${label}: ${receiptDate}`);
     if (amount) blockingErrors.push(`${label}: ${amount}`);
+    if (overrideReason) blockingErrors.push(`${label}: ${overrideReason}`);
     if (description) blockingErrors.push(`${label}: ${description}`);
     if (itemsSummary) blockingErrors.push(`${label}: ${itemsSummary}`);
     if (file) blockingErrors.push(`${label}: ${file}`);
@@ -224,18 +265,30 @@ export function validateCashLiquidation(input: {
       vendor,
       receiptDate,
       amount,
+      exceedsPerReceiptLimit,
+      perReceiptLimitError,
+      overrideReason,
       description,
       file,
       itemsSummary,
       items,
-      hasError: Boolean(vendor || receiptDate || amount || description || itemsSummary || file || items.some((i) => i.hasError)),
+      hasError: Boolean(
+        vendor ||
+          receiptDate ||
+          amount ||
+          overrideReason ||
+          description ||
+          itemsSummary ||
+          file ||
+          items.some((i) => i.hasError),
+      ),
     };
   });
 
   const requiresCashReturn = unusedCents > 0;
   const refundReceiptNumberError =
     requiresCashReturn && !input.refundReceiptNumber.trim()
-      ? `Enter the official refund receipt number for the ${peso.format(unusedCents / 100)} being returned.`
+      ? `Enter the official refund receipt number for the ${formatCentavos(unusedCents)} being returned.`
       : "";
   const refundDateError = requiresCashReturn
     ? !input.refundDate
@@ -251,6 +304,7 @@ export function validateCashLiquidation(input: {
   if (noteError) blockingErrors.push(noteError);
 
   const overLimitBlocked = exceedsReleased || exceededSources.length > 0;
+  const perReceiptLimitBlocked = receiptValidations.some((r) => Boolean(r.perReceiptLimitError));
 
   return {
     approvedCents,
@@ -261,6 +315,9 @@ export function validateCashLiquidation(input: {
     exceedsReleased,
     releasedError,
     receiptMismatchError,
+    perReceiptLimit: effectivePerReceiptLimit,
+    allowReceiptLimitOverride,
+    perReceiptLimitBlocked,
     sourceUsage,
     exceededSources,
     receipts: receiptValidations,

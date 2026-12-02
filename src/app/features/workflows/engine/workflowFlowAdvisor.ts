@@ -40,12 +40,6 @@ export interface WorkflowHealthReport {
   optimizationCount: number;
 }
 
-const FINANCIAL_ENTITY_TYPES = new Set([
-  "petty_cash_request",
-  "office_petty_cash",
-  "project_funding",
-]);
-
 const NON_FINANCIAL_ENTITY_TYPES = new Set([
   "task_submission",
   "subtask_submission",
@@ -283,8 +277,9 @@ export function analyzeWorkflowHealth(input: {
     }
   }
 
-  // 6. Missing Accounting Staff separation of duties on financial flows
-  if (entityType && FINANCIAL_ENTITY_TYPES.has(entityType)) {
+  // 6. Missing Accounting Staff separation of duties on Project Funding & Task Cash Request
+  // (Office Petty Cash defaults to 1-stage Office Head Approval -> Accounting physical cash release.)
+  if (entityType === "project_funding" || entityType === "petty_cash_request") {
     const hasAccounting = roleSteps.some((n) => n.targetRoleKey === "accounting_staff");
     if (!hasAccounting) {
       findings.push({
@@ -293,7 +288,9 @@ export function analyzeWorkflowHealth(input: {
         severity: "high",
         title: "Missing Accounting Staff verification",
         detail:
-          "Financial flows should include an independent Accounting Staff verification stage for maker-checker separation of duties before funds are committed or released.",
+          entityType === "project_funding"
+            ? "Project Funding requires an independent Accounting Staff verification stage for maker-checker separation of duties before funds are committed."
+            : "Task Cash Requests route directly to Accounting Staff Verification by default for maker-checker financial control before cash release.",
         quickFix: {
           type: "add_accounting_stage",
           label: "Add Accounting stage",
@@ -302,20 +299,20 @@ export function analyzeWorkflowHealth(input: {
     }
   }
 
-  // 7. Work sub-role mismatch on office financial / project-opening flows
-  if (
-    entityType &&
-    (FINANCIAL_ENTITY_TYPES.has(entityType) || entityType === "project_opening")
-  ) {
+  // 7. Work sub-role mismatch grounded strictly in entity capabilities
+  if (entityType) {
     for (const step of roleSteps) {
-      if (step.targetRoleKey === "subtask_lead" || step.targetRoleKey === "task_lead") {
+      if (
+        isProjectSubRoleKey(step.targetRoleKey) &&
+        !caps.allowedSubRoles.includes(step.targetRoleKey)
+      ) {
         const name = getRoleDisplayName(step.targetRoleKey, roleLabels);
         findings.push({
           id: `subrole-mismatch-${step.id}`,
           category: "weird",
           severity: "medium",
           title: `Weird approver on "${step.label}": ${name}`,
-          detail: `${name} only exists on task/subtask work items, not on office financial or project-opening requests. Switch this stage to Office Head, Accounting Staff, or Project Lead.`,
+          detail: `${name} is not available on this flow type. Switch this stage to an allowed LEDIPO role or dynamic lead for this request.`,
           nodeId: step.id,
         });
       }

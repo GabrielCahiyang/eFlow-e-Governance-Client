@@ -1,6 +1,6 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { useId, useState, type FormEvent } from 'react';
-import { Pencil, RotateCcw } from 'lucide-react';
+import { Pencil, Plus, RotateCcw } from 'lucide-react';
 import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { Button } from '../../../components/ui/button';
 import { FeatureDialog } from '../../../components/ui/FeatureDialog';
@@ -18,6 +18,7 @@ const scopeLabels: Record<StatusScope, string> = {
 export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) {
   const catalog = useWorkStatuses();
   const [draft, setDraft] = useState<StatusDefinition | null>(null);
+  const [creatingCustom, setCreatingCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -34,7 +35,24 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
     setNotice('');
     setLabelTouched(false);
     setLabelDirty(false);
+    setCreatingCustom(false);
     setDraft(item);
+  }
+
+  function createCustom() {
+    setError('');
+    setNotice('');
+    setLabelTouched(false);
+    setLabelDirty(false);
+    setCreatingCustom(true);
+    setDraft({
+      id: crypto.randomUUID(),
+      label: '',
+      color: null,
+      position: Math.min(999, (custom.length + 1) * 10 + 100),
+      scope: 'both',
+      retired: false,
+    });
   }
 
   function closeDraft() {
@@ -42,6 +60,7 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
     setError('');
     setLabelTouched(false);
     setLabelDirty(false);
+    setCreatingCustom(false);
     setDraft(null);
   }
 
@@ -72,8 +91,11 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
 
   async function persistDefinition(next: StatusDefinition, successNotice: string, fallbackError: string) {
     if (busy) return;
+    const normalizedNextLabel = next.label.trim().replace(/\s+/g, ' ').toLowerCase();
     if (!next.retired && [...builtIn, ...custom].some(item =>
-      item.id !== next.id && !item.retired && item.label.toLowerCase() === next.label.toLowerCase())) {
+      item.id !== next.id &&
+      !item.retired &&
+      item.label.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedNextLabel)) {
       return setError('That status name is already in use.');
     }
     setBusy(true);
@@ -81,6 +103,7 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
     try {
       await catalog.save(next);
       setDraft(null);
+      setCreatingCustom(false);
       setLabelTouched(false);
       setLabelDirty(false);
       setNotice(successNotice);
@@ -96,7 +119,11 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
     if (!draft || busy) return;
     setLabelTouched(true);
     if (rawNameIssue) return;
-    await persistDefinition({ ...draft, label: cleanedDraftLabel }, 'Status updated.', 'Could not save this status.');
+    await persistDefinition(
+      { ...draft, label: cleanedDraftLabel },
+      creatingCustom ? `Created custom status “${cleanedDraftLabel}”.` : 'Status updated.',
+      'Could not save this status.',
+    );
   }
 
   async function restoreDefault() {
@@ -123,7 +150,18 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
       || (savedBuiltIn ? savedBuiltIn.label !== defaultBuiltInLabel || Boolean(savedBuiltIn.color) : false)
     ),
   );
-  const dialogTitle = draft?.label ? `Edit “${draft.label}”` : 'Create custom status';
+  const savedExistingLabel = draft && !creatingCustom
+    ? [...builtIn, ...custom].find(item => item.id === draft.id)?.label ?? draft.label
+    : '';
+  const dialogTitle = creatingCustom
+    ? 'Create custom status'
+    : `Edit “${savedExistingLabel || draft?.label || 'status'}”`;
+
+  const addCustomButton = (
+    <Button type="button" disabled={!catalog.ready || busy} onClick={createCustom}>
+      <Plus size={15} aria-hidden="true" /> Add custom status
+    </Button>
+  );
 
   function table(items: StatusDefinition[]) {
     return (
@@ -170,16 +208,18 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
       {!embedded ? (
         <WorkspaceHeader
           title="Status Maintenance"
-          description="Customize the status labels and colors teams see on tasks, subtasks, and projects."
+          description="Customize the status labels and colors teams see on tasks, subtasks, and projects. All changes are audited."
+          actions={addCustomButton}
         />
       ) : (
         <div className="eflow-admin-subsection-header">
           <div>
             <h2>Work statuses</h2>
             <p className="eflow-admin-copy">
-              Customize status names and badge colors across tasks, subtasks, and projects. Review and completion workflows stay unchanged.
+              Customize status names and badge colors across tasks, subtasks, and projects. Review and completion workflows stay unchanged, and all edits are recorded in Account Audit.
             </p>
           </div>
+          {addCustomButton}
         </div>
       )}
       {catalog.error && <FeedbackState tone="error" title="Could not load statuses">{catalog.error}</FeedbackState>}
@@ -190,18 +230,45 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
       )}
       {notice && <FeedbackState tone="success" title="Saved">{notice}</FeedbackState>}
       {catalog.ready && (
-        <section className="eflow-admin-card space-y-4">
-          <div>
-            <h3>Core workflow statuses</h3>
-            <p className="eflow-admin-copy">Rename core statuses or customize their colors without changing approval steps.</p>
-          </div>
-          {table(builtIn)}
-        </section>
+        <>
+          <section className="eflow-admin-card space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3>Core workflow statuses</h3>
+                <p className="eflow-admin-copy">Rename core statuses or customize their colors without changing approval steps.</p>
+              </div>
+              <StatusPill label="Changes audited" tone="info" />
+            </div>
+            {table(builtIn)}
+          </section>
+
+          <section className="eflow-admin-card space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3>Custom progress labels ({custom.length})</h3>
+                <p className="eflow-admin-copy">
+                  Optional labels staff can pick while tasks or subtasks are in progress. Retired labels stay visible on existing work.
+                </p>
+              </div>
+            </div>
+            {custom.length > 0 ? (
+              table(custom)
+            ) : (
+              <div className="rounded-lg border border-dashed border-[var(--eflow-border)] px-4 py-6 text-center text-sm text-[var(--eflow-text-muted)]">
+                No custom progress labels yet. Use Add custom status above to create one.
+              </div>
+            )}
+          </section>
+        </>
       )}
       {draft && (
         <FeatureDialog
           title={dialogTitle}
-          description="Edit the status name and badge color, or restore a built-in status to its default settings."
+          description={
+            creatingCustom
+              ? 'Create an optional in-progress label for tasks or subtasks. Changes are recorded in Account Audit.'
+              : 'Edit the status name and badge color, or restore a built-in status to its default settings. Changes are recorded in Account Audit.'
+          }
           onClose={closeDraft}
           preventClose={busy}
           contentClassName="max-w-lg"
@@ -209,18 +276,18 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
           <form className="status-maintenance-dialog-form" noValidate onSubmit={save}>
             <div className="status-maintenance-dialog-header">
               <h2>{dialogTitle}</h2>
-              {draft.scope === 'builtin' && defaultBuiltInLabel && (
+              {draft.scope === 'builtin' && defaultBuiltInLabel ? (
                 <StatusPill label={`Built-in · ${defaultBuiltInLabel}`} tone="info" />
+              ) : (
+                <StatusPill label="Custom · In progress" tone="neutral" />
               )}
             </div>
             <div className="status-maintenance-fields">
               <div className="grid gap-1">
-                <label htmlFor={statusNameId}>
-                  <span>
-                    Status name
-                    <span className="text-[var(--eflow-negative-text)]" aria-hidden="true"> *</span>
-                  </span>
-                </label>
+                <div className="flex items-center gap-0.5">
+                  <label htmlFor={statusNameId}>Status name</label>
+                  <span className="text-[var(--eflow-negative-text)]" aria-hidden="true">*</span>
+                </div>
                 <BoundedTextInput
                   id={statusNameId}
                   maxLength={INPUT_LIMITS.CODE}
@@ -261,7 +328,7 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
                 </label>
               )}
             </div>
-            {draft.scope !== 'builtin' && (
+            {draft.scope !== 'builtin' && !creatingCustom && (
               <label className="status-maintenance-retire">
                 <input
                   type="checkbox"
@@ -308,9 +375,16 @@ export function StatusMaintenance({ embedded = false }: { embedded?: boolean }) 
                 <Button type="button" variant="outline" disabled={busy} onClick={closeDraft}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={busy || Boolean(rawNameIssue)}>
-                  {busy ? 'Saving…' : 'Save status'}
-                </Button>
+                <WorkspaceTooltip
+                  content={busy ? '' : rawNameIssue}
+                  disabled={busy || !rawNameIssue}
+                >
+                  <span className="inline-flex">
+                    <Button type="submit" disabled={busy || Boolean(rawNameIssue)}>
+                      {busy ? 'Saving…' : 'Save status'}
+                    </Button>
+                  </span>
+                </WorkspaceTooltip>
               </div>
             </div>
           </form>

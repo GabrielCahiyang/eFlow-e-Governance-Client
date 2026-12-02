@@ -52,8 +52,8 @@ import {
 import styles from "./Login.module.scss";
 
 const PUBLIC_BRANDING_STORAGE_KEY = "eflow.public_branding.v1";
-const DEFAULT_LOGIN_ORG = "LGU Ormoc City";
-const DEFAULT_LOGIN_SUBTITLE = "Use your official LGU account.";
+const DEFAULT_LOGIN_ORG = "LEDIPO";
+const DEFAULT_LOGIN_SUBTITLE = "Use your official LEDIPO account.";
 
 function readCachedLoginBranding(): { organization_name: string; organization_subtitle: string } {
   try {

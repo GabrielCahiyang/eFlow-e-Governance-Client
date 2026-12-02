@@ -1,8 +1,10 @@
 import { ActionBlockerGroup, type ActionBlockerItem } from '../../../components/ui/action-blockers';
 import { WorkspaceTooltip } from '../../../components/ui/workspace/WorkspaceTooltip';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
-import { AlertCircle, Plus, Wallet, Check, Trash2, Undo2 } from 'lucide-react';
+import { AlertCircle, Clock3, Plus, Wallet, Check, Trash2, Undo2 } from 'lucide-react';
+import { AuthContext } from '../../../contexts/authContextValue';
+import { isAdminRole } from '../../../shared/roles';
 import { BoundedTextarea } from '../../../components/ui/BoundedInput';
 import { FieldValidationTooltip } from '../../../components/ui/FieldValidationTooltip';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
@@ -13,6 +15,12 @@ import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { getPhilippineYear } from '../../../shared/calendarDates';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
 import { formatPeso, sumCentavos, toCentavos } from '../../../shared/currency';
+import type { WorkflowActiveEntityState } from '../../workflows/types';
+import {
+  advanceWorkflowToken,
+  fetchActiveEntityStates,
+  WORKFLOWS_CHANGED_EVENT,
+} from '../../workflows/services/workflowService';
 import { projectFlowCall, ProjectFlowError } from '../services/projectFlow';
 import { FlowError } from './FlowError';
 import { fundingEntryError, fundingErrorMessage, fundingHardError, fundingRowIssues } from '../fundingMessages';
@@ -134,6 +142,8 @@ export function ProjectFundingPanel({
   onUncertainChange?: (uncertain: boolean) => void;
   recoveryKey?: string;
 }) {
+  const auth = useContext(AuthContext);
+  const isAdmin = isAdminRole(auth?.userProfile?.role);
   const { toast } = useToast();
   const confirmation = useConfirmation();
   const [recovered] = useState(() => readFundingDraft(recoveryKey));
@@ -151,6 +161,66 @@ export function ProjectFundingPanel({
   const inFlight = useRef(false);
   const [decision, setDecision] = useState<FundingDecision>();
   const [decisionReason, setDecisionReason] = useState('');
+  const [fundingWfStates, setFundingWfStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const [cashWfStates, setCashWfStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
+  const fundingIdsKey = useMemo(
+    () => data.fundingRequests.map((item) => item.id).sort().join(','),
+    [data.fundingRequests],
+  );
+  const cashIdsKey = useMemo(
+    () =>
+      data.requests
+        .filter((item) =>
+          ['pending', 'pending_leader_review', 'pending_department_approval'].includes(
+            item.status,
+          ),
+        )
+        .map((item) => item.id)
+        .sort()
+        .join(','),
+    [data.requests],
+  );
+  useEffect(() => {
+    const fundingIds = fundingIdsKey ? fundingIdsKey.split(',') : [];
+    const cashIds = cashIdsKey ? cashIdsKey.split(',') : [];
+    if (!fundingIds.length && !cashIds.length) {
+      setFundingWfStates({});
+      setCashWfStates({});
+      return;
+    }
+    let active = true;
+    const loadWf = () => {
+      if (fundingIds.length) {
+        void fetchActiveEntityStates('project_funding', fundingIds)
+          .then((states) => {
+            if (active) setFundingWfStates(states);
+          })
+          .catch(() => {});
+      } else {
+        setFundingWfStates({});
+      }
+      if (cashIds.length) {
+        void fetchActiveEntityStates('petty_cash_request', cashIds)
+          .then((states) => {
+            if (active) setCashWfStates(states);
+          })
+          .catch(() => {});
+      } else {
+        setCashWfStates({});
+      }
+    };
+    loadWf();
+    if (typeof window === 'undefined') return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    };
+  }, [fundingIdsKey, cashIdsKey]);
 
   const total = sumCentavos(lines.map((line) => line.amount));
   const currentYear = getPhilippineYear();
@@ -374,6 +444,9 @@ export function ProjectFundingPanel({
         : data.fundingRequests.length
           ? 'warning'
           : 'attention';
+  const activePendingFundingStage =
+    data.fundingRequests[0]?.workflowStageLabel ||
+    (data.fundingRequests[0]?.id ? fundingWfStates[data.fundingRequests[0].id]?.nodeLabel : null);
   const statusLabel = data.project.funding_not_required
     ? 'Funding not required'
     : isClosed
@@ -382,11 +455,13 @@ export function ProjectFundingPanel({
         : 'Closed · Reconciled'
       : data.total > 0 || hasAnyBudgetHistory
         ? 'Funding certified'
-        : hasPendingAccounting
-          ? 'Awaiting Accounting certification'
-          : data.fundingRequests.length
-            ? 'Awaiting Head endorsement'
-            : 'Funding required · not yet certified';
+        : activePendingFundingStage
+          ? `Awaiting ${activePendingFundingStage}`
+          : hasPendingAccounting
+            ? 'Awaiting Accounting certification'
+            : data.fundingRequests.length
+              ? 'Awaiting Head endorsement'
+              : 'Funding required · not yet certified';
 
   const summaryItems: [string, number][] =
     showHistoricalColumns && closeout
@@ -779,18 +854,66 @@ export function ProjectFundingPanel({
           typeof request.totalAmount === 'number'
             ? request.totalAmount
             : sumCentavos(request.lines.map((item) => Number(item?.amount || 0)));
-        const canEndorse = request.canEndorse ?? (data.canAuthorize && !isAccountingStage);
-        const canCertify = request.canCertify === true;
-        const canCancel = request.canCancel === true;
+        const wf = fundingWfStates[request.id];
+        const tokenId = request.workflowTokenId || wf?.tokenId || null;
+        const stageLabel = request.workflowStageLabel || wf?.nodeLabel || null;
+        const roleLabel = request.workflowRoleLabel || wf?.targetRoleLabel || null;
+        const dueAt = request.workflowDueAt || wf?.dueAt || null;
+        const dueLabel = dueAt ? formatManilaDateTime(dueAt, '') : '';
+        const showQuorum = Boolean(
+          wf && wf.approvalPolicy === 'all_in_scope' && wf.approvalsRequired > 1,
+        );
+        const canActViaWorkflow = Boolean(
+          !isAdmin &&
+            tokenId &&
+            (request.canActWorkflow || wf?.canAct || request.canEndorse || request.canCertify),
+        );
+        const canEndorse = !isAdmin && (request.canEndorse ?? (data.canAuthorize && !isAccountingStage));
+        const canCertify = !isAdmin && request.canCertify === true;
+        const canCancel = !isAdmin && request.canCancel === true;
+        const canReturnViaWorkflow = Boolean(tokenId && wf?.canReturn);
+        const canRejectViaWorkflow = tokenId ? (wf ? wf.canReject : true) : true;
         const submittedAt = request.created_at ? formatManilaDateTime(request.created_at, '') : '';
+        const primaryWorkflowLabel =
+          canCertify && isAccountingStage
+            ? 'Certify & reserve funds'
+            : canEndorse && !isAccountingStage
+              ? 'Endorse for Accounting'
+              : 'Approve funding';
+        const primaryWorkflowRemark =
+          canCertify && isAccountingStage
+            ? 'Certified fund availability'
+            : canEndorse && !isAccountingStage
+              ? 'Endorsed for Accounting certification'
+              : `Approved at ${stageLabel || 'Project Funding'}`;
         return (
           <article key={request.id} className="pf-warning">
-            <strong>
-              {isAccountingStage
-                ? 'Head-endorsed · Awaiting Accounting Staff certification'
-                : 'Pending Office Head endorsement'}{' '}
-              · {formatPeso(requestTotal)}
-            </strong>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>
+                {stageLabel
+                  ? stageLabel
+                  : isAccountingStage
+                    ? 'Head-endorsed · Awaiting Accounting Staff certification'
+                    : 'Pending Office Head endorsement'}{' '}
+                · {formatPeso(requestTotal)}
+              </strong>
+              {roleLabel && (
+                <span className="inline-flex items-center rounded-[5px] border border-amber-300/70 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-neutral-800">
+                  {roleLabel}
+                </span>
+              )}
+              {showQuorum && wf && (
+                <span className="inline-flex items-center rounded-[5px] border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800">
+                  {wf.approvalsRecorded} of {wf.approvalsRequired} approved
+                </span>
+              )}
+              {dueLabel && (
+                <span className="inline-flex items-center gap-1 rounded-[5px] border border-amber-300/70 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                  <Clock3 size={11} aria-hidden="true" />
+                  Due {dueLabel}
+                </span>
+              )}
+            </div>
             <p>{request.reason}</p>
             {(request.actorName || submittedAt) && (
               <p className="text-xs opacity-80">
@@ -800,7 +923,7 @@ export function ProjectFundingPanel({
               </p>
             )}
             <div className="pf-actions">
-              {canEndorse && (
+              {canActViaWorkflow && tokenId ? (
                 <>
                   <button
                     type="button"
@@ -808,144 +931,224 @@ export function ProjectFundingPanel({
                     className="pf-primary"
                     onClick={() =>
                       confirmDecision({
-                        title: 'Endorse funding request for Accounting?',
-                        description: `Endorse ${formatPeso(requestTotal)} and forward it to independent Accounting Staff for fund-availability certification.`,
-                        label: 'Endorse for Accounting',
+                        title: stageLabel
+                          ? `Approve "${stageLabel}"?`
+                          : `${primaryWorkflowLabel}?`,
+                        description: `Approve ${formatPeso(requestTotal)} at ${stageLabel || 'current workflow stage'}${roleLabel ? ` (${roleLabel})` : ''}. Funds are reserved once all workflow approval steps pass.`,
+                        label: primaryWorkflowLabel,
                         decision: 'approve',
                         requireReason: false,
-                        action: () =>
-                          projectFlowCall('decide_project_funding', {
-                            p_request: request.id,
-                            p_approve: true,
-                            p_reason: 'Endorsed by Office Head for Accounting certification',
-                          }),
-                        success: 'Endorsed and forwarded to Accounting Staff for certification.',
+                        action: () => advanceWorkflowToken(tokenId, 'approve', primaryWorkflowRemark),
+                        success:
+                          canCertify && isAccountingStage
+                            ? 'Project funding certified and reserved.'
+                            : 'Project funding approval recorded.',
                       })
                     }
                   >
-                    Endorse for Accounting
+                    {primaryWorkflowLabel}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      confirmDecision({
-                        title: 'Decline funding request',
-                        description: request.reason,
-                        label: 'Decline funding request',
-                        decision: 'changes',
-                        requireReason: true,
-                        action: (r) =>
-                          projectFlowCall('decide_project_funding', {
-                            p_request: request.id,
-                            p_approve: false,
-                            p_reason: r,
-                          }),
-                        success: 'Funding request declined.',
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </>
-              )}
-              {canCertify && (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="pf-primary"
-                    onClick={() =>
-                      confirmDecision({
-                        title: 'Certify & reserve project funding?',
-                        description: `Certifying locks ${formatPeso(requestTotal)} from the Office Budget to this project and records a binding ledger entry.`,
-                        label: 'Certify & reserve funds',
-                        decision: 'approve',
-                        requireReason: false,
-                        action: () =>
-                          projectFlowCall('certify_project_funding', {
-                            p_request: request.id,
-                            p_approve: true,
-                            p_reason: 'Certified fund availability by Accounting Staff',
-                          }),
-                        success: 'Project funding certified and reserved.',
-                      })
-                    }
-                  >
-                    Certify & reserve funds
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      confirmDecision({
-                        title: 'Decline funding certification',
-                        description: request.reason,
-                        label: 'Decline certification',
-                        decision: 'changes',
-                        requireReason: true,
-                        action: (r) =>
-                          projectFlowCall('certify_project_funding', {
-                            p_request: request.id,
-                            p_approve: false,
-                            p_reason: r,
-                          }),
-                        success: 'Funding certification declined.',
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </>
-              )}
-              {!canEndorse && !canCertify && (() => {
-                const waitBlockers: ActionBlockerItem[] = isAccountingStage
-                  ? [
-                      {
-                        id: `${request.id}-acct`,
-                        category: 'accounting_approval',
-                        title: 'Waiting for Financial Officer (Accounting) certification',
-                        detail:
-                          'Office Head endorsement is complete. An independent Financial Officer (Accounting) must certify fund availability before funds are locked.',
-                        waitingOn: 'Financial Officer (Accounting)',
-                        statusLabel: 'Step 2/2 · Pending Financial Officer',
-                        amount: requestTotal,
-                      },
-                    ]
-                  : [
-                      {
-                        id: `${request.id}-head`,
-                        category: 'head_approval',
-                        title: 'Waiting for Office Head endorsement',
-                        detail:
-                          'Step 1 of 2: The Office Head must endorse this funding request first.',
-                        waitingOn: 'Office Head',
-                        statusLabel: 'Step 1/2 · Pending Head',
-                        amount: requestTotal,
-                      },
-                      {
-                        id: `${request.id}-acct`,
-                        category: 'accounting_approval',
-                        title: 'Waiting for Financial Officer (Accounting) certification',
-                        detail:
-                          'Step 2 of 2: Independent Financial Officer (Accounting) certification follows Office Head endorsement.',
-                        waitingOn: 'Financial Officer (Accounting)',
-                        statusLabel: 'Step 2/2 · Queued',
-                        amount: requestTotal,
-                      },
-                    ];
-                return (
-                  <ActionBlockerGroup
-                    actionLabel="Certify & reserve funds"
-                    blockers={waitBlockers}
-                    size="sm"
-                  >
-                    <button type="button" disabled>
-                      Certify &amp; reserve funds
+                  {canReturnViaWorkflow && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        confirmDecision({
+                          title: 'Return funding request for revision',
+                          description: request.reason,
+                          label: 'Return for revision',
+                          decision: 'changes',
+                          requireReason: true,
+                          action: (r) => advanceWorkflowToken(tokenId, 'return', r),
+                          success: 'Funding request returned for revision.',
+                        })
+                      }
+                    >
+                      Return
                     </button>
-                  </ActionBlockerGroup>
-                );
-              })()}
+                  )}
+                  {canRejectViaWorkflow && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        confirmDecision({
+                          title: isAccountingStage ? 'Decline funding certification' : 'Decline funding request',
+                          description: request.reason,
+                          label: isAccountingStage ? 'Decline certification' : 'Decline funding request',
+                          decision: 'reject',
+                          requireReason: true,
+                          action: (r) => advanceWorkflowToken(tokenId, 'reject', r),
+                          success: 'Funding request declined.',
+                        })
+                      }
+                    >
+                      Decline
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {!tokenId && canEndorse && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="pf-primary"
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Endorse funding request for Accounting?',
+                            description: `Endorse ${formatPeso(requestTotal)} and forward it to independent Accounting Staff for fund-availability certification.`,
+                            label: 'Endorse for Accounting',
+                            decision: 'approve',
+                            requireReason: false,
+                            action: () =>
+                              projectFlowCall('decide_project_funding', {
+                                p_request: request.id,
+                                p_approve: true,
+                                p_reason: 'Endorsed by Office Head for Accounting certification',
+                              }),
+                            success: 'Endorsed and forwarded to Accounting Staff for certification.',
+                          })
+                        }
+                      >
+                        Endorse for Accounting
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Decline funding request',
+                            description: request.reason,
+                            label: 'Decline funding request',
+                            decision: 'changes',
+                            requireReason: true,
+                            action: (r) =>
+                              projectFlowCall('decide_project_funding', {
+                                p_request: request.id,
+                                p_approve: false,
+                                p_reason: r,
+                              }),
+                            success: 'Funding request declined.',
+                          })
+                        }
+                      >
+                        Decline
+                      </button>
+                    </>
+                  )}
+                  {!tokenId && canCertify && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="pf-primary"
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Certify & reserve project funding?',
+                            description: `Certifying locks ${formatPeso(requestTotal)} from the Office Budget to this project and records a binding ledger entry.`,
+                            label: 'Certify & reserve funds',
+                            decision: 'approve',
+                            requireReason: false,
+                            action: () =>
+                              projectFlowCall('certify_project_funding', {
+                                p_request: request.id,
+                                p_approve: true,
+                                p_reason: 'Certified fund availability by Accounting Staff',
+                              }),
+                            success: 'Project funding certified and reserved.',
+                          })
+                        }
+                      >
+                        Certify & reserve funds
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Decline funding certification',
+                            description: request.reason,
+                            label: 'Decline certification',
+                            decision: 'changes',
+                            requireReason: true,
+                            action: (r) =>
+                              projectFlowCall('certify_project_funding', {
+                                p_request: request.id,
+                                p_approve: false,
+                                p_reason: r,
+                              }),
+                            success: 'Funding certification declined.',
+                          })
+                        }
+                      >
+                        Decline
+                      </button>
+                    </>
+                  )}
+                  {!canEndorse && !canCertify && (() => {
+                    const waitBlockers: ActionBlockerItem[] = stageLabel
+                      ? [
+                          {
+                            id: `${request.id}-wf`,
+                            category: isAccountingStage ? 'accounting_approval' : 'head_approval',
+                            title: `Waiting on ${stageLabel}`,
+                            detail: `Active workflow stage: ${stageLabel}${roleLabel ? ` (${roleLabel})` : ''}. Independent approver and separation-of-duties rules apply.`,
+                            waitingOn: roleLabel || 'Assigned approver',
+                            statusLabel: stageLabel,
+                            amount: requestTotal,
+                          },
+                        ]
+                      : isAccountingStage
+                        ? [
+                            {
+                              id: `${request.id}-acct`,
+                              category: 'accounting_approval',
+                              title: 'Waiting for Financial Officer (Accounting) certification',
+                              detail:
+                                'Office Head endorsement is complete. An independent Financial Officer (Accounting) must certify fund availability before funds are locked.',
+                              waitingOn: 'Financial Officer (Accounting)',
+                              statusLabel: 'Step 2/2 · Pending Financial Officer',
+                              amount: requestTotal,
+                            },
+                          ]
+                        : [
+                            {
+                              id: `${request.id}-head`,
+                              category: 'head_approval',
+                              title: 'Waiting for Office Head endorsement',
+                              detail:
+                                'Step 1 of 2: The Office Head must endorse this funding request first.',
+                              waitingOn: 'Office Head',
+                              statusLabel: 'Step 1/2 · Pending Head',
+                              amount: requestTotal,
+                            },
+                            {
+                              id: `${request.id}-acct`,
+                              category: 'accounting_approval',
+                              title: 'Waiting for Financial Officer (Accounting) certification',
+                              detail:
+                                'Step 2 of 2: Independent Financial Officer (Accounting) certification follows Office Head endorsement.',
+                              waitingOn: 'Financial Officer (Accounting)',
+                              statusLabel: 'Step 2/2 · Queued',
+                              amount: requestTotal,
+                            },
+                          ];
+                    return (
+                      <ActionBlockerGroup
+                        actionLabel={stageLabel ? `Waiting on ${stageLabel}` : 'Certify & reserve funds'}
+                        blockers={waitBlockers}
+                        size="sm"
+                      >
+                        <button type="button" disabled>
+                          {stageLabel ? `Waiting on ${stageLabel}` : 'Certify & reserve funds'}
+                        </button>
+                      </ActionBlockerGroup>
+                    );
+                  })()}
+                </>
+              )}
               {canCancel && (
                 <button
                   type="button"
@@ -1084,69 +1287,133 @@ export function ProjectFundingPanel({
       {!wizard && data.requests.length > 0 && (
         <section>
           <h3>Project cash requests</h3>
-          {data.requests.map((request) => (
-            <article key={request.id} className="border-b py-3">
-              <strong>
-                {request.purpose} · {formatPeso(request.amount)}
-              </strong>
-              <p>
-                {request.requester} · {request.status.replace(/_/g, ' ')}
-              </p>
-              {request.canReview && (
-                <div className="pf-actions">
-                  <button
-                    className="pf-primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void confirmation
-                        .confirm({
-                          title: 'Approve cash request?',
-                          description: `Approve ${request.purpose} (${formatPeso(request.amount)}) for Accounting release.`,
-                          actionLabel: 'Approve cash request',
-                          tone: 'approve',
-                        })
-                        .then((accepted) => {
-                          if (!accepted) return;
-                          void run(
-                            () =>
-                              projectFlowCall('decide_petty_cash_request', {
-                                p_request_id: request.id,
-                                p_approve: true,
-                                p_reason: 'Reviewed by project reviewer',
-                              }),
-                            'Cash request approved for Accounting release.',
-                            `approve:${request.id}`,
-                          );
-                        })
-                    }
-                  >
-                    {busy && busyAction === `approve:${request.id}` ? 'Working…' : 'Approve cash request'}
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      confirmDecision({
-                        title: 'Decline cash request',
-                        description: request.purpose,
-                        label: 'Decline cash request',
-                        decision: 'changes',
-                        requireReason: true,
-                        action: (r) =>
-                          projectFlowCall('decide_petty_cash_request', {
-                            p_request_id: request.id,
-                            p_approve: false,
-                            p_reason: r,
-                          }),
-                        success: 'Cash request declined.',
-                      })
-                    }
-                  >
-                    Decline request
-                  </button>
+          {data.requests.map((request) => {
+            const wf = cashWfStates[request.id];
+            const tokenId = request.workflowTokenId || wf?.tokenId || null;
+            const stageLabel = request.workflowStageLabel || wf?.nodeLabel || null;
+            const roleLabel = request.workflowRoleLabel || wf?.targetRoleLabel || null;
+            const dueAt = request.workflowDueAt || wf?.dueAt || null;
+            const dueLabel = dueAt ? formatManilaDateTime(dueAt, '') : '';
+            const showQuorum = Boolean(
+              wf && wf.approvalPolicy === 'all_in_scope' && wf.approvalsRequired > 1,
+            );
+            const canAct = !isAdmin && Boolean(
+              request.canReview || request.canActWorkflow || (tokenId && wf?.canAct),
+            );
+            const canReturn = Boolean(tokenId && wf?.canReturn);
+            const canReject = tokenId ? (wf ? wf.canReject : true) : true;
+            return (
+              <article key={request.id} className="border-b py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong>
+                    {request.purpose} · {formatPeso(request.amount)}
+                  </strong>
+                  {stageLabel && (
+                    <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      {stageLabel}
+                    </span>
+                  )}
+                  {roleLabel && (
+                    <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                      {roleLabel}
+                    </span>
+                  )}
+                  {showQuorum && wf && (
+                    <span className="inline-flex items-center rounded-[5px] border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800">
+                      {wf.approvalsRecorded} of {wf.approvalsRequired} approved
+                    </span>
+                  )}
+                  {dueLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-[5px] border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      <Clock3 size={11} aria-hidden="true" />
+                      Due {dueLabel}
+                    </span>
+                  )}
                 </div>
-              )}
-            </article>
-          ))}
+                <p>
+                  {request.requester} · {stageLabel ? stageLabel : request.status.replace(/_/g, ' ')}
+                  {!canAct && stageLabel && roleLabel ? ` · Waiting on: ${stageLabel} (${roleLabel})` : ''}
+                </p>
+                {canAct && (
+                  <div className="pf-actions">
+                    <button
+                      className="pf-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void confirmation
+                          .confirm({
+                            title: stageLabel ? `Approve "${stageLabel}"?` : 'Approve cash request?',
+                            description: `Approve ${request.purpose} (${formatPeso(request.amount)})${stageLabel ? ` at ${stageLabel}` : ''}.`,
+                            actionLabel: 'Approve cash request',
+                            tone: 'approve',
+                          })
+                          .then((accepted) => {
+                            if (!accepted) return;
+                            void run(
+                              () =>
+                                tokenId
+                                  ? advanceWorkflowToken(tokenId, 'approve', 'Approved')
+                                  : projectFlowCall('decide_petty_cash_request', {
+                                      p_request_id: request.id,
+                                      p_approve: true,
+                                      p_reason: 'Reviewed by project reviewer',
+                                    }),
+                              'Cash request approval recorded.',
+                              `approve:${request.id}`,
+                            );
+                          })
+                      }
+                    >
+                      {busy && busyAction === `approve:${request.id}` ? 'Working…' : 'Approve cash request'}
+                    </button>
+                    {canReturn && tokenId && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Return cash request for correction',
+                            description: request.purpose,
+                            label: 'Return request',
+                            decision: 'changes',
+                            requireReason: true,
+                            action: (r) => advanceWorkflowToken(tokenId, 'return', r),
+                            success: 'Cash request returned for correction.',
+                          })
+                        }
+                      >
+                        Return request
+                      </button>
+                    )}
+                    {canReject && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          confirmDecision({
+                            title: 'Decline cash request',
+                            description: request.purpose,
+                            label: 'Decline cash request',
+                            decision: tokenId ? 'reject' : 'changes',
+                            requireReason: true,
+                            action: (r) =>
+                              tokenId
+                                ? advanceWorkflowToken(tokenId, 'reject', r)
+                                : projectFlowCall('decide_petty_cash_request', {
+                                    p_request_id: request.id,
+                                    p_approve: false,
+                                    p_reason: r,
+                                  }),
+                            success: 'Cash request declined.',
+                          })
+                        }
+                      >
+                        Decline request
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </section>
       )}
 

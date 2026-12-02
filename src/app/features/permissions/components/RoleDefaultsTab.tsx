@@ -361,7 +361,7 @@ export function RoleDefaultsTab() {
         <div>
           <h3 className="text-[16px] font-semibold text-neutral-900">Role defaults</h3>
           <p className="text-[13px] text-neutral-500">
-            Configure module access levels or individual permissions. Required pages are linked automatically.
+            Configure module access levels or individual permissions for any non-Admin role. Required pages are linked automatically.
           </p>
         </div>
 

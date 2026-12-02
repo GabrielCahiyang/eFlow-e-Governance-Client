@@ -9,6 +9,7 @@ import {
   WORKFLOW_ENTITY_TYPE_OPTIONS,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
+  isMonetaryWorkflowEntityType,
   isProjectSubRoleKey,
   type GraphValidationIssue,
   type GraphValidationResult,
@@ -17,23 +18,40 @@ import {
   type WorkflowEdgeType,
   type WorkflowLayoutDirection,
   type WorkflowNodeRecord,
+  type WorkflowProjectSubRoleKey,
   type WorkflowStaffMember,
 } from "../types";
 import {
   WORKFLOW_SLA_MAX_HOURS,
   WORKFLOW_SLA_MIN_HOURS,
   autoLayoutWorkflowNodes,
+  extractMonetarySignature,
+  formatConditionBranchLabel,
   formatSlaCompact,
   getValidReturnTargets,
   resolveStaffForNode,
+  serializeMonetarySignature,
   simulateWorkflowRoute,
   validateWorkflowGraph,
+  type MonetaryGatewaySignatureEntry,
 } from "./graphValidator";
 import { analyzeWorkflowHealth, type WorkflowHealthReport } from "./workflowFlowAdvisor";
+
+export { extractMonetarySignature, serializeMonetarySignature, type MonetaryGatewaySignatureEntry };
 
 export const WORKFLOW_AI_PROMPT_MAX_LENGTH = 1000;
 export const WORKFLOW_AI_MAX_APPROVAL_STAGES_PER_PATH = 6;
 export const WORKFLOW_AI_MAX_GATEWAYS = 3;
+
+export interface WorkflowAiBudgetMonetaryLock {
+  locked: boolean;
+  fiscalYear?: number;
+  officePettyCashCap?: number;
+  perReceiptLimit?: number;
+  lockedOfficeNames?: string[];
+  baselineNodes?: readonly WorkflowNodeRecord[];
+  baselineEdges?: readonly WorkflowEdgeRecord[];
+}
 
 export type AiWorkflowClarificationCode =
   | "out_of_scope"
@@ -47,6 +65,8 @@ export type AiWorkflowClarificationCode =
   | "disallowed_rejection"
   | "missing_threshold"
   | "invalid_numeric_rule"
+  | "exceeds_petty_cash_cap"
+  | "budget_monetary_lock"
   | "ambiguous_threshold_boundary"
   | "shadowed_gateway_branch"
   | "duplicate_consecutive_role"
@@ -176,15 +196,11 @@ export interface WorkflowAiCompileOptions {
   latestUserPrompt?: string;
   conversationText?: string;
   allowInvertedHierarchy?: boolean;
+  budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock;
 }
 
 const CANONICAL_OPERATIONAL_KEYS = new Set(["head", "accounting_staff", "member"]);
 const FORBIDDEN_ROLE_KEYS = new Set(["admin", "super_admin"]);
-const FINANCIAL_ENTITIES = new Set([
-  "petty_cash_request",
-  "office_petty_cash",
-  "project_funding",
-]);
 
 const DEFAULT_STAGE_LABELS_BY_ENTITY: Record<
   string,
@@ -277,7 +293,11 @@ const EXTERNAL_NON_EFLOW_ROLE_TERMS: ReadonlyArray<{
   { term: "client", pattern: /\bclients?\b/i, suggestions: ["member"] },
 ];
 
-const SUBROLE_PHRASES: ReadonlyArray<{ key: string; label: string; pattern: RegExp }> = [
+const SUBROLE_PHRASES: ReadonlyArray<{
+  key: WorkflowProjectSubRoleKey;
+  label: string;
+  pattern: RegExp;
+}> = [
   { key: "nearest_lead", label: "Nearest Work Lead", pattern: /\bnearest(?:\s+work)?\s+lead\b/i },
   { key: "subtask_lead", label: "Subtask Lead", pattern: /\bsub[-\s]?task\s+lead\b/i },
   { key: "task_lead", label: "Task Lead", pattern: /\btask\s+lead\b/i },
@@ -542,6 +562,7 @@ export function precheckWorkflowAiPrompt(input: {
   validRoles: readonly AiWorkflowRoleOption[];
   hasConversationHistory?: boolean;
   conversationText?: string;
+  budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock;
 }): AiWorkflowClarification[] {
   const clarifications: AiWorkflowClarification[] = [];
   const trimmed = input.prompt.trim();
@@ -618,7 +639,6 @@ export function precheckWorkflowAiPrompt(input: {
 
   // Strip negated / replaced references before role/capability scanning
   const activeText = stripNegatedAndReplacedPhrases(trimmed);
-  const normActive = normalizeText(activeText);
 
   // Build exact valid phrase registry (including custom roles!) so valid roles are never false-flagged
   const validExactTerms = new Set<string>();
@@ -798,12 +818,17 @@ export function precheckWorkflowAiPrompt(input: {
     });
   }
 
-  // Gate 5 (pre-flight): Monetary bounds, missing threshold, & exact boundary holes
+  // Gate 5 (pre-flight): Monetary bounds, live Office Petty Cash cap, missing threshold, & exact boundary holes
   if (caps.allowAmountCheck) {
     const promptAmounts = extractMentionedMonetaryAmounts(activeText);
     const historyAmounts = input.conversationText
       ? extractMentionedMonetaryAmounts(input.conversationText)
       : [];
+    const officePettyCashCap =
+      input.budgetMonetaryLock?.officePettyCashCap &&
+      input.budgetMonetaryLock.officePettyCashCap > 0
+        ? input.budgetMonetaryLock.officePettyCashCap
+        : 30000;
 
     for (const amt of promptAmounts) {
       if (amt <= 0) {
@@ -816,6 +841,14 @@ export function precheckWorkflowAiPrompt(input: {
           code: "invalid_numeric_rule",
           message: `Can't proceed — ${formatPeso(amt)} exceeds the maximum allowed threshold (${formatPeso(INPUT_LIMITS.MONEY_MAX_LINE)}).`,
         });
+      } else if (
+        input.entityType === "office_petty_cash" &&
+        toCentavos(amt) > toCentavos(officePettyCashCap)
+      ) {
+        clarifications.push({
+          code: "exceeds_petty_cash_cap",
+          message: `Can't proceed — ${formatPeso(amt)} exceeds the Office Petty Cash Revolving Fund Cap (${formatPeso(officePettyCashCap)}) configured in Office Budget.`,
+        });
       }
     }
 
@@ -824,13 +857,20 @@ export function precheckWorkflowAiPrompt(input: {
         activeText,
       );
     if (vagueMagnitude && promptAmounts.length === 0 && historyAmounts.length === 0) {
+      const sampleHigh =
+        input.entityType === "office_petty_cash"
+          ? Math.min(10000, officePettyCashCap)
+          : 10000;
+      const sampleLow =
+        input.entityType === "office_petty_cash"
+          ? Math.min(5000, officePettyCashCap)
+          : 5000;
       clarifications.push({
         code: "missing_threshold",
-        message:
-          "Can't proceed — you mentioned splitting by amount size without giving an exact peso threshold. Specify the exact ₱ amount (for example, ₱10,000 or ₱50,000) so I don't guess.",
+        message: `Can't proceed — you mentioned splitting by amount size without giving an exact peso threshold. Specify the exact ₱ amount (for example, ${formatPeso(sampleLow)} or ${formatPeso(sampleHigh)}) so I don't guess.`,
         quickReplies: [
-          "Use ₱50,000 and above for the higher tier",
-          "Use ₱10,000 and above for the higher tier",
+          `Use ${formatPeso(sampleHigh)} and above for the higher tier`,
+          `Use ${formatPeso(sampleLow)} and above for the higher tier`,
         ],
       });
     }
@@ -934,11 +974,7 @@ function getRoleHierarchyRank(roleKey: string): number | null {
 }
 
 function formatGatewayBranchLabel(op: "gte" | "gt" | "lte" | "lt", amount: number): string {
-  const peso = formatPeso(amount);
-  if (op === "gte") return `At least ${peso}`;
-  if (op === "gt") return `Over ${peso}`;
-  if (op === "lt") return `Under ${peso}`;
-  return `Up to ${peso}`;
+  return formatConditionBranchLabel(op, amount);
 }
 
 function clampLabel(raw: string | undefined, fallback: string, maxLen = 78): string {
@@ -1049,9 +1085,10 @@ export function computeWorkflowDiff(
 }
 
 /**
- * Full 12-Gate Deterministic Compiler & Verifier.
+ * Full 13-Gate Deterministic Compiler & Verifier.
  * Converts an AI-produced declarative spec into validated, auto-laid-out ReactFlow nodes & edges,
- * runs boundary simulations, checks live staffing & SoD deadlocks, and computes Health + Diff.
+ * enforces Rule 6 Office Budget Monetary Lock (Gate 13), runs boundary simulations,
+ * checks live staffing & SoD deadlocks, and computes Health + Diff.
  */
 export function compileAndVerifyAiWorkflow(
   raw: AiWorkflowRawResponse,
@@ -1078,6 +1115,7 @@ export function compileAndVerifyAiWorkflow(
       validRoles,
       hasConversationHistory: Boolean(options.conversationText),
       conversationText: options.conversationText,
+      budgetMonetaryLock: options.budgetMonetaryLock,
     });
     if (promptBlockers.length > 0) {
       return {
@@ -1222,6 +1260,12 @@ export function compileAndVerifyAiWorkflow(
     }
   }
 
+  const officePettyCashCap =
+    options.budgetMonetaryLock?.officePettyCashCap &&
+    options.budgetMonetaryLock.officePettyCashCap > 0
+      ? options.budgetMonetaryLock.officePettyCashCap
+      : 30000;
+
   for (const gw of gatewaySpecNodes) {
     if (!caps.allowAmountCheck) {
       blockers.push({
@@ -1236,6 +1280,14 @@ export function compileAndVerifyAiWorkflow(
       blockers.push({
         code: "invalid_numeric_rule",
         message: `Can't proceed — Amount Check "${gw.label}" must use a peso threshold between ₱0.01 and ${formatPeso(INPUT_LIMITS.MONEY_MAX_LINE)}.`,
+      });
+    } else if (
+      options.entityType === "office_petty_cash" &&
+      toCentavos(amt) > toCentavos(officePettyCashCap)
+    ) {
+      blockers.push({
+        code: "exceeds_petty_cash_cap",
+        message: `Can't proceed — Amount Check "${gw.label}" (${formatPeso(amt)}) exceeds the Office Petty Cash Revolving Fund Cap (${formatPeso(officePettyCashCap)}) configured in Office Budget.`,
       });
     }
     if (!["gte", "gt", "lte", "lt"].includes(gw.op)) {
@@ -1331,6 +1383,36 @@ export function compileAndVerifyAiWorkflow(
     return key;
   };
 
+  // Track baseline condition_gateway nodeKeys so preserving an unchanged threshold keeps exact Postgres signature parity
+  const baselineNodesForKeyMatch =
+    options.budgetMonetaryLock?.baselineNodes ?? options.currentNodes;
+  const unclaimedBaselineGateways = baselineNodesForKeyMatch.filter(
+    (n) => n.nodeType === "condition_gateway",
+  );
+  const claimedBaselineGwIds = new Set<string>();
+
+  const claimMatchingGatewayNodeKey = (op: string, amount: number): string => {
+    const targetCents = toCentavos(amount);
+    const match = unclaimedBaselineGateways.find((bg) => {
+      if (claimedBaselineGwIds.has(bg.id)) return false;
+      const bgField = String(bg.configJson?.field ?? "").trim() || "amount";
+      const bgOp = String(bg.configJson?.op ?? "").trim() || "gte";
+      const bgVal = Number(bg.configJson?.value);
+      return (
+        bgField === "amount" &&
+        bgOp === op &&
+        Number.isFinite(bgVal) &&
+        toCentavos(bgVal) === targetCents
+      );
+    });
+    if (match && match.nodeKey && !usedNodeKeys.has(match.nodeKey)) {
+      claimedBaselineGwIds.add(match.id);
+      usedNodeKeys.add(match.nodeKey);
+      return match.nodeKey;
+    }
+    return nextUniqueKey("amount_check");
+  };
+
   for (const rawNode of specNodes) {
     const id = crypto.randomUUID();
     const ref = String(rawNode.ref || "").trim();
@@ -1394,7 +1476,7 @@ export function compileAndVerifyAiWorkflow(
       nodes.push({
         id,
         versionId: options.versionId,
-        nodeKey: nextUniqueKey(`amount_check`),
+        nodeKey: claimMatchingGatewayNodeKey(op, amount),
         nodeType: "condition_gateway",
         label: clampLabel(rawNode.label, `Check ${formatPeso(amount)}`),
         targetRoleKey: null,
@@ -1666,6 +1748,38 @@ export function compileAndVerifyAiWorkflow(
     };
   }
 
+  // Gate 13: Rule 6 Office Budget Monetary Lock Guard
+  // When an active FY Office Budget is locked, AI CANNOT add, remove, or modify any ₱ condition_gateway
+  // thresholds or operators — while non-monetary edits (approver roles, stages, SLAs) remain allowed!
+  if (
+    isMonetaryWorkflowEntityType(options.entityType) &&
+    options.budgetMonetaryLock?.locked === true
+  ) {
+    const baselineNodes = options.budgetMonetaryLock.baselineNodes ?? options.currentNodes;
+    const baselineEdges = options.budgetMonetaryLock.baselineEdges ?? options.currentEdges;
+    const baselineSig = serializeMonetarySignature(baselineNodes, baselineEdges);
+    const draftSig = serializeMonetarySignature(nodes, finalEdges);
+    if (draftSig !== baselineSig) {
+      const fy = options.budgetMonetaryLock.fiscalYear ?? new Date().getFullYear();
+      const lockMsg = `FY ${fy} Office Budget is locked — AI cannot add, remove, or modify ₱ amount thresholds. You can still ask AI to change approver roles, stages, or SLAs.`;
+      return {
+        status: "needs_clarification",
+        mode,
+        assistantMessage: lockMsg,
+        clarifications: [
+          {
+            code: "budget_monetary_lock",
+            message: lockMsg,
+            quickReplies: [
+              "Keep existing ₱ thresholds and update only the approver roles or SLAs",
+            ],
+          },
+        ],
+        validRoles,
+      };
+    }
+  }
+
   // Gate 10: Auto-Layout & Hard validateWorkflowGraph (MUST have 0 blocking errors!)
   const laidOutNodes = autoLayoutWorkflowNodes(nodes, finalEdges, options.direction);
   const validation = validateWorkflowGraph(
@@ -1675,6 +1789,18 @@ export function compileAndVerifyAiWorkflow(
     roleLabels,
     [],
     options.entityType,
+    {
+      budgetMonetaryLock: options.budgetMonetaryLock
+        ? {
+            locked: options.budgetMonetaryLock.locked,
+            fiscalYear: options.budgetMonetaryLock.fiscalYear,
+            officePettyCashCap,
+            baselineNodes: options.budgetMonetaryLock.baselineNodes ?? options.currentNodes,
+            baselineEdges: options.budgetMonetaryLock.baselineEdges ?? options.currentEdges,
+          }
+        : undefined,
+      officePettyCashCap,
+    },
   );
 
   if (!validation.valid || validation.errors.length > 0) {
@@ -1832,17 +1958,14 @@ export function compileAndVerifyAiWorkflow(
     }
   }
 
-  // Gate 3C: Financial SoD Advisory on petty cash flows without Accounting Staff
-  if (
-    FINANCIAL_ENTITIES.has(options.entityType) &&
-    options.entityType !== "project_funding" &&
-    !hasAccountingStep
-  ) {
+  // Gate 3C: Financial SoD Advisory on Task Cash Requests without Accounting Staff
+  // (Office Petty Cash intentionally defaults to 1-stage Office Head Approval -> Accounting physical release.)
+  if (options.entityType === "petty_cash_request" && !hasAccountingStep) {
     advisories.push({
       severity: "warning",
       title: "Financial flow has no Accounting Staff check",
-      detail: `${entityLabel} handles office/project funds. Adding an independent Accounting Staff verification stage strengthens maker-checker audit controls.`,
-      quickReply: "Add Accounting Staff verification before Office Head",
+      detail: `${entityLabel} handles task cash funds. Adding an independent Accounting Staff verification stage strengthens maker-checker audit controls.`,
+      quickReply: "Add Accounting Staff verification before Final Approval",
     });
   }
 
@@ -1942,7 +2065,7 @@ export function summarizeGraphForAi(
         };
       }
       if (n.nodeType === "terminal_approved") {
-        base.actionHook = n.actionHook;
+        base.actionHook = n.actionHook ?? undefined;
       }
       return base;
     }),
@@ -1955,22 +2078,61 @@ export function summarizeGraphForAi(
   };
 }
 
-/** Entity-tailored concrete starter prompts (never uses fake roles!). */
-export function getEntityStarterPrompts(entityType: string): string[] {
+/** Entity-tailored concrete starter prompts matching corrected LEDIPO defaults & Rule 6 lock state. */
+export function getEntityStarterPrompts(
+  entityType: string,
+  options?: { budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock },
+): string[] {
+  const locked = Boolean(
+    isMonetaryWorkflowEntityType(entityType) && options?.budgetMonetaryLock?.locked,
+  );
+  const cap =
+    options?.budgetMonetaryLock?.officePettyCashCap &&
+    options.budgetMonetaryLock.officePettyCashCap > 0
+      ? options.budgetMonetaryLock.officePettyCashCap
+      : 30000;
+  const perReceipt =
+    options?.budgetMonetaryLock?.perReceiptLimit &&
+    options.budgetMonetaryLock.perReceiptLimit > 0
+      ? options.budgetMonetaryLock.perReceiptLimit
+      : 5000;
+  const safeOfficeSplit = Math.min(perReceipt, cap);
+
   switch (entityType) {
     case "petty_cash_request":
+      if (locked) {
+        return [
+          "Route Task Cash Requests directly to Accounting Staff (24h) with Send back and Reject (keep existing ₱ thresholds unchanged).",
+          "Route Task Cash Requests to Nearest Work Lead (24h) then Accounting Staff (24h), preserving current ₱ thresholds.",
+          "Update Accounting Staff SLA to 12 hours while keeping existing ₱ thresholds unchanged.",
+        ];
+      }
       return [
-        "For ₱50,000 and above, route to Accounting Staff (24h) then Office Head (24h). Under ₱50,000, go straight to Accounting Staff. Include Send back and Reject.",
-        "Route all cash advances to Project Lead (24h), then Accounting Staff (24h), then Office Head (48h) with Send back and Reject.",
-        "Add a ₱10,000 threshold: below ₱10,000 go to Accounting Staff only; ₱10,000 and above require Accounting Staff then Office Head.",
+        "Route Task Cash Requests directly to Accounting Staff (24h) for verification, with Send back and Reject.",
+        "Route Task Cash Requests to Nearest Work Lead (24h) then Accounting Staff (24h) with Send back and Reject.",
+        `Add a ${formatPeso(Math.max(perReceipt, 10000))} threshold: ${formatPeso(Math.max(perReceipt, 10000))} and above require Accounting Staff (24h) then Office Head (24h); under ${formatPeso(Math.max(perReceipt, 10000))} go straight to Accounting Staff.`,
       ];
     case "office_petty_cash":
+      if (locked) {
+        return [
+          "Keep 1-stage Office Head Approval (24h) before Accounting physical release, preserving existing ₱ thresholds.",
+          "Update Office Head Approval SLA to 12 hours while keeping existing ₱ thresholds unchanged.",
+          "Route Office Petty Cash to Office Head (24h) with Send back and Reject without changing ₱ rules.",
+        ];
+      }
       return [
-        "For ₱25,000 and above, require Accounting Staff (24h) then Office Head (24h). Below ₱25,000, route to Accounting Staff only with Send back and Reject.",
-        "Route all office petty cash requests to Accounting Staff (24h) then Office Head (24h), with Send back and Reject.",
-        "Keep Accounting Staff (12h) as the single certifier and include Send back and Reject.",
+        "Keep 1-stage Office Head Approval (24h) before Accounting physical release, with Send back and Reject.",
+        `For ${formatPeso(safeOfficeSplit)} and above (within the ${formatPeso(cap)} revolving cap), require Accounting Staff (24h) then Office Head (24h); under ${formatPeso(safeOfficeSplit)} route to Office Head only.`,
+        "Route Office Petty Cash to Accounting Staff (24h) then Office Head (24h), with Send back and Reject.",
       ];
     case "project_funding":
+      if (locked) {
+        return [
+          "Route project funding to Accounting Staff (24h) for fund certification, then Office Head (24h) for final approval, preserving existing ₱ thresholds.",
+          "Update Office Head SLA to 48 hours and keep Accounting Staff certification first (no ₱ threshold changes).",
+          "Add Project Lead pre-review (24h) before Accounting Staff and Office Head without changing ₱ rules.",
+        ];
+      }
       return [
         "Route project funding to Accounting Staff (24h) for fund certification, then Office Head (24h) for final approval, with Send back and Reject.",
         "For ₱100,000 and above, require Project Lead then Accounting Staff then Office Head. Below ₱100,000, route to Accounting Staff then Office Head.",
@@ -2003,7 +2165,7 @@ export function getEntityStarterPrompts(entityType: string): string[] {
     default:
       return [
         "Route requests to Accounting Staff (24h) then Office Head (24h) with Send back and Reject.",
-        "For ₱50,000 and above, require Accounting Staff then Office Head. Under ₱50,000, go straight to Accounting Staff.",
+        "For ₱10,000 and above, require Accounting Staff then Office Head. Under ₱10,000, go straight to Accounting Staff.",
         "Add a 24-hour SLA to all approval stages.",
       ];
   }
@@ -2016,6 +2178,7 @@ export function buildWorkflowAiSystemPrompt(input: {
   validRoles: readonly AiWorkflowRoleOption[];
   currentGraphSummary: ReturnType<typeof summarizeGraphForAi>;
   repairErrors?: readonly GraphValidationIssue[];
+  budgetMonetaryLock?: WorkflowAiBudgetMonetaryLock;
 }): string {
   const caps = getWorkflowEntityCapabilities(input.entityType);
   const stageDefaults = getDefaultStageLabels(input.entityType);
@@ -2039,6 +2202,40 @@ export function buildWorkflowAiSystemPrompt(input: {
       ? `\n\nPREVIOUS SPEC FAILED GRAPH VALIDATION. FIX THESE EXACT ERRORS:\n${input.repairErrors.map((e) => `- [${e.code}] ${e.message}`).join("\n")}\n`
       : "";
 
+  const isMonetary = isMonetaryWorkflowEntityType(input.entityType);
+  const monetaryLocked = Boolean(isMonetary && input.budgetMonetaryLock?.locked);
+  const fy = input.budgetMonetaryLock?.fiscalYear ?? new Date().getFullYear();
+  const officeCap =
+    input.budgetMonetaryLock?.officePettyCashCap &&
+    input.budgetMonetaryLock.officePettyCashCap > 0
+      ? input.budgetMonetaryLock.officePettyCashCap
+      : 30000;
+  const monetaryPolicyLines: string[] = [];
+  if (monetaryLocked) {
+    monetaryPolicyLines.push(
+      `- RULE 6 MONETARY LOCK (ACTIVE FOR FY ${fy}): The Office Budget is LOCKED. You MUST NOT add, remove, or modify any condition_gateway operator or ₱ amount threshold! Preserve any existing condition_gateway rules from CURRENT CANVAS GRAPH verbatim (or keep 0 gateways if none exist). You MAY still edit approver roles, stage order, stage labels, and SLAs. If the user explicitly asks to add, remove, or alter a ₱ threshold, return status="needs_clarification" with code="budget_monetary_lock".`,
+    );
+  } else if (isMonetary) {
+    monetaryPolicyLines.push(
+      `- RULE 6 BI-DIRECTIONAL SYNC: The FY ${fy} Office Budget is currently unlocked (draft). Updated ₱ thresholds published here sync automatically with the unlocked Office Budget.`,
+    );
+  }
+  if (input.entityType === "office_petty_cash") {
+    monetaryPolicyLines.push(
+      `- OFFICE PETTY CASH CAP: Any condition_gateway threshold MUST be > ₱0.00 and <= ${formatPeso(officeCap)} (the live Office Budget revolving petty cash cap). Default flow is 1-stage Office Head Approval followed by Accounting physical cash release.`,
+    );
+  }
+  if (input.entityType === "petty_cash_request") {
+    monetaryPolicyLines.push(
+      `- TASK CASH REQUEST DEFAULT: Defaults directly to Accounting Verification (accounting_staff); no redundant Office Head step unless requested.`,
+    );
+  }
+  if (input.entityType === "subtask_submission") {
+    monetaryPolicyLines.push(
+      `- SUBTASK OUTPUT REVIEW DEFAULT: Defaults to Nearest Work Lead (nearest_lead — Parent Subtask Lead / Task Leader).`,
+    );
+  }
+
   return `You are eFlow's strict Approval Flow Architect for LEDIPO.
 Active Blueprint: "${input.blueprintName}"
 Active Entity Type: "${input.entityType}" (${entityLabel})
@@ -2057,7 +2254,7 @@ ENTITY CAPABILITIES:
 - defaultSubmissionLabel: "${stageDefaults.submission}"
 - defaultApprovalLabel: "${stageDefaults.approval}"
 - defaultRejectionLabel: "${stageDefaults.rejection || "Request Rejected"}"
-${input.entityType === "project_funding" ? "- MANDATORY FINANCIAL RULE: Project Funding MUST include an independent Accounting Staff (accounting_staff) stage.\n" : ""}
+${input.entityType === "project_funding" ? "- MANDATORY FINANCIAL RULE: Project Funding MUST include an independent Accounting Staff (accounting_staff) stage.\n" : ""}${monetaryPolicyLines.length > 0 ? `${monetaryPolicyLines.join("\n")}\n` : ""}
 CURRENT CANVAS GRAPH (use this when the user asks to modify/add/remove/update existing stages):
 ${JSON.stringify(input.currentGraphSummary)}
 
@@ -2082,7 +2279,7 @@ JSON OUTPUT SCHEMA:
   ],
   "clarifications": [
     {
-      "code": "unknown_role" | "ambiguous_role" | "forbidden_admin_role" | "missing_required_accounting_sod" | "disallowed_subrole" | "disallowed_amount_check" | "disallowed_rejection" | "missing_threshold" | "invalid_numeric_rule" | "ambiguous_threshold_boundary" | "duplicate_consecutive_role" | "redundant_nearest_lead" | "inverted_hierarchy" | "ambiguous_request" | "invalid_structure",
+      "code": "unknown_role" | "ambiguous_role" | "forbidden_admin_role" | "missing_required_accounting_sod" | "disallowed_subrole" | "disallowed_amount_check" | "disallowed_rejection" | "missing_threshold" | "invalid_numeric_rule" | "exceeds_petty_cash_cap" | "budget_monetary_lock" | "ambiguous_threshold_boundary" | "duplicate_consecutive_role" | "redundant_nearest_lead" | "inverted_hierarchy" | "ambiguous_request" | "invalid_structure",
       "mentionedText": "optional bad phrase",
       "message": "Plain explanation",
       "suggestedRoleKeys": ["optional valid role keys"],
@@ -2109,9 +2306,9 @@ JSON OUTPUT SCHEMA:
       {
         "ref": "amount_check_1",
         "kind": "condition_gateway",
-        "label": "Amount ≥ ₱50,000",
+        "label": "Amount ≥ ₱10,000",
         "op": "gte",
-        "amount": 50000
+        "amount": 10000
       }
     ],
     "edges": [

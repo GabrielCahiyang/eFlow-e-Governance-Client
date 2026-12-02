@@ -125,10 +125,11 @@ describe("RBAC Slices 3-5: Permission dependency engine & module catalog", () =>
       "projects.create",
     ]);
 
-    // Admin-only & accounting-only role restrictions
+    // Admin-only restriction stays locked, while any non-Admin role (first-class dynamic role) can be granted accounting permissions
     expect(planRolePermissionToggle({}, "users.manage", true, "head").allowed).toBe(false);
-    expect(planRolePermissionToggle({}, "accounting.release_cash", true, "member").allowed).toBe(false);
+    expect(planRolePermissionToggle({}, "accounting.release_cash", true, "member").allowed).toBe(true);
     expect(planRolePermissionToggle({}, "accounting.release_cash", true, "accounting_staff").allowed).toBe(true);
+    expect(planRolePermissionToggle({}, "accounting.release_cash", true, "admin").allowed).toBe(false);
   });
 
   it("supports module quick access presets and custom mix detection", () => {
@@ -206,7 +207,7 @@ describe("RBAC Slices 3-5: Permission dependency engine & module catalog", () =>
     });
     expect(allowAction.autoEnabled).toEqual(["navigation.projects"]);
 
-    // Normalize strips invalid grants & ensures prerequisites
+    // Normalize strips Admin-only grants & ensures prerequisites (including accounting permissions on non-Admin roles!)
     const normalized = normalizeRolePermissionMap(
       {
         "tasks.verify": true,
@@ -218,7 +219,8 @@ describe("RBAC Slices 3-5: Permission dependency engine & module catalog", () =>
     expect(normalized["tasks.verify"]).toBe(true);
     expect(normalized["navigation.reviews"]).toBe(true);
     expect(normalized["users.manage"]).toBe(false);
-    expect(normalized["accounting.post_journal"]).toBe(false);
+    expect(normalized["accounting.post_journal"]).toBe(true);
+    expect(normalized["navigation.accounting_journal"]).toBe(true);
     expect(enforcePermissionDependencies(["tasks.verify"], { isAdmin: false, baseRole: "member" }).has("tasks.verify")).toBe(false);
   });
 

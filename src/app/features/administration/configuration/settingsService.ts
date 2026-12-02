@@ -25,10 +25,15 @@ export type GeneralSystemSettings = {
   due_soon_days: "1" | "2" | "3" | "5" | "7";
   session_idle_timeout_minutes: string;
   session_warning_lead_minutes: string;
+  login_portal_title: string;
+  login_portal_subtitle: string;
 };
 
+export const SUPPORT_EMAIL_MAX_CHARS = 160;
+export const MAINTENANCE_BANNER_MAX_CHARS = 280;
+
 export const DEFAULT_PRESENTATION = {
-  organization_name: "LGU Ormoc City",
+  organization_name: "LEDIPO",
   app_version: "2.0.0",
 };
 
@@ -43,6 +48,8 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSystemSettings = {
   due_soon_days: "3",
   session_idle_timeout_minutes: String(DEFAULT_SESSION_IDLE_TIMEOUT_MINUTES),
   session_warning_lead_minutes: String(DEFAULT_SESSION_WARNING_LEAD_MINUTES),
+  login_portal_title: "LEDIPO",
+  login_portal_subtitle: "Use your official LEDIPO account.",
 };
 
 export const GENERAL_SETTINGS_KEYS = [
@@ -56,7 +63,40 @@ export const GENERAL_SETTINGS_KEYS = [
   "due_soon_days",
   "session_idle_timeout_minutes",
   "session_warning_lead_minutes",
+  "login_portal_title",
+  "login_portal_subtitle",
 ] as const;
+
+export function validateSupportEmailInput(raw: string): string | undefined {
+  if (/[\x00-\x1f\x7f]/.test(raw)) {
+    return "Support email contains unsupported control characters.";
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > SUPPORT_EMAIL_MAX_CHARS) {
+    return `Support email must be ${SUPPORT_EMAIL_MAX_CHARS} characters or fewer.`;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return "Enter a valid support email address (or leave blank).";
+  }
+  return undefined;
+}
+
+export function validateMaintenanceBannerMessageInput(
+  raw: string,
+  enabled: "true" | "false",
+): string | undefined {
+  if (/[\x00-\x1f\x7f]/.test(raw)) {
+    return "Maintenance notice message contains unsupported control characters.";
+  }
+  if (raw.length > MAINTENANCE_BANNER_MAX_CHARS) {
+    return `Maintenance notice message must be ${MAINTENANCE_BANNER_MAX_CHARS} characters or fewer.`;
+  }
+  if (enabled === "true" && !raw.trim()) {
+    return "Enter a maintenance notice message or disable the banner.";
+  }
+  return undefined;
+}
 
 export function validateSessionIdleTimeoutInput(raw: string): string | undefined {
   const trimmed = raw.trim();
@@ -198,7 +238,7 @@ export type LoginBrandingSettings = {
 
 export const DEFAULT_LOGIN_BRANDING: LoginBrandingSettings = {
   login_portal_title: DEFAULT_PRESENTATION.organization_name,
-  login_portal_subtitle: "Use your official LGU account.",
+  login_portal_subtitle: "Use your official LEDIPO account.",
 };
 
 function cacheLoginBranding(values: LoginBrandingSettings) {
@@ -278,33 +318,37 @@ export async function saveLoginBrandingSettings(
     login_portal_title: values.login_portal_title.trim(),
     login_portal_subtitle: values.login_portal_subtitle.trim(),
   };
-  const updatedAt = new Date().toISOString();
-  const { error } = await supabase.from("system_config").upsert(
-    [
-      {
-        key: "login_portal_title",
-        value: normalized.login_portal_title,
-        updated_at: updatedAt,
-      },
-      {
-        key: "login_portal_subtitle",
-        value: normalized.login_portal_subtitle,
-        updated_at: updatedAt,
-      },
-    ],
-    { onConflict: "key" },
-  );
+  const { data, error } = await supabase.rpc("save_login_branding_settings", {
+    p_title: normalized.login_portal_title,
+    p_subtitle: normalized.login_portal_subtitle,
+  });
   if (error) {
     throw new SettingsWriteError(
-      error.message || "Sign-in branding settings could not be saved.",
+      error.code === "PGRST202"
+        ? "Audited login branding RPC is not installed yet."
+        : error.message || "Sign-in branding settings could not be saved.",
       !["22023", "42501", "40001", "PGRST202", "PGRST301"].includes(
         error.code || "",
       ),
     );
   }
-  cacheLoginBranding(normalized);
+  const saved = data as Partial<LoginBrandingSettings> | null;
+  if (
+    !saved ||
+    saved.login_portal_title !== normalized.login_portal_title ||
+    saved.login_portal_subtitle !== normalized.login_portal_subtitle
+  ) {
+    throw new Error(
+      "Save result is uncertain. Retry the same request to verify it.",
+    );
+  }
+  const resolved: LoginBrandingSettings = {
+    login_portal_title: saved.login_portal_title,
+    login_portal_subtitle: saved.login_portal_subtitle,
+  };
+  cacheLoginBranding(resolved);
   window.dispatchEvent(new CustomEvent("eflow-presentation-settings-changed"));
-  return normalized;
+  return resolved;
 }
 
 function syncRuntimeFromGeneral(values: GeneralSystemSettings) {
@@ -366,11 +410,19 @@ export function fetchGeneralSystemSettings(): Promise<GeneralSystemSettings> {
         }
       } else if (key === "organization_name") {
         result.organization_name = val || DEFAULT_GENERAL_SETTINGS.organization_name;
+      } else if (key === "login_portal_title") {
+        result.login_portal_title = val.trim() || DEFAULT_GENERAL_SETTINGS.login_portal_title;
+      } else if (key === "login_portal_subtitle") {
+        result.login_portal_subtitle = val.trim() || DEFAULT_GENERAL_SETTINGS.login_portal_subtitle;
       } else if (key === "organization_subtitle" || key === "support_email" || key === "maintenance_banner_message") {
         result[key] = val;
       }
     }
     syncRuntimeFromGeneral(result);
+    cacheLoginBranding({
+      login_portal_title: result.login_portal_title,
+      login_portal_subtitle: result.login_portal_subtitle,
+    });
     return result;
   })().finally(() => {
     if (inFlightGeneralSettings === current) inFlightGeneralSettings = null;
@@ -393,14 +445,9 @@ export function validateGeneralSystemSettings(values: GeneralSystemSettings) {
   ) {
     throw new Error("Header subtitle must be at most 160 printable characters.");
   }
-  const support = values.support_email.trim();
-  if (
-    support &&
-    (support.length > 254 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(support) ||
-      /[\x00-\x1f\x7f]/.test(support))
-  ) {
-    throw new Error("Enter a valid support email address (or leave blank).");
+  const supportError = validateSupportEmailInput(values.support_email);
+  if (supportError) {
+    throw new Error(supportError);
   }
   if (!["24", "72", "168"].includes(values.activation_expiry_hours)) {
     throw new Error("Select a valid activation link expiry window.");
@@ -411,14 +458,12 @@ export function validateGeneralSystemSettings(values: GeneralSystemSettings) {
   if (!["true", "false"].includes(values.maintenance_banner_enabled)) {
     throw new Error("Invalid maintenance banner toggle value.");
   }
-  if (
-    values.maintenance_banner_message.length > 240 ||
-    /[\x00-\x1f\x7f]/.test(values.maintenance_banner_message)
-  ) {
-    throw new Error("Maintenance notice message must be at most 240 printable characters.");
-  }
-  if (values.maintenance_banner_enabled === "true" && !values.maintenance_banner_message.trim()) {
-    throw new Error("Enter a maintenance notice message or disable the banner.");
+  const bannerError = validateMaintenanceBannerMessageInput(
+    values.maintenance_banner_message,
+    values.maintenance_banner_enabled,
+  );
+  if (bannerError) {
+    throw new Error(bannerError);
   }
   if (!["1", "2", "3", "5", "7"].includes(values.due_soon_days)) {
     throw new Error("Select a valid due-soon warning window.");
@@ -434,6 +479,10 @@ export function validateGeneralSystemSettings(values: GeneralSystemSettings) {
   if (warningError) {
     throw new Error(warningError);
   }
+  validateLoginBrandingSettings({
+    login_portal_title: values.login_portal_title,
+    login_portal_subtitle: values.login_portal_subtitle,
+  });
 }
 
 export async function saveGeneralSystemSettings(
@@ -467,7 +516,12 @@ export async function saveGeneralSystemSettings(
       "Save result is uncertain. Retry the same request to verify it.",
     );
   }
-  syncRuntimeFromGeneral(data as GeneralSystemSettings);
+  const saved = data as GeneralSystemSettings;
+  syncRuntimeFromGeneral(saved);
+  cacheLoginBranding({
+    login_portal_title: saved.login_portal_title,
+    login_portal_subtitle: saved.login_portal_subtitle,
+  });
   window.dispatchEvent(new CustomEvent("eflow-presentation-settings-changed"));
-  return data as GeneralSystemSettings;
+  return saved;
 }

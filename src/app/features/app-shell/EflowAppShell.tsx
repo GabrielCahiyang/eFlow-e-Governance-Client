@@ -150,7 +150,7 @@ export function EflowAppShell({ role }: EflowAppShellProps) {
     const orgId = userProfile?.org_id || userProfile?.departmentId;
     return (
       orgs.find((org) => org.id === orgId)?.name ||
-      (role === "admin" ? "LGU Ormoc City" : "Organization not assigned")
+      (role === "admin" ? "LEDIPO" : "Organization not assigned")
     );
   }, [orgs, role, userProfile?.departmentId, userProfile?.org_id]);
 

@@ -201,8 +201,8 @@ export function CustomRoleModal({
               </h3>
               <p className="text-[12px] text-neutral-500">
                 {mode === "create"
-                  ? "Name the role and pick module access levels or individual permissions."
-                  : "Update the role name, account type, and module permissions."}
+                  ? "Create a first-class LEDIPO role with any non-Admin module presets or individual permissions."
+                  : "Update the role name, starting template, and module permissions."}
               </p>
             </div>
           </div>
@@ -267,9 +267,14 @@ export function CustomRoleModal({
             </div>
 
             <div>
-              <label htmlFor="custom-role-base" className="mb-1.5 block text-[12.5px] font-medium text-neutral-800">
-                Account type
-              </label>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <label htmlFor="custom-role-base" className="text-[12.5px] font-medium text-neutral-800">
+                  Account type
+                </label>
+                <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10.5px] font-medium text-[#0d544f]">
+                  Optional starting template · No permission lock
+                </span>
+              </div>
               <select
                 id="custom-role-base"
                 value={baseRole}
@@ -278,16 +283,16 @@ export function CustomRoleModal({
                 aria-describedby="custom-role-base-description"
                 className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-[13px] text-neutral-900 sm:w-1/2"
               >
-                <option value="member">Member</option>
-                <option value="accounting_staff">Accounting Staff</option>
-                <option value="head">Head</option>
+                <option value="member">Member (default starting template)</option>
+                <option value="accounting_staff">Accounting Staff (accounting starting template)</option>
+                <option value="head">Head (office head seat)</option>
               </select>
               <p id="custom-role-base-description" className="mt-1.5 text-[12px] text-neutral-500">
-                Determines the account seat when assigning this role. Leave as Member unless this role replaces the Office Head or belongs to Accounting Staff.
+                Used only as an optional starting permission template and office seat — never a runtime lock. Every role created here is a first-class LEDIPO role that can be granted any non-Admin permission (including Accounting &amp; Office Budgets) and assigned directly in Approval Flows.
               </p>
               {baseRole === "head" && (
                 <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-800">
-                  Only one active Head can lead an Office. Selecting Head subjects this role to Office Head approval and uniqueness limits.
+                  Only one active Head can hold an Office&apos;s Head seat. Leave as Member unless this role holds the unique Office Head seat — you can still grant review, budget, or accounting permissions without selecting Head.
                 </p>
               )}
             </div>

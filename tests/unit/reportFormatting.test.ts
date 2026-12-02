@@ -29,7 +29,7 @@ describe("report formatting", () => {
       { title: "Office summary", subtitle: "Head reports" },
     );
     expect(html).toContain('viewBox="0 0 328 88.6632"');
-    expect(html).toContain("LGU Ormoc City");
+    expect(html).toContain("eFlow · LEDIPO");
     expect(html).not.toContain('<div class="mark">eF</div>');
   });
 

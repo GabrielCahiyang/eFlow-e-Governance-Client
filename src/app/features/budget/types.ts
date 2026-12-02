@@ -69,6 +69,16 @@ export interface ProposalBudgetExpenseGroup {
   categories: ProposalBudgetCategoryGroup[];
 }
 
+export interface SyncedApprovalThresholdRule {
+  nodeKey: string;
+  label: string;
+  field: string;
+  op: "gt" | "gte" | "lt" | "lte";
+  value: number;
+}
+
+export type SyncedApprovalThresholdMap = Record<string, SyncedApprovalThresholdRule[]>;
+
 export interface DepartmentBudgetSummary {
   id: string;
   orgId: string;
@@ -95,6 +105,10 @@ export interface DepartmentBudgetSummary {
   pettyCashAvailable: number;
   underutilizationThreshold: number;
   notes?: string;
+  approvalFlowThresholds?: SyncedApprovalThresholdMap;
+  lastWorkflowThresholdSyncAt?: string | null;
+  lastWorkflowThresholdSyncByName?: string | null;
+  lastWorkflowThresholdSyncSummary?: string | null;
   lockedAt?: number;
   updatedAt?: number;
 }
@@ -571,6 +585,15 @@ export interface DepartmentBudgetBundle {
   canAdjustBudget?: boolean;
   readjustmentBlockedByProjects?: boolean;
   releaseScheduleAvailable?: boolean;
+  budgetStatus?: FiscalBudgetStatus;
+  pettyCashLimit?: number;
+  perReceiptLimit?: number;
+  allowReceiptLimitOverride?: boolean;
+  liquidationDueDays?: number;
+  approvalFlowThresholds?: SyncedApprovalThresholdMap;
+  lastWorkflowThresholdSyncAt?: string | null;
+  lastWorkflowThresholdSyncByName?: string | null;
+  lastWorkflowThresholdSyncSummary?: string | null;
   summary: DepartmentBudgetSummary | null;
   sections?: BudgetSection[];
   sectionsAvailable?: boolean;

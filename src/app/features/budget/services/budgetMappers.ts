@@ -8,12 +8,37 @@ import type {
   PettyCashRelease,
   PettyCashReceipt,
   PettyCashRequest,
+  SyncedApprovalThresholdMap,
+  SyncedApprovalThresholdRule,
   WorkBudgetAllocation,
   WorkBudgetAllocationLine,
 } from "../types";
 
 const number = (value: unknown) => Number(value || 0);
 const millis = (value: unknown) => value ? new Date(String(value)).getTime() : undefined;
+
+export function mapSyncedApprovalThresholds(raw: unknown): SyncedApprovalThresholdMap | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: SyncedApprovalThresholdMap = {};
+  for (const [key, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    out[key] = list
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => {
+        const rawOp = String(item.op || "gte");
+        const op: SyncedApprovalThresholdRule["op"] =
+          rawOp === "gt" || rawOp === "gte" || rawOp === "lt" || rawOp === "lte" ? rawOp : "gte";
+        return {
+          nodeKey: String(item.nodeKey || ""),
+          label: String(item.label || ""),
+          field: String(item.field || "amount"),
+          op,
+          value: Number(item.value) || 0,
+        };
+      });
+  }
+  return out;
+}
 
 export const mapBudgetSummary = (row: Record<string, unknown>): DepartmentBudgetSummary => ({
   id: String(row.id), orgId: String(row.orgId), fiscalYear: number(row.fiscalYear),
@@ -31,6 +56,10 @@ export const mapBudgetSummary = (row: Record<string, unknown>): DepartmentBudget
   releasedToday: number(row.releasedToday), scheduledToday: number(row.scheduledToday),
   dailyReleaseRemaining: number(row.dailyReleaseRemaining ?? row.pettyCashAvailable),
   underutilizationThreshold: number(row.underutilizationThreshold), notes: row.notes ? String(row.notes) : undefined,
+  approvalFlowThresholds: mapSyncedApprovalThresholds(row.approvalFlowThresholds),
+  lastWorkflowThresholdSyncAt: typeof row.lastWorkflowThresholdSyncAt === "string" ? row.lastWorkflowThresholdSyncAt : null,
+  lastWorkflowThresholdSyncByName: typeof row.lastWorkflowThresholdSyncByName === "string" ? row.lastWorkflowThresholdSyncByName : null,
+  lastWorkflowThresholdSyncSummary: typeof row.lastWorkflowThresholdSyncSummary === "string" ? row.lastWorkflowThresholdSyncSummary : null,
   lockedAt: millis(row.lockedAt), updatedAt: millis(row.updatedAt),
 });
 

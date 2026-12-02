@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, Clock3, Globe, Info, MailCheck, RotateCcw } from "lucide-react";
+import { Building2, Clock3, Globe, Info, MailCheck, Megaphone, RotateCcw } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { Button } from "../../../components/ui/button";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
@@ -14,8 +14,12 @@ import {
   SESSION_WARNING_LEAD_MIN_MINUTES,
 } from "../../../shared/systemRuntimeConfig";
 import {
+  MAINTENANCE_BANNER_MAX_CHARS,
+  SUPPORT_EMAIL_MAX_CHARS,
+  validateMaintenanceBannerMessageInput,
   validateSessionIdleTimeoutInput,
   validateSessionWarningLeadInput,
+  validateSupportEmailInput,
 } from "./settingsService";
 import { useApplicationSettingsForm } from "./useApplicationSettingsForm";
 import { requestNavigation } from "../../../shared/navigationGuard";
@@ -44,8 +48,18 @@ type ValidatedFieldKey =
   | "organization_subtitle"
   | "login_portal_title"
   | "login_portal_subtitle"
+  | "support_email"
+  | "maintenance_banner_message"
   | "session_idle_timeout_minutes"
   | "session_warning_lead_minutes";
+
+type BoundedTextFieldKey =
+  | "organization_name"
+  | "organization_subtitle"
+  | "login_portal_title"
+  | "login_portal_subtitle"
+  | "support_email"
+  | "maintenance_banner_message";
 
 function counterLevel(length: number, max: number): "max" | "warn" | undefined {
   if (length >= max) return "max";
@@ -70,8 +84,6 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     saved,
     form,
     setForm,
-    loginBranding,
-    setLoginBranding,
     loading,
     pending,
     error,
@@ -117,13 +129,15 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
   const flashFieldTip = (field: ValidatedFieldKey, message: string) => {
     setTransientTip({ field, message });
     if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
-    tipTimerRef.current = window.setTimeout(() => setTransientTip(null), 2200);
+    tipTimerRef.current = window.setTimeout(() => setTransientTip(null), 2400);
   };
 
   const orgNameRef = useRef<HTMLInputElement | null>(null);
   const orgSubRef = useRef<HTMLInputElement | null>(null);
   const portalTitleRef = useRef<HTMLInputElement | null>(null);
   const portalSubRef = useRef<HTMLInputElement | null>(null);
+  const supportEmailRef = useRef<HTMLInputElement | null>(null);
+  const maintenanceMessageRef = useRef<HTMLTextAreaElement | null>(null);
   const sessionTimeoutRef = useRef<HTMLInputElement | null>(null);
   const sessionWarningRef = useRef<HTMLInputElement | null>(null);
 
@@ -131,6 +145,80 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
 
   const markTouched = (field: ValidatedFieldKey) => {
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  };
+
+  const handleBoundedTextChange = (
+    field: BoundedTextFieldKey,
+    raw: string,
+    max: number,
+    singleLine = false,
+  ) => {
+    markTouched(field);
+    let next = raw;
+    if (singleLine && /[\r\n]/.test(next)) {
+      next = next.replace(/[\r\n]+/g, " ");
+      flashFieldTip(field, "Single-line notice only — line breaks were replaced with spaces.");
+    }
+    if (next.length > max) {
+      next = next.slice(0, max);
+      flashFieldTip(field, `Maximum ${max} characters reached.`);
+    }
+    setForm((prev) => ({ ...prev, [field]: next }));
+  };
+
+  const handleBoundedPaste = (
+    field: BoundedTextFieldKey,
+    event: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    max: number,
+    singleLine = false,
+  ) => {
+    const pasted = event.clipboardData?.getData("text") ?? "";
+    if (!pasted) return;
+    const target = event.currentTarget;
+    const start = target.selectionStart ?? target.value.length;
+    const end = target.selectionEnd ?? target.value.length;
+    const sanitized = singleLine ? pasted.replace(/[\r\n]+/g, " ") : pasted;
+    const combined = target.value.slice(0, start) + sanitized + target.value.slice(end);
+    const hadLineBreaks = singleLine && /[\r\n]/.test(pasted);
+    if (combined.length > max || hadLineBreaks) {
+      event.preventDefault();
+      markTouched(field);
+      const trimmed = combined.slice(0, max);
+      setForm((prev) => ({ ...prev, [field]: trimmed }));
+      flashFieldTip(
+        field,
+        combined.length > max
+          ? `Pasted text exceeded the ${max}-character limit and was trimmed.`
+          : "Single-line notice only — line breaks were replaced with spaces.",
+      );
+    }
+  };
+
+  const handleBoundedKeyDown = (
+    field: BoundedTextFieldKey,
+    event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    max: number,
+    singleLine = false,
+  ) => {
+    if (singleLine && event.key === "Enter") {
+      event.preventDefault();
+      flashFieldTip(field, "Maintenance banner is single-line only.");
+      return;
+    }
+    if (
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      const target = event.currentTarget;
+      const selectionLength =
+        (target.selectionEnd ?? target.value.length) -
+        (target.selectionStart ?? target.value.length);
+      if (target.value.length >= max && selectionLength === 0) {
+        flashFieldTip(field, `Maximum ${max} characters reached.`);
+      }
+    }
   };
 
   const orgNameError = !form.organization_name.trim()
@@ -148,21 +236,27 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
         ? "Header subtitle contains unsupported control characters."
         : undefined;
 
-  const portalTitleError = !loginBranding.login_portal_title.trim()
+  const portalTitleError = !form.login_portal_title.trim()
     ? "Sign-in organization label is required."
-    : loginBranding.login_portal_title.length > 120
+    : form.login_portal_title.length > 120
       ? "Sign-in organization label must be 120 characters or fewer."
-      : /[\x00-\x1f\x7f]/.test(loginBranding.login_portal_title)
+      : /[\x00-\x1f\x7f]/.test(form.login_portal_title)
         ? "Sign-in organization label contains unsupported control characters."
         : undefined;
 
-  const portalSubError = !loginBranding.login_portal_subtitle.trim()
+  const portalSubError = !form.login_portal_subtitle.trim()
     ? "Sign-in prompt text is required."
-    : loginBranding.login_portal_subtitle.length > 160
+    : form.login_portal_subtitle.length > 160
       ? "Sign-in prompt text must be 160 characters or fewer."
-      : /[\x00-\x1f\x7f]/.test(loginBranding.login_portal_subtitle)
+      : /[\x00-\x1f\x7f]/.test(form.login_portal_subtitle)
         ? "Sign-in prompt text contains unsupported control characters."
         : undefined;
+
+  const supportEmailError = validateSupportEmailInput(form.support_email);
+  const maintenanceMessageError = validateMaintenanceBannerMessageInput(
+    form.maintenance_banner_message,
+    form.maintenance_banner_enabled,
+  );
 
   const sessionTimeoutError = validateSessionIdleTimeoutInput(form.session_idle_timeout_minutes);
   const sessionWarningError = validateSessionWarningLeadInput(
@@ -175,6 +269,8 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     organization_subtitle: orgSubError,
     login_portal_title: portalTitleError,
     login_portal_subtitle: portalSubError,
+    support_email: supportEmailError,
+    maintenance_banner_message: maintenanceMessageError,
     session_idle_timeout_minutes: sessionTimeoutError,
     session_warning_lead_minutes: sessionWarningError,
   };
@@ -204,13 +300,18 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
     event.preventDefault();
     setSubmitAttempted(true);
     if (hasValidationErrors) {
-      const order: [ValidatedFieldKey, React.RefObject<HTMLInputElement | null>][] = [
+      const order: [
+        ValidatedFieldKey,
+        React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>,
+      ][] = [
         ["organization_name", orgNameRef],
         ["organization_subtitle", orgSubRef],
         ["login_portal_title", portalTitleRef],
         ["login_portal_subtitle", portalSubRef],
+        ["support_email", supportEmailRef],
         ["session_idle_timeout_minutes", sessionTimeoutRef],
         ["session_warning_lead_minutes", sessionWarningRef],
+        ["maintenance_banner_message", maintenanceMessageRef],
       ];
       for (const [key, ref] of order) {
         if (fieldErrors[key]) {
@@ -235,7 +336,7 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
       {!embedded && (
         <WorkspaceHeader
           title="General settings"
-          description="Organization branding, sign-in label, invitation defaults, deadlines, and session timeout."
+          description="Organization branding, sign-in label, support contact, maintenance notice, deadlines, and session timeout."
         />
       )}
       {loading ? (
@@ -272,7 +373,7 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                     <Building2 size={15} aria-hidden="true" />
                     System Branding
                   </h2>
-                  <span className="eflow-admin-bento-pill">Nav &amp; Exports</span>
+                  <span className="eflow-admin-bento-pill">Nav &amp; PDF Exports</span>
                 </div>
 
                 <div className="eflow-admin-bento-fields">
@@ -293,10 +394,11 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                         markTouched("organization_name");
                         setFocusedField((cur) => (cur === "organization_name" ? null : cur));
                       }}
-                      onChange={(e) => {
-                        markTouched("organization_name");
-                        setForm({ ...form, organization_name: e.target.value });
-                      }}
+                      onPaste={(e) => handleBoundedPaste("organization_name", e, 120)}
+                      onKeyDown={(e) => handleBoundedKeyDown("organization_name", e, 120)}
+                      onChange={(e) =>
+                        handleBoundedTextChange("organization_name", e.target.value, 120)
+                      }
                     />
                     <FieldValidationTooltip
                       anchorRef={orgNameRef}
@@ -310,7 +412,7 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       >
                         {shouldShowError("organization_name")
                           ? fieldErrors.organization_name
-                          : "Top bar, CSV/PDF headers & emails"}
+                          : "Top bar, PDF report headers & emails"}
                       </span>
                       <span
                         className="eflow-bounded-counter"
@@ -338,10 +440,11 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                         markTouched("organization_subtitle");
                         setFocusedField((cur) => (cur === "organization_subtitle" ? null : cur));
                       }}
-                      onChange={(e) => {
-                        markTouched("organization_subtitle");
-                        setForm({ ...form, organization_subtitle: e.target.value });
-                      }}
+                      onPaste={(e) => handleBoundedPaste("organization_subtitle", e, 160)}
+                      onKeyDown={(e) => handleBoundedKeyDown("organization_subtitle", e, 160)}
+                      onChange={(e) =>
+                        handleBoundedTextChange("organization_subtitle", e.target.value, 160)
+                      }
                     />
                     <FieldValidationTooltip
                       anchorRef={orgSubRef}
@@ -355,7 +458,7 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       >
                         {shouldShowError("organization_subtitle")
                           ? fieldErrors.organization_subtitle
-                          : "Optional export & email subtitle"}
+                          : "Optional PDF report & email subtitle"}
                       </span>
                       <span
                         className="eflow-bounded-counter"
@@ -391,19 +494,17 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                         shouldShowError("login_portal_title") ? "eflow-field-invalid" : undefined
                       }
                       placeholder="LEDIPO"
-                      value={loginBranding.login_portal_title}
+                      value={form.login_portal_title}
                       onFocus={() => setFocusedField("login_portal_title")}
                       onBlur={() => {
                         markTouched("login_portal_title");
                         setFocusedField((cur) => (cur === "login_portal_title" ? null : cur));
                       }}
-                      onChange={(e) => {
-                        markTouched("login_portal_title");
-                        setLoginBranding({
-                          ...loginBranding,
-                          login_portal_title: e.target.value,
-                        });
-                      }}
+                      onPaste={(e) => handleBoundedPaste("login_portal_title", e, 120)}
+                      onKeyDown={(e) => handleBoundedKeyDown("login_portal_title", e, 120)}
+                      onChange={(e) =>
+                        handleBoundedTextChange("login_portal_title", e.target.value, 120)
+                      }
                     />
                     <FieldValidationTooltip
                       anchorRef={portalTitleRef}
@@ -421,9 +522,9 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       </span>
                       <span
                         className="eflow-bounded-counter"
-                        data-level={counterLevel(loginBranding.login_portal_title.length, 120)}
+                        data-level={counterLevel(form.login_portal_title.length, 120)}
                       >
-                        {loginBranding.login_portal_title.length} / 120
+                        {form.login_portal_title.length} / 120
                       </span>
                     </div>
                   </label>
@@ -440,19 +541,17 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                         shouldShowError("login_portal_subtitle") ? "eflow-field-invalid" : undefined
                       }
                       placeholder="Use your official LEDIPO account."
-                      value={loginBranding.login_portal_subtitle}
+                      value={form.login_portal_subtitle}
                       onFocus={() => setFocusedField("login_portal_subtitle")}
                       onBlur={() => {
                         markTouched("login_portal_subtitle");
                         setFocusedField((cur) => (cur === "login_portal_subtitle" ? null : cur));
                       }}
-                      onChange={(e) => {
-                        markTouched("login_portal_subtitle");
-                        setLoginBranding({
-                          ...loginBranding,
-                          login_portal_subtitle: e.target.value,
-                        });
-                      }}
+                      onPaste={(e) => handleBoundedPaste("login_portal_subtitle", e, 160)}
+                      onKeyDown={(e) => handleBoundedKeyDown("login_portal_subtitle", e, 160)}
+                      onChange={(e) =>
+                        handleBoundedTextChange("login_portal_subtitle", e.target.value, 160)
+                      }
                     />
                     <FieldValidationTooltip
                       anchorRef={portalSubRef}
@@ -470,9 +569,9 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       </span>
                       <span
                         className="eflow-bounded-counter"
-                        data-level={counterLevel(loginBranding.login_portal_subtitle.length, 160)}
+                        data-level={counterLevel(form.login_portal_subtitle.length, 160)}
                       >
-                        {loginBranding.login_portal_subtitle.length} / 160
+                        {form.login_portal_subtitle.length} / 160
                       </span>
                     </div>
                   </label>
@@ -527,6 +626,60 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                     </select>
                   </label>
                 </div>
+
+                <label className="eflow-admin-bento-field">
+                  Support Email
+                  <input
+                    ref={supportEmailRef}
+                    type="email"
+                    autoComplete="email"
+                    maxLength={SUPPORT_EMAIL_MAX_CHARS}
+                    disabled={locked}
+                    aria-invalid={shouldShowError("support_email") || undefined}
+                    className={
+                      shouldShowError("support_email") ? "eflow-field-invalid" : undefined
+                    }
+                    placeholder="e.g., support@ledipo.gov.ph"
+                    value={form.support_email}
+                    onFocus={() => setFocusedField("support_email")}
+                    onBlur={() => {
+                      markTouched("support_email");
+                      setFocusedField((cur) => (cur === "support_email" ? null : cur));
+                    }}
+                    onPaste={(e) => handleBoundedPaste("support_email", e, SUPPORT_EMAIL_MAX_CHARS)}
+                    onKeyDown={(e) =>
+                      handleBoundedKeyDown("support_email", e, SUPPORT_EMAIL_MAX_CHARS)
+                    }
+                    onChange={(e) =>
+                      handleBoundedTextChange(
+                        "support_email",
+                        e.target.value,
+                        SUPPORT_EMAIL_MAX_CHARS,
+                      )
+                    }
+                  />
+                  <FieldValidationTooltip
+                    anchorRef={supportEmailRef}
+                    message={tooltipFor("support_email").message}
+                    open={tooltipFor("support_email").open}
+                  />
+                  <div className="eflow-bounded-meta">
+                    <span
+                      className="eflow-bounded-meta__hint"
+                      data-tone={shouldShowError("support_email") ? "error" : undefined}
+                    >
+                      {shouldShowError("support_email")
+                        ? fieldErrors.support_email
+                        : "Optional contact email for user assistance"}
+                    </span>
+                    <span
+                      className="eflow-bounded-counter"
+                      data-level={counterLevel(form.support_email.length, SUPPORT_EMAIL_MAX_CHARS)}
+                    >
+                      {form.support_email.length} / {SUPPORT_EMAIL_MAX_CHARS}
+                    </span>
+                  </div>
+                </label>
 
                 <label className="eflow-admin-bento-toggle">
                   <input
@@ -671,7 +824,125 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                 </div>
               </section>
 
-              {/* Row 3 (12 cols): Compact Action Bar */}
+              {/* Row 3, Card 5 (12 cols): Maintenance Notice Banner */}
+              <section className="eflow-admin-bento-card eflow-admin-span-12">
+                <div className="eflow-admin-bento-card__head">
+                  <h2 className="eflow-admin-bento-card__title">
+                    <Megaphone size={15} aria-hidden="true" />
+                    Maintenance Notice Banner
+                  </h2>
+                  <span
+                    className={`eflow-admin-bento-pill ${
+                      form.maintenance_banner_enabled === "true"
+                        ? "eflow-admin-bento-pill--warning"
+                        : ""
+                    }`.trim()}
+                  >
+                    {form.maintenance_banner_enabled === "true" ? "Active" : "Off"}
+                  </span>
+                </div>
+
+                <div className="eflow-admin-bento-fields">
+                  <label className="eflow-admin-bento-toggle">
+                    <input
+                      type="checkbox"
+                      disabled={locked}
+                      checked={form.maintenance_banner_enabled === "true"}
+                      onChange={(e) => {
+                        const enabled = e.target.checked ? "true" : "false";
+                        setForm((prev) => ({
+                          ...prev,
+                          maintenance_banner_enabled: enabled,
+                        }));
+                        if (enabled === "true" && !form.maintenance_banner_message.trim()) {
+                          markTouched("maintenance_banner_message");
+                          setFocusedField("maintenance_banner_message");
+                          maintenanceMessageRef.current?.focus();
+                        }
+                      }}
+                    />
+                    <span>Show maintenance notice banner across active workspaces</span>
+                  </label>
+
+                  <label className="eflow-admin-bento-field">
+                    Maintenance Notice Message
+                    <textarea
+                      ref={maintenanceMessageRef}
+                      rows={2}
+                      maxLength={MAINTENANCE_BANNER_MAX_CHARS}
+                      required={form.maintenance_banner_enabled === "true"}
+                      disabled={locked}
+                      aria-invalid={shouldShowError("maintenance_banner_message") || undefined}
+                      className={
+                        shouldShowError("maintenance_banner_message")
+                          ? "eflow-field-invalid"
+                          : undefined
+                      }
+                      placeholder="e.g., Scheduled system maintenance tonight from 10:00 PM to 11:00 PM PHT."
+                      value={form.maintenance_banner_message}
+                      onFocus={() => setFocusedField("maintenance_banner_message")}
+                      onBlur={() => {
+                        markTouched("maintenance_banner_message");
+                        setFocusedField((cur) =>
+                          cur === "maintenance_banner_message" ? null : cur,
+                        );
+                      }}
+                      onPaste={(e) =>
+                        handleBoundedPaste(
+                          "maintenance_banner_message",
+                          e,
+                          MAINTENANCE_BANNER_MAX_CHARS,
+                          true,
+                        )
+                      }
+                      onKeyDown={(e) =>
+                        handleBoundedKeyDown(
+                          "maintenance_banner_message",
+                          e,
+                          MAINTENANCE_BANNER_MAX_CHARS,
+                          true,
+                        )
+                      }
+                      onChange={(e) =>
+                        handleBoundedTextChange(
+                          "maintenance_banner_message",
+                          e.target.value,
+                          MAINTENANCE_BANNER_MAX_CHARS,
+                          true,
+                        )
+                      }
+                    />
+                    <FieldValidationTooltip
+                      anchorRef={maintenanceMessageRef}
+                      message={tooltipFor("maintenance_banner_message").message}
+                      open={tooltipFor("maintenance_banner_message").open}
+                    />
+                    <div className="eflow-bounded-meta">
+                      <span
+                        className="eflow-bounded-meta__hint"
+                        data-tone={
+                          shouldShowError("maintenance_banner_message") ? "error" : undefined
+                        }
+                      >
+                        {shouldShowError("maintenance_banner_message")
+                          ? fieldErrors.maintenance_banner_message
+                          : "Displayed at the top of signed-in workspaces when enabled (single-line)"}
+                      </span>
+                      <span
+                        className="eflow-bounded-counter"
+                        data-level={counterLevel(
+                          form.maintenance_banner_message.length,
+                          MAINTENANCE_BANNER_MAX_CHARS,
+                        )}
+                      >
+                        {form.maintenance_banner_message.length} / {MAINTENANCE_BANNER_MAX_CHARS}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              </section>
+
+              {/* Row 4 (12 cols): Compact Action Bar */}
               <div className="eflow-admin-bento-footer eflow-admin-span-12">
                 <div className="eflow-admin-actions">
                   <Button

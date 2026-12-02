@@ -4,7 +4,15 @@ import { Modal, ModalButton } from "../../../components/ui/Modal";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { useToast } from "../../../components/ui/Toast";
-import { exceedsCentavos } from "../../../shared/currency";
+import {
+  exceedsCentavos,
+  formatPeso,
+  fromCentavos,
+  gtCentavos,
+  lteCentavos,
+  sumByCentavos,
+  toCentavos,
+} from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import { readableUiError } from "../../../shared/userFacingError";
 import {
@@ -14,10 +22,8 @@ import {
   validateCashAssignmentAmount,
   type UnifiedFundingOption,
 } from "../selectors/workCashPools";
-import { fromCents, toCents } from "../selectors/subtaskDistribution";
 import { assignWorkCash, recallWorkCash } from "../services/workCashAssignmentService";
 import type { TaskCashPools, TaskFundingContext, WorkCashAssignment } from "../types";
-import { peso } from "./budgetUi";
 
 export interface AssignMoneyModalProps {
   taskTitle: string;
@@ -73,7 +79,7 @@ export function AssignMoneyModal({
 
   const [amount, setAmount] = useState<string>(() => {
     const first = pickDefaultFundingOption(allOptions);
-    return first && first.existingTargetAmount > 0
+    return first && gtCentavos(first.existingTargetAmount, 0)
       ? String(first.existingTargetAmount)
       : "";
   });
@@ -99,7 +105,7 @@ export function AssignMoneyModal({
     const keep = nextGroups.allOptions.find((opt) => opt.key === selectedSourceKey);
     const chosen = keep ?? pickDefaultFundingOption(nextGroups.allOptions);
     setSelectedSourceKey(chosen?.key ?? "");
-    setAmount(chosen && chosen.existingTargetAmount > 0 ? String(chosen.existingTargetAmount) : "");
+    setAmount(chosen && gtCentavos(chosen.existingTargetAmount, 0) ? String(chosen.existingTargetAmount) : "");
   };
 
   const handleSourceChange = (nextKey: string) => {
@@ -107,7 +113,7 @@ export function AssignMoneyModal({
     setError("");
     setNotice("");
     const chosen = allOptions.find((opt) => opt.key === nextKey);
-    setAmount(chosen && chosen.existingTargetAmount > 0 ? String(chosen.existingTargetAmount) : "");
+    setAmount(chosen && gtCentavos(chosen.existingTargetAmount, 0) ? String(chosen.existingTargetAmount) : "");
   };
 
   const rawAmount = amount.trim();
@@ -126,7 +132,7 @@ export function AssignMoneyModal({
   const enteredCents = useMemo(() => {
     if (!rawAmount || !/^\d+(?:\.\d{1,2})?$/.test(rawAmount)) return 0;
     const parsed = Number(rawAmount);
-    return Number.isFinite(parsed) && parsed > 0 ? toCents(parsed) : 0;
+    return Number.isFinite(parsed) && gtCentavos(parsed, 0) ? toCentavos(parsed) : 0;
   }, [rawAmount]);
 
   const visibleAssignments = useMemo(() => {
@@ -161,7 +167,7 @@ export function AssignMoneyModal({
         reason: "Returned unspent cash back to unassigned pool",
       });
       await onChanged();
-      const noticeText = `Returned ${peso.format(assignment.unspentAmount)} back to ${assignment.sourceLabel}.`;
+      const noticeText = `Returned ${formatPeso(assignment.unspentAmount)} back to ${assignment.sourceLabel}.`;
       setNotice(noticeText);
       toast("Unused cash returned to pool.", "success");
     } catch (caught) {
@@ -183,9 +189,9 @@ export function AssignMoneyModal({
       return;
     }
 
-    const numericAmount = fromCents(enteredCents);
+    const numericAmount = fromCentavos(enteredCents);
     if (exceedsCentavos(numericAmount, selectedOption.maxForTarget)) {
-      setError(`Amount exceeds the ${peso.format(selectedOption.maxForTarget)} available in ${selectedOption.label}.`);
+      setError(`Amount exceeds the ${formatPeso(selectedOption.maxForTarget)} available in ${selectedOption.label}.`);
       return;
     }
 
@@ -219,7 +225,7 @@ export function AssignMoneyModal({
       const targetName = targetSubtaskId
         ? openSubtasks.find((s) => s.id === targetSubtaskId)?.title || "subtask"
         : `${taskTitle} (This task)`;
-      const noticeText = `Assigned ${peso.format(numericAmount)} from ${selectedOption.label} to ${targetName}.`;
+      const noticeText = `Assigned ${formatPeso(numericAmount)} from ${selectedOption.label} to ${targetName}.`;
       setNotice(noticeText);
       toast("Cash assignment saved.", "success");
       setAmount("");
@@ -287,14 +293,14 @@ export function AssignMoneyModal({
                           </span>
                           <span className="block text-[10.5px] tabular-nums text-emerald-800/85">
                             {opt.requestCode ? `${opt.requestCode} · ` : ""}
-                            {peso.format(opt.releasedAmount ?? opt.available)} released
+                            {formatPeso(opt.releasedAmount ?? opt.available)} released
                             {opt.unrequestedAmount !== undefined
-                              ? ` · ${peso.format(opt.unrequestedAmount)} unrequested`
+                              ? ` · ${formatPeso(opt.unrequestedAmount)} unrequested`
                               : ""}
                           </span>
                         </span>
                         <strong className="shrink-0 text-[13px] font-semibold tabular-nums text-emerald-950">
-                          {peso.format(opt.available)}
+                          {formatPeso(opt.available)}
                         </strong>
                       </button>
                     </li>
@@ -339,11 +345,11 @@ export function AssignMoneyModal({
                             {opt.sourceName || opt.label}
                           </span>
                           <span className="block text-[10.5px] tabular-nums text-indigo-800/85">
-                            of {peso.format(opt.releasedAmount ?? opt.available)} released
+                            of {formatPeso(opt.releasedAmount ?? opt.available)} released
                           </span>
                         </span>
                         <strong className="shrink-0 text-[13px] font-semibold tabular-nums text-indigo-950">
-                          {peso.format(opt.available)}
+                          {formatPeso(opt.available)}
                         </strong>
                       </button>
                     </li>
@@ -407,13 +413,16 @@ export function AssignMoneyModal({
                     {openSubtasks.length > 0 && (
                       <optgroup label="Subtasks">
                         {openSubtasks.map((sub) => {
-                          const assignedHere = pools.assignments
-                            .filter((a) => a.status === "active" && a.subtaskId === sub.id)
-                            .reduce((s, a) => s + a.amount, 0);
+                          const assignedHere = sumByCentavos(
+                            pools.assignments.filter(
+                              (a) => a.status === "active" && a.subtaskId === sub.id,
+                            ),
+                            (a) => a.amount,
+                          );
                           return (
                             <option key={sub.id} value={sub.id}>
                               {sub.title}
-                              {assignedHere > 0 ? ` · ${peso.format(assignedHere)}` : ""}
+                              {gtCentavos(assignedHere, 0) ? ` · ${formatPeso(assignedHere)}` : ""}
                             </option>
                           );
                         })}
@@ -437,7 +446,7 @@ export function AssignMoneyModal({
                     <optgroup label="Task cash">
                       {taskCashOptions.map((opt) => (
                         <option key={opt.key} value={opt.key}>
-                          {opt.label} — {peso.format(opt.available)}
+                          {opt.label} — {formatPeso(opt.available)}
                         </option>
                       ))}
                     </optgroup>
@@ -446,7 +455,7 @@ export function AssignMoneyModal({
                     <optgroup label="Office petty cash">
                       {officePettyCashOptions.map((opt) => (
                         <option key={opt.key} value={opt.key}>
-                          {opt.label} — {peso.format(opt.available)}
+                          {opt.label} — {formatPeso(opt.available)}
                         </option>
                       ))}
                     </optgroup>
@@ -459,7 +468,7 @@ export function AssignMoneyModal({
               <div className="grid min-w-0 gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-foreground">
                   <label htmlFor="assign-money-amount">Amount (PHP)</label>
-                  {selectedOption && selectedOption.maxForTarget > 0 && (
+                  {selectedOption && gtCentavos(selectedOption.maxForTarget, 0) && (
                     <button
                       type="button"
                       disabled={busy}
@@ -483,7 +492,7 @@ export function AssignMoneyModal({
                   showCeilingHint
                   externalError={amountExternalError || undefined}
                   placeholder="0.00"
-                  disabled={busy || !selectedOption || selectedOption.maxForTarget <= 0}
+                  disabled={busy || !selectedOption || lteCentavos(selectedOption.maxForTarget, 0)}
                   onValueChange={(raw) => {
                     setAmount(raw);
                     setError("");
@@ -566,11 +575,11 @@ export function AssignMoneyModal({
                       </span>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] tabular-nums text-muted-foreground">
-                      <span>Assigned {peso.format(assignment.amount)}</span>
+                      <span>Assigned {formatPeso(assignment.amount)}</span>
                       <span>·</span>
-                      <span>Spent {peso.format(assignment.recordedSpent)}</span>
+                      <span>Spent {formatPeso(assignment.recordedSpent)}</span>
                       <span>·</span>
-                      <span>Left {peso.format(assignment.unspentAmount)}</span>
+                      <span>Left {formatPeso(assignment.unspentAmount)}</span>
                     </div>
                     {assignment.note && (
                       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -588,7 +597,7 @@ export function AssignMoneyModal({
                     >
                       Adjust
                     </button>
-                    {assignment.canRecall && assignment.unspentAmount > 0 && (
+                    {assignment.canRecall && gtCentavos(assignment.unspentAmount, 0) && (
                       <button
                         type="button"
                         disabled={busy || Boolean(recallingId)}

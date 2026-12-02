@@ -17,11 +17,16 @@ export interface ProcessMiningRuntimeConfig {
   snapshotRetentionDays: number;
 }
 
+const DEFAULT_SNAPSHOT_RETENTION_DAYS = 90;
+const MIN_SNAPSHOT_RETENTION_DAYS = 7;
+const MAX_SNAPSHOT_RETENTION_DAYS = 3650;
+const MS_PER_DAY = 86_400_000;
+
 export const DEFAULT_PROCESS_MINING_RUNTIME_CONFIG: ProcessMiningRuntimeConfig = {
   enabled: true,
   bottleneckMedianHours: 12,
   bottleneckP90Hours: 48,
-  snapshotRetentionDays: 30,
+  snapshotRetentionDays: DEFAULT_SNAPSHOT_RETENTION_DAYS,
 };
 
 const PROCESS_MINING_CONFIG_KEYS = [
@@ -41,6 +46,34 @@ function parseBoundedInt(raw: unknown, min: number, max: number, fallback: numbe
   const value = Number(trimmed);
   if (!Number.isInteger(value) || value < min || value > max) return fallback;
   return value;
+}
+
+function parseClampedInt(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw !== "string" && typeof raw !== "number") return fallback;
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+async function fetchLiveSnapshotRetentionDays(): Promise<number> {
+  try {
+    const { data, error } = await supabase
+      .from("system_config")
+      .select("value")
+      .eq("key", "process_mining_snapshot_retention_days")
+      .maybeSingle();
+    if (error || !data) return DEFAULT_SNAPSHOT_RETENTION_DAYS;
+    return parseClampedInt(
+      (data as { value?: unknown }).value,
+      MIN_SNAPSHOT_RETENTION_DAYS,
+      MAX_SNAPSHOT_RETENTION_DAYS,
+      DEFAULT_SNAPSHOT_RETENTION_DAYS,
+    );
+  } catch {
+    return DEFAULT_SNAPSHOT_RETENTION_DAYS;
+  }
 }
 
 export async function fetchProcessMiningRuntimeConfig(): Promise<ProcessMiningRuntimeConfig> {
@@ -66,7 +99,12 @@ export async function fetchProcessMiningRuntimeConfig(): Promise<ProcessMiningRu
       } else if (row.key === "process_mining_bottleneck_p90_hours") {
         result.bottleneckP90Hours = parseBoundedInt(row.value, 4, 2160, 48);
       } else if (row.key === "process_mining_snapshot_retention_days") {
-        result.snapshotRetentionDays = parseBoundedInt(row.value, 7, 365, 30);
+        result.snapshotRetentionDays = parseClampedInt(
+          row.value,
+          MIN_SNAPSHOT_RETENTION_DAYS,
+          MAX_SNAPSHOT_RETENTION_DAYS,
+          DEFAULT_SNAPSHOT_RETENTION_DAYS,
+        );
       }
     }
 
@@ -238,19 +276,35 @@ export async function fetchSavedProcessMiningSnapshot(
 ): Promise<SavedProcessMiningSnapshot | null> {
   if (!orgId) return null;
   try {
-    const { data, error } = await supabase
-      .from("process_mining_snapshots")
-      .select("report, saved_at, generated_at, saved_by_name")
-      .eq("org_id", orgId)
-      .eq("scope_key", buildProcessMiningScopeKey(filters))
-      .maybeSingle();
+    const [snapshotRes, retentionDays] = await Promise.all([
+      supabase
+        .from("process_mining_snapshots")
+        .select("report, saved_at, generated_at, saved_by_name")
+        .eq("org_id", orgId)
+        .eq("scope_key", buildProcessMiningScopeKey(filters))
+        .is("archived_at", null)
+        .maybeSingle(),
+      fetchLiveSnapshotRetentionDays(),
+    ]);
 
+    const { data, error } = snapshotRes;
     if (error || !data || !data.report || typeof data.report !== "object") {
       return null;
     }
+
+    const savedAt = String(data.saved_at || data.generated_at || "");
+    const snapshotTimestampMs =
+      parseTimestampMs(data.saved_at) ?? parseTimestampMs(data.generated_at);
+    if (
+      snapshotTimestampMs !== null &&
+      Date.now() - snapshotTimestampMs > retentionDays * MS_PER_DAY
+    ) {
+      return null;
+    }
+
     return {
       report: data.report as ProcessMiningReport,
-      savedAt: String(data.saved_at || data.generated_at || ""),
+      savedAt,
       savedByName:
         typeof data.saved_by_name === "string" && data.saved_by_name.trim()
           ? data.saved_by_name.trim()
@@ -288,6 +342,7 @@ export async function saveProcessMiningSnapshot(params: {
           saved_at: nowIso,
           saved_by: params.userId || null,
           saved_by_name: actorName,
+          archived_at: null,
         },
         { onConflict: "org_id,scope_key" },
       )
