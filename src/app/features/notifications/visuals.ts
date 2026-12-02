@@ -7,6 +7,7 @@ import {
   FolderKanban,
   MessageSquare,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   UserPlus,
   Wallet,
@@ -89,6 +90,8 @@ const VISUAL_BY_TYPE: Partial<Record<NotificationType, Omit<NotificationVisual, 
   workflow_completed: { icon: ClipboardCheck, categoryLabel: "Approved", tone: "positive" },
   workflow_returned: { icon: RefreshCw, categoryLabel: "Changes requested", tone: "warning" },
   workflow_rejected: { icon: AlertTriangle, categoryLabel: "Declined", tone: "danger" },
+  security_new_sign_in: { icon: ShieldAlert, categoryLabel: "Account security", tone: "warning" },
+  security_alert: { icon: ShieldAlert, categoryLabel: "Security alert", tone: "danger" },
   system: { icon: Bell, categoryLabel: "System", tone: "neutral" },
 };
 

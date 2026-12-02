@@ -725,6 +725,7 @@ export function Login() {
           notice={logoutNotice}
           isAdminPortal={isAdminPortal}
           onDismiss={handleDismissLogoutNotice}
+          onRequestPasswordReset={openForgotPassword}
         />
 
       </main>

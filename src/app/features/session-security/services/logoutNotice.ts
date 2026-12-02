@@ -1,3 +1,4 @@
+import { formatManilaDateTime } from "../../../shared/calendarDisplay";
 import { formatMinutesDuration } from "../../../shared/systemRuntimeConfig";
 import { SESSION_NOTICE_KEY } from "../constants";
 
@@ -7,6 +8,9 @@ export type LogoutReason =
   | "manual_warning"
   | "deactivated"
   | "session_expired"
+  | "signed_in_elsewhere"
+  | "reported_unrecognized"
+  | "admin_force_signout"
   | "other";
 
 export type LogoutNoticeTone = "info" | "warning" | "danger";
@@ -19,6 +23,11 @@ export interface LogoutNotice {
   message: string;
   detail?: string;
   occurredAt: number;
+  incidentId?: string;
+  reportToken?: string;
+  newDevice?: string;
+  displacedDevice?: string;
+  supportEmail?: string;
 }
 
 export interface LogoutNoticeInput {
@@ -28,6 +37,11 @@ export interface LogoutNoticeInput {
   message?: string;
   detail?: string;
   occurredAt?: number;
+  incidentId?: string;
+  reportToken?: string;
+  newDevice?: string;
+  displacedDevice?: string;
+  supportEmail?: string;
 }
 
 export const LOGOUT_NOTICE_EVENT = "eflow-logout-notice-changed";
@@ -38,6 +52,9 @@ const VALID_REASONS = new Set<LogoutReason>([
   "manual_warning",
   "deactivated",
   "session_expired",
+  "signed_in_elsewhere",
+  "reported_unrecognized",
+  "admin_force_signout",
   "other",
 ]);
 
@@ -63,11 +80,20 @@ function dispatchLogoutNoticeChange(): void {
   }
 }
 
+function cleanOptional(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 export function buildLogoutNotice(input: LogoutNoticeInput): LogoutNotice {
   const occurredAt =
     typeof input.occurredAt === "number" && Number.isFinite(input.occurredAt)
       ? input.occurredAt
       : Date.now();
+  const incidentId = cleanOptional(input.incidentId);
+  const reportToken = cleanOptional(input.reportToken);
+  const newDevice = cleanOptional(input.newDevice);
+  const displacedDevice = cleanOptional(input.displacedDevice);
+  const supportEmail = cleanOptional(input.supportEmail);
 
   switch (input.reason) {
     case "inactivity": {
@@ -137,6 +163,62 @@ export function buildLogoutNotice(input: LogoutNoticeInput): LogoutNotice {
         occurredAt,
       };
 
+    case "signed_in_elsewhere":
+      return {
+        reason: "signed_in_elsewhere",
+        tone: "danger",
+        badge: "Signed in elsewhere",
+        title: input.title ?? "Signed in on another device",
+        message:
+          input.message ??
+          (newDevice
+            ? `Your account was signed in on ${newDevice}, so this session was automatically signed out.`
+            : "Your account was signed in from another browser or device, so this session was automatically signed out."),
+        detail:
+          input.detail ??
+          "eFlow allows one active session per account at a time. If this wasn’t you, report it to your Admin immediately to sign out all devices and protect your account.",
+        occurredAt,
+        incidentId,
+        reportToken,
+        newDevice,
+        displacedDevice,
+        supportEmail,
+      };
+
+    case "reported_unrecognized":
+      return {
+        reason: "reported_unrecognized",
+        tone: "danger",
+        badge: "Security report sent",
+        title: input.title ?? "All sessions signed out",
+        message:
+          input.message ??
+          "An unrecognized sign-in was reported on your account, so every active session has been signed out and your Admin has been alerted.",
+        detail:
+          input.detail ??
+          "Reset your password now before signing back in to keep your account secure.",
+        occurredAt,
+        supportEmail,
+      };
+
+    case "admin_force_signout":
+      return {
+        reason: "admin_force_signout",
+        tone: "danger",
+        badge: "Signed out by Admin",
+        title: input.title ?? "Signed out across all devices",
+        message:
+          input.message ??
+          "A System Admin ended all active sessions for your account.",
+        detail:
+          input.detail ??
+          (supportEmail
+            ? `Sign in again if your account is active, or contact your System Admin (${supportEmail}) if you have questions.`
+            : "Sign in again if your account is active, or contact your LGU System Admin if you have questions."),
+        occurredAt,
+        supportEmail,
+      };
+
     case "session_expired":
       return {
         reason: "session_expired",
@@ -193,11 +275,16 @@ export function parseLogoutNotice(raw: string | null): LogoutNotice | null {
         badge: typeof parsed.badge === "string" && parsed.badge.trim() ? parsed.badge.trim() : fallback.badge,
         title: parsed.title.trim(),
         message: parsed.message.trim(),
-        detail: typeof parsed.detail === "string" && parsed.detail.trim() ? parsed.detail.trim() : undefined,
+        detail: cleanOptional(parsed.detail),
         occurredAt:
           typeof parsed.occurredAt === "number" && Number.isFinite(parsed.occurredAt)
             ? parsed.occurredAt
             : Date.now(),
+        incidentId: cleanOptional(parsed.incidentId),
+        reportToken: cleanOptional(parsed.reportToken),
+        newDevice: cleanOptional(parsed.newDevice),
+        displacedDevice: cleanOptional(parsed.displacedDevice),
+        supportEmail: cleanOptional(parsed.supportEmail),
       };
     }
   } catch {
@@ -209,6 +296,9 @@ export function parseLogoutNotice(raw: string | null): LogoutNotice | null {
   }
   if (/deactivat/i.test(trimmed)) {
     return buildLogoutNotice({ reason: "deactivated", message: trimmed });
+  }
+  if (/another device|elsewhere/i.test(trimmed)) {
+    return buildLogoutNotice({ reason: "signed_in_elsewhere", message: trimmed });
   }
   if (/expir|revok|ended/i.test(trimmed)) {
     return buildLogoutNotice({ reason: "session_expired", message: trimmed });
@@ -267,24 +357,7 @@ export function clearLogoutNotice(storage?: Storage | null): void {
   }
 }
 
+/** Standard Philippine timestamp format (`MM/DD/YYYY hh:mmAM/PM`, `Asia/Manila`). */
 export function formatLogoutTimestamp(timestampMs: number): string {
-  try {
-    const date = new Date(timestampMs);
-    if (Number.isNaN(date.getTime())) return "";
-    const datePart = new Intl.DateTimeFormat("en-PH", {
-      timeZone: "Asia/Manila",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }).format(date);
-    const timePart = new Intl.DateTimeFormat("en-PH", {
-      timeZone: "Asia/Manila",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    }).format(date);
-    return `${datePart} · ${timePart}`;
-  } catch {
-    return "";
-  }
+  return formatManilaDateTime(timestampMs, "");
 }

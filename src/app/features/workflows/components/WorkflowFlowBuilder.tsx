@@ -84,6 +84,7 @@ import {
   insertNodeOnEdge,
   normalizeConditionOp,
   removeNodeWithBridge,
+  resolveNodeAutoEscalationTarget,
   resolveStaffForNode,
   serializeMonetarySignature,
   simulateWorkflowRoute,
@@ -118,6 +119,7 @@ import {
   WORKFLOW_ACTION_HOOK_OPTIONS,
   WORKFLOW_ENTITY_TYPE_OPTIONS,
   WORKFLOW_PROJECT_SUBROLES,
+  getNodeSodEscalation,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
   isMonetaryWorkflowEntityType,
@@ -132,6 +134,7 @@ import {
   type WorkflowNodeRecord,
   type WorkflowNodeType,
   type WorkflowPublishLockStatus,
+  type WorkflowSodEscalationMode,
   type WorkflowStaffMember,
   type WorkflowVersionSummary,
 } from "../types";
@@ -1431,6 +1434,21 @@ export function WorkflowFlowBuilder() {
         node.nodeType === "role_step" && !isSubRole
           ? resolveStaffForNode(node, staff, null).length
           : undefined;
+      const sodEsc = node.nodeType === "role_step" && !isSubRole ? getNodeSodEscalation(node) : null;
+      let escalationBadge: string | null = null;
+      if (sodEsc && sodEsc.mode === "auto") {
+        const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, edges);
+        escalationBadge = autoTarget
+          ? `Auto → ${autoTarget.targetNodeLabel}`
+          : "Auto (no next stage)";
+      } else if (sodEsc && sodEsc.mode === "manual") {
+        const escLabel = sodEsc.roleKey
+          ? getProjectSubRoleMeta(sodEsc.roleKey)?.label ||
+            roleLabelMap[sodEsc.roleKey] ||
+            sodEsc.roleKey
+          : null;
+        escalationBadge = escLabel ? `Manual → ${escLabel}` : "Manual (pick role)";
+      }
       const cond = node.nodeType === "condition_gateway" ? getConditionAmount(node) : null;
       const nodeErrors = errorsByNodeId.get(node.id) ?? [];
       const nodeWarnings = warningsByNodeId.get(node.id) ?? [];
@@ -1453,6 +1471,7 @@ export function WorkflowFlowBuilder() {
             (node.targetRoleKey ? roleLabelMap[node.targetRoleKey] || node.targetRoleKey : undefined),
           isDynamicSubRole: isSubRole,
           dynamicBadge: subMeta?.shortBadge,
+          escalationBadge,
           staffCount,
           approvalPolicy: node.approvalPolicy,
           slaLabel: formatSlaCompact(node.slaHours),
@@ -1490,6 +1509,7 @@ export function WorkflowFlowBuilder() {
     });
   }, [
     nodes,
+    edges,
     nodeDimensions,
     staff,
     selectedNodeId,
@@ -1722,11 +1742,23 @@ export function WorkflowFlowBuilder() {
       }
     }
 
+    const existingNode = nodes.find((n) => n.id === nodeId);
+    const existingCfg = (existingNode?.configJson ?? {}) as Record<string, unknown>;
+    const existingEsc = getNodeSodEscalation(existingNode);
+    const nextConfig: Record<string, unknown> = { ...existingCfg };
+    if (isProjectSubRoleKey(nextRole)) {
+      delete nextConfig.sod_escalation_mode;
+      delete nextConfig.sod_escalation_role_key;
+    } else if (existingEsc.mode === "manual" && existingEsc.roleKey && existingEsc.roleKey === nextRole) {
+      nextConfig.sod_escalation_role_key = null;
+    }
+
     updateNodeById(nodeId, {
       ...extraPatch,
       targetRoleKey: nextRole,
       scopeResolution: "same_office_as_requester",
       specificOfficeId: null,
+      configJson: nextConfig,
       ...(isProjectSubRoleKey(nextRole)
         ? { approvalPolicy: "any_one" as WorkflowApprovalPolicy }
         : {}),
@@ -3794,10 +3826,15 @@ export function WorkflowFlowBuilder() {
                     onChange={(e) => updateSelectedNode({ label: e.target.value })}
                   />
                   {(() => {
-                    const nameWarning = (warningsByNodeId.get(selectedNode.id) ?? []).find(
-                      (w) => w.code === "placeholder_stage_name" || w.code === "role_label_mismatch",
+                    const nameIssue = [
+                      ...(errorsByNodeId.get(selectedNode.id) ?? []),
+                      ...(warningsByNodeId.get(selectedNode.id) ?? []),
+                    ].find(
+                      (issue) =>
+                        issue.code === "placeholder_stage_name" ||
+                        issue.code === "role_label_mismatch",
                     );
-                    if (!nameWarning) return null;
+                    if (!nameIssue) return null;
                     const assignedRoleName = selectedNode.targetRoleKey
                       ? getProjectSubRoleMeta(selectedNode.targetRoleKey)?.label ||
                         roleLabelMap[selectedNode.targetRoleKey] ||
@@ -3807,10 +3844,13 @@ export function WorkflowFlowBuilder() {
                       ? `${assignedRoleName} Review`.slice(0, 80)
                       : null;
                     return (
-                      <div className="mt-1 space-y-1.5 rounded-md border border-amber-300 bg-[var(--eflow-warning-bg)] p-2 text-[11px] text-[var(--eflow-warning-text)]">
+                      <div
+                        role="alert"
+                        className="mt-1 space-y-1.5 rounded-md border border-red-300 bg-[var(--eflow-negative-bg)] p-2 text-[11px] text-[var(--eflow-negative-text)]"
+                      >
                         <div className="flex items-start gap-1.5">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{nameWarning.message}</span>
+                          <span>{nameIssue.message}</span>
                         </div>
                         {isDraft && suggestedLabel && (
                           <button
@@ -3975,31 +4015,254 @@ export function WorkflowFlowBuilder() {
                         <p className="m-0 leading-relaxed">{selectedSubMeta.description}</p>
                       </div>
                     ) : (
-                      <div className="eflow-wf-field">
-                        <label>Approval Policy</label>
-                        <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approval policy">
-                          <button
-                            type="button"
-                            disabled={!isDraft}
-                            aria-pressed={selectedNode.approvalPolicy !== "all_in_scope"}
-                            onClick={() =>
-                              updateSelectedNode({ approvalPolicy: "any_one" as WorkflowApprovalPolicy })
+                      <>
+                        {selectedNode.targetRoleKey && selectedNode.targetRoleKey !== "admin" && (() => {
+                          const escConfig = getNodeSodEscalation(selectedNode);
+                          const isHeadRole = selectedNode.targetRoleKey === "head";
+                          const isSingleOfficer = selectedNodeAssignees.length === 1;
+                          const soleOfficer = isSingleOfficer ? selectedNodeAssignees[0] : null;
+                          const escalationRequired = isSingleOfficer && !isHeadRole;
+                          const autoTarget = resolveNodeAutoEscalationTarget(selectedNode, nodes, edges);
+                          const autoTargetRoleLabel = autoTarget
+                            ? getProjectSubRoleMeta(autoTarget.targetRoleKey)?.label ||
+                              roleLabelMap[autoTarget.targetRoleKey] ||
+                              autoTarget.targetRoleKey
+                            : null;
+                          const autoTargetStaff =
+                            autoTarget && !isProjectSubRoleKey(autoTarget.targetRoleKey)
+                              ? resolveStaffForNode(
+                                  {
+                                    nodeType: "role_step",
+                                    targetRoleKey: autoTarget.targetRoleKey,
+                                    scopeResolution: selectedNode.scopeResolution,
+                                    specificOfficeId: selectedNode.specificOfficeId,
+                                  },
+                                  staff,
+                                  null,
+                                  soleOfficer?.id ?? null,
+                                )
+                              : [];
+                          const manualOptions = assignableRoles.filter(
+                            (r) => r.key !== selectedNode.targetRoleKey && r.key !== "admin",
+                          );
+                          const canUseNearestLeadManual = entityCapabilities.allowedSubRoles.includes("nearest_lead");
+                          const manualStaff =
+                            escConfig.mode === "manual" &&
+                            escConfig.roleKey &&
+                            !isProjectSubRoleKey(escConfig.roleKey)
+                              ? resolveStaffForNode(
+                                  {
+                                    nodeType: "role_step",
+                                    targetRoleKey: escConfig.roleKey,
+                                    scopeResolution: selectedNode.scopeResolution,
+                                    specificOfficeId: selectedNode.specificOfficeId,
+                                  },
+                                  staff,
+                                  null,
+                                  soleOfficer?.id ?? null,
+                                )
+                              : [];
+                          const escError = (errorsByNodeId.get(selectedNode.id) ?? []).find(
+                            (err) =>
+                              err.code === "single_approver_sod_risk" ||
+                              err.code === "invalid_escalation_config",
+                          );
+                          const updateEscalation = (
+                            nextMode: WorkflowSodEscalationMode,
+                            nextRoleKey?: string | null,
+                          ) => {
+                            const prevCfg = (selectedNode.configJson ?? {}) as Record<string, unknown>;
+                            const nextCfg: Record<string, unknown> = { ...prevCfg };
+                            if (nextMode === "none") {
+                              delete nextCfg.sod_escalation_mode;
+                              delete nextCfg.sod_escalation_role_key;
+                            } else if (nextMode === "auto") {
+                              nextCfg.sod_escalation_mode = "auto";
+                              delete nextCfg.sod_escalation_role_key;
+                            } else {
+                              nextCfg.sod_escalation_mode = "manual";
+                              const resolvedRole =
+                                nextRoleKey !== undefined ? nextRoleKey : escConfig.roleKey;
+                              if (resolvedRole) {
+                                nextCfg.sod_escalation_role_key = resolvedRole;
+                              } else {
+                                delete nextCfg.sod_escalation_role_key;
+                              }
                             }
-                          >
-                            Any 1 Approver
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!isDraft}
-                            aria-pressed={selectedNode.approvalPolicy === "all_in_scope"}
-                            onClick={() =>
-                              updateSelectedNode({ approvalPolicy: "all_in_scope" as WorkflowApprovalPolicy })
-                            }
-                          >
-                            All Required
-                          </button>
+                            updateSelectedNode({ configJson: nextCfg });
+                          };
+
+                          return (
+                            <div className="eflow-wf-field">
+                              <div className="flex items-center justify-between gap-2">
+                                <label>Self-Submission Escalation (SoD)</label>
+                                {escalationRequired && escConfig.mode === "none" ? (
+                                  <span className="rounded bg-[var(--eflow-negative-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--eflow-negative-text)]">
+                                    Required · 1 officer
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-[var(--eflow-text-muted)]">
+                                    {escalationRequired ? "1 officer" : "Optional"}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="eflow-wf-seg eflow-wf-seg--full"
+                                role="group"
+                                aria-label="Self-submission escalation mode"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={!isDraft}
+                                  aria-pressed={escConfig.mode === "none"}
+                                  onClick={() => updateEscalation("none")}
+                                >
+                                  None
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isDraft}
+                                  aria-pressed={escConfig.mode === "auto"}
+                                  onClick={() => updateEscalation("auto")}
+                                >
+                                  Auto
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isDraft}
+                                  aria-pressed={escConfig.mode === "manual"}
+                                  onClick={() => updateEscalation("manual", escConfig.roleKey)}
+                                >
+                                  Manual
+                                </button>
+                              </div>
+
+                              {escConfig.mode === "manual" && (
+                                <div className="mt-1.5 space-y-1">
+                                  <label
+                                    htmlFor="wf-node-sod-escalation-role"
+                                    className="text-[11px] font-medium text-[var(--eflow-text-secondary)]"
+                                  >
+                                    Escalate to role when approver submits own item
+                                  </label>
+                                  <select
+                                    id="wf-node-sod-escalation-role"
+                                    disabled={!isDraft}
+                                    aria-invalid={Boolean(escError) || undefined}
+                                    className={
+                                      escError
+                                        ? "border-red-400 focus:border-red-500"
+                                        : undefined
+                                    }
+                                    value={escConfig.roleKey || ""}
+                                    onChange={(e) =>
+                                      updateEscalation("manual", e.target.value || null)
+                                    }
+                                  >
+                                    <option value="">Select escalation role…</option>
+                                    {canUseNearestLeadManual && (
+                                      <option value="nearest_lead">
+                                        Nearest Work Lead (Dynamic)
+                                      </option>
+                                    )}
+                                    {manualOptions.map((role) => {
+                                      const count = resolveStaffForNode(
+                                        {
+                                          nodeType: "role_step",
+                                          targetRoleKey: role.key,
+                                          scopeResolution: selectedNode.scopeResolution,
+                                          specificOfficeId: selectedNode.specificOfficeId,
+                                        },
+                                        staff,
+                                        null,
+                                        soleOfficer?.id ?? null,
+                                      ).length;
+                                      return (
+                                        <option key={role.key} value={role.key}>
+                                          {role.label} ({count}{" "}
+                                          {count === 1 ? "officer" : "officers"})
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+                              )}
+
+                              {escError ? (
+                                <div
+                                  role="alert"
+                                  className="mt-1.5 flex items-start gap-1.5 rounded-md border border-red-300 bg-[var(--eflow-negative-bg)] p-2 text-[11px] text-[var(--eflow-negative-text)]"
+                                >
+                                  <AlertTriangle
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{escError.message}</span>
+                                </div>
+                              ) : escConfig.mode === "auto" && autoTarget ? (
+                                <div className="mt-1.5 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2 text-[11px] leading-relaxed text-[var(--eflow-text-secondary)]">
+                                  <strong className="text-[var(--eflow-text)]">
+                                    Auto → {autoTarget.targetNodeLabel}
+                                  </strong>{" "}
+                                  ({autoTargetRoleLabel}
+                                  {autoTargetStaff.length > 0
+                                    ? `: ${autoTargetStaff.map((p) => p.fullName).join(", ")}`
+                                    : ""}
+                                  ). If{" "}
+                                  {soleOfficer
+                                    ? soleOfficer.fullName
+                                    : "the only available officer"}{" "}
+                                  submits their own item, this stage automatically escalates to{" "}
+                                  <strong>{autoTarget.targetNodeLabel}</strong>.
+                                </div>
+                              ) : escConfig.mode === "manual" && escConfig.roleKey ? (
+                                <div className="mt-1.5 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2 text-[11px] leading-relaxed text-[var(--eflow-text-secondary)]">
+                                  <strong className="text-[var(--eflow-text)]">
+                                    Manual →{" "}
+                                    {getProjectSubRoleMeta(escConfig.roleKey)?.label ||
+                                      roleLabelMap[escConfig.roleKey] ||
+                                      escConfig.roleKey}
+                                  </strong>
+                                  {manualStaff.length > 0
+                                    ? ` (${manualStaff.map((p) => p.fullName).join(", ")})`
+                                    : ""}
+                                  . Used only if the primary approver submits their own item and cannot self-approve.
+                                </div>
+                              ) : isHeadRole && escConfig.mode === "none" ? (
+                                <p className="mt-1 text-[11px] leading-relaxed text-[var(--eflow-text-muted)]">
+                                  Optional for Office Head (top office authority). Switch to Manual only if you want to specify a backup role.
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })()}
+
+                        <div className="eflow-wf-field">
+                          <label>Approval Policy</label>
+                          <div className="eflow-wf-seg eflow-wf-seg--full" role="group" aria-label="Approval policy">
+                            <button
+                              type="button"
+                              disabled={!isDraft}
+                              aria-pressed={selectedNode.approvalPolicy !== "all_in_scope"}
+                              onClick={() =>
+                                updateSelectedNode({ approvalPolicy: "any_one" as WorkflowApprovalPolicy })
+                              }
+                            >
+                              Any 1 Approver
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!isDraft}
+                              aria-pressed={selectedNode.approvalPolicy === "all_in_scope"}
+                              onClick={() =>
+                                updateSelectedNode({ approvalPolicy: "all_in_scope" as WorkflowApprovalPolicy })
+                              }
+                            >
+                              All Required
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      </>
                     )}
 
                     <div className="eflow-wf-field">

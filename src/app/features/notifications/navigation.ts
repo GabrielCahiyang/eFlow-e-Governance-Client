@@ -17,7 +17,8 @@ export type NotificationIntentKind =
   | "collaboration"
   | "conversation"
   | "budget"
-  | "workflow";
+  | "workflow"
+  | "security";
 
 export type NotificationProjectTab =
   | "tasks"
@@ -334,6 +335,26 @@ export function resolveNotificationDestination(
   notification: Notification,
   role: string,
 ): NotificationDestination | null {
+  if (notification.type === "security_alert") {
+    return makeDestination(
+      notification,
+      role === "admin" || role === "super_admin"
+        ? { section: "users", page: "Reported sign-ins" }
+        : null,
+      "security",
+      "Review reported sign-ins",
+    );
+  }
+
+  if (notification.type === "security_new_sign_in") {
+    return makeDestination(
+      notification,
+      { section: "settings", page: "Security" },
+      "security",
+      "Open security settings",
+    );
+  }
+
   if (notification.conversationId) {
     return makeDestination(
       notification,

@@ -96,6 +96,10 @@ export function subscribeRuntimeSystemSettings(listener: () => void): () => void
   };
 }
 
+export function getRuntimeSystemSettings(): RuntimeSystemSettings {
+  return { ...runtimeConfig };
+}
+
 export function getDueSoonWindowDays(): number {
   return runtimeConfig.dueSoonDays;
 }

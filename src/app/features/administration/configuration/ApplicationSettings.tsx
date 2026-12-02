@@ -23,6 +23,10 @@ import {
 } from "./settingsService";
 import { useApplicationSettingsForm } from "./useApplicationSettingsForm";
 import { requestNavigation } from "../../../shared/navigationGuard";
+import {
+  fetchSingleSessionEnforcement,
+  saveSingleSessionEnforcement,
+} from "../../session-security/services/sessionRegistry";
 
 function ApplicationSettingsFormSkeleton() {
   return (
@@ -111,6 +115,51 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
   }, [pending, receipt, error, toast]);
 
   const [focusedField, setFocusedField] = useState<ValidatedFieldKey | null>(null);
+  const [singleSessionEnabled, setSingleSessionEnabled] = useState<boolean>(true);
+  const [singleSessionLoading, setSingleSessionLoading] = useState<boolean>(true);
+  const [singleSessionSaving, setSingleSessionSaving] = useState<boolean>(false);
+
+  useEffect(() => {
+    let live = true;
+    setSingleSessionLoading(true);
+    void fetchSingleSessionEnforcement()
+      .then((enabled) => {
+        if (live) setSingleSessionEnabled(enabled);
+      })
+      .finally(() => {
+        if (live) setSingleSessionLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const handleToggleSingleSession = async (next: boolean) => {
+    if (!canManage || singleSessionSaving || singleSessionLoading) return;
+    const previous = singleSessionEnabled;
+    setSingleSessionEnabled(next);
+    setSingleSessionSaving(true);
+    try {
+      const saved = await saveSingleSessionEnforcement(next);
+      setSingleSessionEnabled(saved);
+      toast(
+        saved
+          ? "One active session per account turned ON."
+          : "One active session per account turned OFF.",
+        "success",
+      );
+    } catch (reason) {
+      setSingleSessionEnabled(previous);
+      toast(
+        reason instanceof Error && reason.message
+          ? reason.message
+          : "Could not update single-session enforcement.",
+        "error",
+      );
+    } finally {
+      setSingleSessionSaving(false);
+    }
+  };
   const [touched, setTouched] = useState<Partial<Record<ValidatedFieldKey, boolean>>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [transientTip, setTransientTip] = useState<{
@@ -821,6 +870,26 @@ function SettingsForm({ canManage, embedded }: { canManage: boolean; embedded: b
                       </span>
                     </div>
                   </label>
+                </div>
+
+                <div className="mt-4 border-t border-[var(--eflow-border)] pt-3.5 space-y-1.5">
+                  <label className="eflow-admin-bento-toggle">
+                    <input
+                      type="checkbox"
+                      disabled={!canManage || singleSessionLoading || singleSessionSaving}
+                      checked={singleSessionEnabled}
+                      onChange={(e) => void handleToggleSingleSession(e.target.checked)}
+                    />
+                    <span>
+                      One active session per account{" "}
+                      {singleSessionSaving ? "(Saving…)" : ""}
+                    </span>
+                  </label>
+                  <p className="text-[11.5px] leading-[1.45] text-[var(--eflow-text-muted)]">
+                    Applies to all staff accounts (including Admin). Signing in on another browser or
+                    device automatically signs out the previous session, explains why, and lets the
+                    user report unrecognized sign-ins to Admin.
+                  </p>
                 </div>
               </section>
 

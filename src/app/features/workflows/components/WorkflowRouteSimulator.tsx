@@ -141,7 +141,7 @@ export function WorkflowRouteSimulator({
             Separation of Duties leaves 0 eligible approvers on{" "}
             {simulation.sodBlockedNodeIds.length}{" "}
             {simulation.sodBlockedNodeIds.length === 1 ? "stage" : "stages"} when submitted by this
-            role. Switch to Nearest Work Lead or assign a backup officer.
+            role. Set Self-Submission Escalation to Auto or Manual on that stage, or assign a backup officer.
           </span>
         </div>
       )}
@@ -208,12 +208,22 @@ export function WorkflowRouteSimulator({
                       )}
                     </span>
                   ) : (
-                    <EligibleApproversPopover
-                      roleLabel={step.roleLabel || step.roleKey || "Approver"}
-                      assignees={step.assignees}
-                      approvalPolicy={step.approvalPolicy}
-                      excludedRequesterCount={step.excludedRequesterCount}
-                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {step.escalatedToLabel && (
+                        <span
+                          className="eflow-wf-pill eflow-wf-pill--positive"
+                          title={step.note}
+                        >
+                          ↗ {step.escalatedToLabel}
+                        </span>
+                      )}
+                      <EligibleApproversPopover
+                        roleLabel={step.roleLabel || step.roleKey || "Approver"}
+                        assignees={step.assignees}
+                        approvalPolicy={step.approvalPolicy}
+                        excludedRequesterCount={step.escalatedToLabel ? 0 : step.excludedRequesterCount}
+                      />
+                    </div>
                   ))}
               </div>
             </div>

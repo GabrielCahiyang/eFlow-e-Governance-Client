@@ -931,7 +931,7 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
                               <GitBranch size={13} aria-hidden="true" />
-                              Approver Review
+                              {activeSelectedWorkflowToken.nodeLabel}
                               <span className="font-normal text-muted-foreground">
                                 · {activeSelectedWorkflowToken.workflowName}
                               </span>

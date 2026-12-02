@@ -33,6 +33,10 @@ import {
   writeLogoutNotice,
 } from '../features/session-security/services/logoutNotice';
 import { clearBrowserSessionActivity } from '../features/session-security/services/sessionActivityStorage';
+import {
+  claimBrowserSession,
+  releaseBrowserSession,
+} from '../features/session-security/services/sessionRegistry';
 import type { UserProfile, UserRole } from '../types';
 import { AuthContext, type AuthContextValue, type LogoutOptions } from './authContextValue';
 
@@ -297,7 +301,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } else {
             await supabase.auth.signOut({ scope: 'local' });
           }
-        } else publishProfile(data ? addCompatAliases(data) : null);
+        } else {
+          publishProfile(data ? addCompatAliases(data) : null);
+          if (data && !loginPortalRef.current) {
+            void claimBrowserSession().catch(() => undefined);
+          }
+        }
       } catch (profileError) {
         if (!active || request !== profileRequest || activeUserIdRef.current !== user.id) return;
         console.error('Failed to load the signed-in eFlow profile:', profileError);
@@ -457,6 +466,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setUserProfile(null);
         return;
+      }
+      if (!options?.skipServerRelease) {
+        await releaseBrowserSession();
       }
       await supabase.auth.signOut({ scope: 'local' });
     } catch (err: any) {

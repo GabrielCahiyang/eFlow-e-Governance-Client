@@ -40,6 +40,8 @@ export const URGENT_NOTIFICATION_TYPES: readonly NotificationType[] = [
   'collaboration_request',
   'workflow_approval',
   'workflow_returned',
+  'security_new_sign_in',
+  'security_alert',
 ];
 
 export const CATEGORY_TYPES: Record<

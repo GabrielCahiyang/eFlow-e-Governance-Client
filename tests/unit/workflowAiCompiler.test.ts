@@ -545,7 +545,7 @@ describe("AI Approval Flow Builder — 12-Gate Deterministic Compiler & Verifier
       }
     });
 
-    it("warns transparently when an existing custom role has 0 active staff", () => {
+    it("hard-blocks compiling a flow when an existing custom role has 0 active staff", () => {
       const raw: AiWorkflowRawResponse = {
         status: "ready",
         assistantMessage: "OJT then Head",
@@ -572,9 +572,9 @@ describe("AI Approval Flow Builder — 12-Gate Deterministic Compiler & Verifier
         currentNodes: [],
         currentEdges: [],
       });
-      expect(compiled.status).toBe("ready");
-      if (compiled.status === "ready") {
-        expect(compiled.advisories.some((a) => /OJT.*0 active staff/i.test(a.title))).toBe(true);
+      expect(compiled.status).toBe("needs_clarification");
+      if (compiled.status === "needs_clarification") {
+        expect(compiled.clarifications.some((c) => /no active.*staff|0 active/i.test(c.message))).toBe(true);
       }
     });
 

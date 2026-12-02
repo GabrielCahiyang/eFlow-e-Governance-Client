@@ -25,6 +25,7 @@ import {
 } from "../engine/graphValidator";
 import {
   WORKFLOW_PROJECT_SUBROLES,
+  getNodeSodEscalation,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
   isProjectSubRoleKey,
@@ -324,11 +325,31 @@ export function WorkflowTableView({
                               {subMeta?.shortBadge || "Dynamic"}
                             </span>
                           ) : (
-                            <EligibleApproversPopover
-                              roleLabel={roleLabel}
-                              assignees={eligibleStaff}
-                              approvalPolicy={node.approvalPolicy}
-                            />
+                            <>
+                              <EligibleApproversPopover
+                                roleLabel={roleLabel}
+                                assignees={eligibleStaff}
+                                approvalPolicy={node.approvalPolicy}
+                              />
+                              {(() => {
+                                const esc = getNodeSodEscalation(node);
+                                if (esc.mode === "none") return null;
+                                const escLabel =
+                                  esc.mode === "auto"
+                                    ? "Auto-escalate"
+                                    : esc.roleKey
+                                      ? `Escalate → ${getProjectSubRoleMeta(esc.roleKey)?.label || roleLabelMap[esc.roleKey] || esc.roleKey}`
+                                      : "Manual escalate";
+                                return (
+                                  <span
+                                    className="eflow-wf-pill eflow-wf-pill--info"
+                                    title="Self-submission escalation (Separation of Duties)"
+                                  >
+                                    ↗ {escLabel}
+                                  </span>
+                                );
+                              })()}
+                            </>
                           )}
                         </div>
                       ) : node.nodeType === "condition_gateway" ? (

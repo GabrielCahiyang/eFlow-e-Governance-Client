@@ -38,6 +38,7 @@ export const administrativePages = [
 export const administrativeSubPages = [
   { label: "Pending Invitations", kind: "People & Access", section: "users", page: "Pending Invitations", adminOnly: true },
   { label: "Lockouts & Security", kind: "People & Access", section: "users", page: "Locked out accounts", adminOnly: true },
+  { label: "Reported Sign-ins", kind: "People & Access", section: "users", page: "Reported sign-ins", adminOnly: true },
   { label: "Role Defaults", kind: "People & Access", section: "users", page: "Role Defaults", adminOnly: true },
   { label: "Individual Access", kind: "People & Access", section: "users", page: "User Access", adminOnly: true },
   { label: "AI Engine", kind: "System", section: "administration", page: "AI Engine", adminOnly: true },
@@ -52,6 +53,8 @@ export const administrativeSubPages = [
 const ADMIN_ONLY_LEGACY_PAGES = new Set([
   "Locked out accounts",
   "Lockouts & Security",
+  "Reported sign-ins",
+  "Reported Sign-ins",
   "Pending Invitations",
   "Project Guests",
   "Role Defaults",
@@ -111,6 +114,8 @@ const PAGE_TO_CANONICAL: Record<string, (typeof administrativePages)[number]["la
   "Project Guests": "People & Accounts",
   "Locked out accounts": "People & Accounts",
   "Lockouts & Security": "People & Accounts",
+  "Reported sign-ins": "People & Accounts",
+  "Reported Sign-ins": "People & Accounts",
   "Roles & Access": "Roles & Access",
   "Role Defaults": "Roles & Access",
   "User Access": "Roles & Access",
@@ -153,6 +158,7 @@ export function resolveSupportPage(section: string, page?: string) {
 export function resolveSupportSubTab(section: string, page?: string): string | undefined {
   if (page === "Pending Invitations") return "invitations";
   if (page === "Locked out accounts" || page === "Lockouts & Security") return "locked-accounts";
+  if (page === "Reported sign-ins" || page === "Reported Sign-ins") return "reported-sign-ins";
   if (page === "Role Defaults" || (section === "permissions" && !page)) return "role-defaults";
   if (page === "User Access" || page === "Individual Access") return "user-access";
   if (page === "AI Engine") return "ai-engine";

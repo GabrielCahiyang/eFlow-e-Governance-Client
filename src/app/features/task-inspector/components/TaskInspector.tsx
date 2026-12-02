@@ -7,7 +7,9 @@ import { pendingTaskDependencies, taskStartBlocker } from '../../tasks';
 import { StaffingDialog, staffingEntryReason } from '../../staffing';
 import { useOrgs } from '../../../hooks/useSupabaseData';
 import { InspectorHeader } from './InspectorHeader';
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { WORKFLOWS_CHANGED_EVENT, fetchActiveEntityStates } from "../../workflows";
+import { isAdminRole } from "../../../shared/roles";
 import { InspectorFiles } from './InspectorFiles';
 import { InspectorProgressUpdates } from './InspectorProgressUpdates';
 import { InspectorExecution } from './InspectorExecution';
@@ -79,6 +81,42 @@ function TaskInspectorContent({
   const { projects } = useProjectsData();
   const { profiles } = useProfiles();
   const { subtasks: taskSubtasks } = useTaskSubtasks(task?.id,user?.id||null);
+  const [hasActiveWorkflowToken, setHasActiveWorkflowToken] = useState(false);
+
+  useEffect(() => {
+    const isAdmin = isAdminRole(userProfile?.role);
+    if (
+      !task?.id ||
+      task.status !== "for_review" ||
+      task.archivedAt ||
+      !user?.id ||
+      isAdmin ||
+      typeof fetchActiveEntityStates !== "function"
+    ) {
+      setHasActiveWorkflowToken(false);
+      return;
+    }
+    let active = true;
+    const loadState = () => {
+      void fetchActiveEntityStates("task_submission", [task.id])
+        .then((states) => {
+          if (!active) return;
+          const st = states?.[task.id];
+          setHasActiveWorkflowToken(
+            Boolean(st?.instanceStatus === "in_progress" && st.canAct && st.tokenId),
+          );
+        })
+        .catch(() => {
+          if (active) setHasActiveWorkflowToken(false);
+        });
+    };
+    loadState();
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadState);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadState);
+    };
+  }, [task?.id, task?.status, task?.archivedAt, task?.updatedAt, user?.id, userProfile?.role]);
 
   if (!task) return null;
   const operationalProject = task.linkedProjectId
@@ -147,7 +185,15 @@ function TaskInspectorContent({
 
   const visibleTabs = TASK_INSPECTOR_SECTIONS;
   const tab = selectedTab;
-  const reviewAvailable = effectiveCanReview && task.status === 'for_review' && canUserReviewTask(task, user?.id, userProfile?.role);
+  const reviewAvailable =
+    task.status === 'for_review' &&
+    !task.archivedAt &&
+    !readOnly &&
+    !executionBlocked &&
+    Boolean(user?.id) &&
+    !isAdminRole(userProfile?.role) &&
+    ((effectiveCanReview && canUserReviewTask(task, user?.id, userProfile?.role)) ||
+      hasActiveWorkflowToken);
   const canExecuteWork = Boolean(capabilities.canPostProgress || canStart || canResume || canSubmit);
   const isPlanningProject =
     isPrivatePlanning ||

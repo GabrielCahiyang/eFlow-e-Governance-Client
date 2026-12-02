@@ -24,7 +24,11 @@ describe('server-owned account sign-in via Supabase web-sign-in edge function',(
       'Content-Type':'application/json',
       apikey:'anon-public-key',
     });
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({email:'person@example.test',password:'password'});
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      email:'person@example.test',
+      password:'password',
+      device_id:expect.stringMatching(/^web-/),
+    });
     expect(fetch.mock.calls[0][1].cache).toBe('no-store');
     expect(fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
     expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
@@ -74,6 +78,11 @@ describe('server-owned account sign-in via Supabase web-sign-in edge function',(
     const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify({access_token:'test-token',refresh_token:'test-refresh'})));
     vi.stubGlobal('fetch',fetch);
     await signInWithAccountProtection('admin@example.test','password','admin');
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({email:'admin@example.test',password:'password',portal:'admin'});
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      email:'admin@example.test',
+      password:'password',
+      portal:'admin',
+      device_id:expect.stringMatching(/^web-/),
+    });
   });
 });

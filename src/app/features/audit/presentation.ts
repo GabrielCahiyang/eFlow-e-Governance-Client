@@ -70,6 +70,12 @@ const ACTION_LABELS: Record<string, string> = {
   "settings.ai_engine.updated": "AI Engine settings updated",
   "settings.presentation.updated": "System branding updated",
   "settings.login_branding.updated": "Sign-in branding updated",
+  "settings.single_session.updated": "Single-session policy updated",
+  "security.session_displaced": "Signed in on another device",
+  "security.contested_session": "Contested account session",
+  "security.unrecognized_signin_reported": "Unrecognized sign-in reported",
+  "security.incident_acknowledged": "Security incident acknowledged",
+  "security.admin_force_signout": "Admin signed out all devices",
   "collaboration.ai_assignment_recommended": "AI collaboration staffing recommended",
 };
 
@@ -123,6 +129,12 @@ const FIELD_LABELS: Record<string, string> = {
   ai_gemini_quota_cascade: "Gemini Free-Tier auto-cascade",
   ai_auto_fallback: "Automatic AI engine failover",
   gemini_key_masked: "Gemini API key",
+  single_session_enforcement: "One active session per account",
+  new_device: "New sign-in device",
+  displaced_device: "Previous device",
+  new_ip: "New sign-in IP",
+  displaced_ip: "Previous IP",
+  incident_id: "Security incident",
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -145,11 +157,11 @@ export function humanizeAuditAction(action: string): string {
 }
 
 export function auditActionTone(action: string): AuditTone {
-  if (/approved|completed|created|published|restored/i.test(action))
+  if (/approved|completed|created|published|restored|incident_acknowledged/i.test(action))
     return "good";
-  if (/changes_requested|rejected|cancelled|deleted|failed/i.test(action))
+  if (/changes_requested|rejected|cancelled|deleted|failed|unrecognized_signin_reported|contested_session|admin_force_signout/i.test(action))
     return "bad";
-  if (/submitted|for_review|reopened|archived/i.test(action)) return "warn";
+  if (/submitted|for_review|reopened|archived|session_displaced/i.test(action)) return "warn";
   if (/updated|assigned|progress|transition/i.test(action)) return "info";
   return "neutral";
 }

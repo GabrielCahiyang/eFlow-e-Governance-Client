@@ -7,6 +7,8 @@ export interface LogoutOptions {
   reason?: LogoutReason;
   preserveNotice?: boolean;
   silent?: boolean;
+  /** True when this session was already displaced or revoked server-side (never wipe the newer device's registry slot). */
+  skipServerRelease?: boolean;
 }
 
 export interface AuthContextValue {

@@ -16,6 +16,8 @@ type DetailSource = Pick<
 export function getNotificationDetail(
   notification: DetailSource,
 ): NotificationDetail | null {
+  // Security notifications store the incident id in `reason`; it is not user-facing text.
+  if (notification.type === "security_new_sign_in" || notification.type === "security_alert") return null;
   const text = notification.reason?.trim();
   if (!text) return null;
 

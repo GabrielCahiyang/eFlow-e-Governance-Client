@@ -29,6 +29,7 @@ export interface WorkflowCanvasNodeData extends Record<string, unknown> {
   roleLabel?: string;
   isDynamicSubRole?: boolean;
   dynamicBadge?: string;
+  escalationBadge?: string | null;
   staffCount?: number;
   approvalPolicy?: WorkflowApprovalPolicy;
   slaLabel?: string | null;
@@ -259,6 +260,14 @@ export function WorkflowStepNode({
             )}
             {!data.isDynamicSubRole && data.approvalPolicy === "all_in_scope" && (
               <span className="eflow-wf-pill eflow-wf-pill--warning">All req.</span>
+            )}
+            {!data.isDynamicSubRole && data.escalationBadge && (
+              <span
+                className="eflow-wf-pill eflow-wf-pill--info max-w-[148px] truncate"
+                title={`Self-submission escalation: ${data.escalationBadge}`}
+              >
+                ↗ {data.escalationBadge}
+              </span>
             )}
             {(data.incomingCount ?? 0) > 1 && data.joinPolicy === "all_incoming" && (
               <span className="eflow-wf-pill eflow-wf-pill--info">Wait all</span>

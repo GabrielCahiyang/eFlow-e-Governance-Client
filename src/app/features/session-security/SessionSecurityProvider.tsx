@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../contexts/AuthContext";
 import {
+  getRuntimeSystemSettings,
   getSessionSecurityPolicy,
   subscribeRuntimeSystemSettings,
 } from "../../shared/systemRuntimeConfig";
@@ -15,11 +17,19 @@ import {
   clearBrowserSessionActivity,
   getSessionActivityStorageKey,
 } from "./services/sessionActivityStorage";
+import {
+  fetchMyDisplacement,
+  getCurrentSessionId,
+  isCurrentSession,
+  isSelfReauthInFlight,
+} from "./services/sessionRegistry";
 import { getInactivityState, isMeaningfulKeyboardEvent, readActivityTimestamp } from "./services/sessionTimeline";
 
 type SessionMessage =
   | { type: "activity"; at: number }
-  | { type: "logout"; at: number; reason: "inactivity" | "manual_warning" };
+  | { type: "logout"; at: number; reason: "inactivity" | "manual_warning" | "displaced" };
+
+const SESSION_CHECK_THROTTLE_MS = 10_000;
 
 function readTabActivityTimestamp(storageKey: string, fallback: number): number {
   try {
@@ -74,6 +84,8 @@ export function SessionSecurityProvider({
   const trailingWriteRef = useRef<number | undefined>(undefined);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const logoutStartedRef = useRef(false);
+  const displacementCheckInFlightRef = useRef(false);
+  const lastSessionVerifyRef = useRef(0);
   const [remainingMs, setRemainingMs] = useState(effectiveTimeoutMs);
   const [warningOpen, setWarningOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -146,8 +158,149 @@ export function SessionSecurityProvider({
     logoutStartedRef.current = true;
     window.clearTimeout(trailingWriteRef.current);
     clearBrowserSessionActivity(userId);
-    await logout({ preserveNotice: true });
+    await logout({ preserveNotice: true, skipServerRelease: true });
   }, [logout, userId]);
+
+  const handleSessionDisplaced = useCallback(async () => {
+    if (logoutStartedRef.current || !userId) return;
+    logoutStartedRef.current = true;
+    window.clearTimeout(trailingWriteRef.current);
+    clearBrowserSessionActivity(userId);
+
+    const supportEmail = getRuntimeSystemSettings().supportEmail?.trim() || undefined;
+    const displacement = await fetchMyDisplacement().catch(() => null);
+
+    if (displacement?.reason === "reported_unrecognized") {
+      writeLogoutNotice({
+        reason: "reported_unrecognized",
+        occurredAt: displacement.occurredAt,
+        supportEmail,
+      });
+    } else if (displacement?.reason === "admin_force_signout") {
+      writeLogoutNotice({
+        reason: "admin_force_signout",
+        occurredAt: displacement.occurredAt,
+        supportEmail,
+      });
+    } else {
+      writeLogoutNotice({
+        reason: "signed_in_elsewhere",
+        incidentId: displacement?.incidentId,
+        reportToken: displacement?.reportToken ?? undefined,
+        newDevice: displacement?.newDevice ?? undefined,
+        displacedDevice: displacement?.displacedDevice ?? undefined,
+        occurredAt: displacement?.occurredAt,
+        supportEmail,
+      });
+    }
+
+    channelRef.current?.postMessage({
+      type: "logout",
+      at: Date.now(),
+      reason: "displaced",
+    } satisfies SessionMessage);
+
+    await logout({ preserveNotice: true, skipServerRelease: true });
+  }, [logout, userId]);
+
+  const verifySingleSession = useCallback(
+    async (options?: { delayMs?: number; force?: boolean }) => {
+      if (!userId || logoutStartedRef.current || displacementCheckInFlightRef.current) return;
+      if (isSelfReauthInFlight()) return;
+      const now = Date.now();
+      if (!options?.force && now - lastSessionVerifyRef.current < SESSION_CHECK_THROTTLE_MS) return;
+
+      displacementCheckInFlightRef.current = true;
+      lastSessionVerifyRef.current = now;
+      try {
+        if (options?.delayMs && options.delayMs > 0) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, options.delayMs));
+        }
+        if (logoutStartedRef.current || isSelfReauthInFlight()) return;
+        const current = await isCurrentSession();
+        if (current === false && !logoutStartedRef.current && !isSelfReauthInFlight()) {
+          await handleSessionDisplaced();
+        }
+      } catch {
+        // Ignore transient network errors; next focus/realtime event will re-check.
+      } finally {
+        displacementCheckInFlightRef.current = false;
+      }
+    },
+    [handleSessionDisplaced, userId],
+  );
+
+  // Realtime + focus/visibility single-active-session watcher
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    let subscribedOnce = false;
+
+    // Initial check on mount (catches tabs reloaded while already displaced).
+    void verifySingleSession({ force: true });
+
+    const registryChannel = supabase
+      .channel(`session-registry:${userId}:${crypto.randomUUID()}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "user_session_registry",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (!active || logoutStartedRef.current || isSelfReauthInFlight()) return;
+          const nextRow = (payload.new ?? null) as {
+            session_id?: string | null;
+            revoke_reason?: string | null;
+          } | null;
+          if (!nextRow) return;
+
+          void getCurrentSessionId().then((localSid) => {
+            if (!active || logoutStartedRef.current || isSelfReauthInFlight()) return;
+            const incomingSid = nextRow.session_id ?? null;
+            // Revoked across all devices (Admin force sign-out or unrecognized report)
+            if (incomingSid === null && nextRow.revoke_reason) {
+              void verifySingleSession({ force: true });
+              return;
+            }
+            // Different session registered — pause briefly so same-browser setSession settles first.
+            if (incomingSid && localSid && incomingSid !== localSid) {
+              void verifySingleSession({ delayMs: 250, force: true });
+            }
+          });
+        },
+      )
+      .subscribe((status) => {
+        if (!active || status !== "SUBSCRIBED") return;
+        if (subscribedOnce) {
+          void verifySingleSession({ force: true });
+        }
+        subscribedOnce = true;
+      });
+
+    const onWindowVerify = () => {
+      if (document.visibilityState === "visible") {
+        void verifySingleSession();
+      }
+    };
+    const onOnlineVerify = () => {
+      void verifySingleSession({ force: true });
+    };
+
+    window.addEventListener("focus", onWindowVerify);
+    window.addEventListener("online", onOnlineVerify);
+    document.addEventListener("visibilitychange", onWindowVerify);
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onWindowVerify);
+      window.removeEventListener("online", onOnlineVerify);
+      document.removeEventListener("visibilitychange", onWindowVerify);
+      void supabase.removeChannel(registryChannel);
+    };
+  }, [userId, verifySingleSession]);
 
   useEffect(() => {
     if (!userId || !storageKey) {

@@ -69,12 +69,14 @@ export function WorkflowActionBar({
     setRemarksError(null);
     setPendingAction(action);
     try {
-      await advanceWorkflowToken(tokenId, action, remarks.trim());
+      const result = await advanceWorkflowToken(tokenId, action, remarks.trim());
       setRemarks("");
       broadcastDomainRefresh();
       toast(
         action === "approve"
-          ? "Step approved."
+          ? result.status === "completed"
+            ? "Approved and completed."
+            : "Stage approved — forwarded to next approver."
           : action === "return"
             ? "Sent back for changes."
             : "Request rejected.",

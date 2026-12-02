@@ -6,8 +6,10 @@ import { RoleDefaultsTab, UserAccessTab } from "../../../permissions";
 import { UsersTab } from "./UsersTab";
 import { PendingActivationsTable } from "./PendingActivationsTable";
 import { LockedAccountsTab } from "./LockedAccountsTab";
+import { ReportedSignInsTab } from "./ReportedSignInsTab";
 import { listPendingActivations } from "../../../account-activation";
 import { readLoginSecurity } from "../../services/loginSecurityService";
+import { listAdminSecurityIncidents } from "../../../session-security/services/sessionRegistry";
 import { requestNavigation } from "../../../../shared/navigationGuard";
 import { writeNavigationLocation } from "../../../navigation";
 import {
@@ -34,6 +36,7 @@ export type UserManagementTab =
   | "users"
   | "invitations"
   | "locked-accounts"
+  | "reported-sign-ins"
   | "role-defaults"
   | "user-access";
 
@@ -41,6 +44,7 @@ const PEOPLE_TABS = new Set<UserManagementTab>([
   "users",
   "invitations",
   "locked-accounts",
+  "reported-sign-ins",
 ]);
 
 export function UserManagement({
@@ -57,7 +61,12 @@ export function UserManagement({
   const canManageUsers = can("users.manage");
   const [tab, setTab] = useState<UserManagementTab>(initialTab);
   const [activationRevision, setActivationRevision] = useState(0);
-  const [attention, setAttention] = useState({ pendingApprovals: 0, pendingTotal: 0, lockedCount: 0 });
+  const [attention, setAttention] = useState({
+    pendingApprovals: 0,
+    pendingTotal: 0,
+    lockedCount: 0,
+    reportedCount: 0,
+  });
   const [localSelectedUserId, setLocalSelectedUserId] = useState("");
   const [localReturnAccountId, setLocalReturnAccountId] = useState("");
   const [localFromDirectory, setLocalFromDirectory] = useState(false);
@@ -83,12 +92,20 @@ export function UserManagement({
   useEffect(() => {
     if (!isAdmin || !canManageUsers || userProfile?.is_active === false || !PEOPLE_TABS.has(tab)) return;
     let live = true;
-    void Promise.allSettled([listPendingActivations(), readLoginSecurity()]).then(([invites, lockouts]) => {
+    void Promise.allSettled([
+      listPendingActivations(),
+      readLoginSecurity(),
+      listAdminSecurityIncidents(100),
+    ]).then(([invites, lockouts, securityIncidents]) => {
       if (!live) return;
       const pendingList = invites.status === "fulfilled" && Array.isArray(invites.value.invitations) ? invites.value.invitations : [];
       const pendingApprovals = pendingList.filter((item) => item.awaiting_authority).length;
       const lockedCount = lockouts.status === "fulfilled" ? lockouts.value.accounts.length : 0;
-      setAttention({ pendingApprovals, pendingTotal: pendingList.length, lockedCount });
+      const reportedCount =
+        securityIncidents.status === "fulfilled"
+          ? securityIncidents.value.filter((item) => item.status !== "acknowledged").length
+          : 0;
+      setAttention({ pendingApprovals, pendingTotal: pendingList.length, lockedCount, reportedCount });
     });
     return () => {
       live = false;
@@ -200,6 +217,39 @@ export function UserManagement({
               : "Lockouts & Security",
             content: <LockedAccountsTab />,
           },
+          {
+            id: "reported-sign-ins",
+            label: attention.reportedCount
+              ? `Reported Sign-ins (${attention.reportedCount})`
+              : "Reported Sign-ins",
+            content: (
+              <ReportedSignInsTab
+                onCountChange={(count) =>
+                  setAttention((prev) =>
+                    prev.reportedCount === count ? prev : { ...prev, reportedCount: count },
+                  )
+                }
+                onOpenAccount={(userId) => {
+                  void requestNavigation(() => {
+                    if (directoryNavigation && onDirectoryNavigationChange) {
+                      onDirectoryNavigationChange((current) => ({
+                        ...current,
+                        selectedUserId: userId,
+                        returnAccountId: userId,
+                        returnFocus: true,
+                      }));
+                    } else {
+                      setLocalSelectedUserId(userId);
+                      setLocalReturnAccountId(userId);
+                      setLocalReturnFocus(true);
+                    }
+                    setTab("users");
+                    writeNavigationLocation("users", "All Users");
+                  });
+                }}
+              />
+            ),
+          },
         ]
       : []),
   ];
@@ -231,6 +281,7 @@ export function UserManagement({
       if (nextTab === "users") writeNavigationLocation("users", "All Users");
       else if (nextTab === "invitations") writeNavigationLocation("users", "Pending Invitations");
       else if (nextTab === "locked-accounts") writeNavigationLocation("users", "Locked out accounts");
+      else if (nextTab === "reported-sign-ins") writeNavigationLocation("users", "Reported sign-ins");
     });
   };
 

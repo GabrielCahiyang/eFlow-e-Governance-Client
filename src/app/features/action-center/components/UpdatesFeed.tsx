@@ -3,11 +3,16 @@ import {
   CheckCheck,
   ExternalLink,
   Search,
+  ShieldAlert,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useConfirmation } from '../../../components/ui/useConfirmation';
+import { writeLogoutNotice } from '../../session-security/services/logoutNotice';
+import { reportMyIncident } from '../../session-security/services/sessionRegistry';
+import { getRuntimeSystemSettings } from '../../../shared/systemRuntimeConfig';
 import {
   markAllNotificationsRead,
   markRecentNotificationRead,
@@ -66,7 +71,9 @@ function UpdatesFeedSkeleton() {
 }
 
 export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) => void }) {
-  const { user, userProfile } = useAuth();
+  const { user, userProfile, logout } = useAuth();
+  const confirmation = useConfirmation();
+  const [reportingId, setReportingId] = useState<string | null>(null);
   const { toast } = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -488,6 +495,49 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                        {item.type === 'security_new_sign_in' && item.reason && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={reportingId !== null}
+                            onClick={async () => {
+                              const incidentId = item.reason?.trim();
+                              if (!incidentId) return;
+                              const ok = await confirmation.confirm({
+                                title: 'Report unrecognized sign-in?',
+                                description:
+                                  'This will alert your Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).',
+                                actionLabel: 'Report & sign out all devices',
+                                danger: true,
+                              });
+                              if (!ok) return;
+                              setReportingId(item.id);
+                              try {
+                                await reportMyIncident(incidentId);
+                                if (user?.id && !read) {
+                                  await markRecentNotificationRead(user.id, item.id).catch(() => undefined);
+                                }
+                                writeLogoutNotice({
+                                  reason: 'reported_unrecognized',
+                                  supportEmail: getRuntimeSystemSettings().supportEmail?.trim() || undefined,
+                                });
+                                await logout({ preserveNotice: true, skipServerRelease: true });
+                              } catch (reason) {
+                                toastRef.current(
+                                  reason instanceof Error && reason.message
+                                    ? reason.message
+                                    : 'Could not send your report. Contact your Admin.',
+                                  'error',
+                                );
+                              } finally {
+                                setReportingId(null);
+                              }
+                            }}
+                          >
+                            <ShieldAlert size={13} aria-hidden="true" />
+                            <span>{reportingId === item.id ? 'Reporting…' : "This wasn't me — Report"}</span>
+                          </Button>
+                        )}
                         <Button
                           data-update-id={item.id}
                           variant="outline"
@@ -571,6 +621,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
           </footer>
         </div>
       )}
+      {confirmation.dialog}
     </section>
   );
 }

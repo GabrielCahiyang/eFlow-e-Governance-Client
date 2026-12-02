@@ -8,6 +8,7 @@ import {
 import "./notificationBell.css";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -23,6 +24,7 @@ import {
   Maximize2,
   Minimize2,
   Search,
+  ShieldAlert,
   Volume2,
   VolumeX,
   X,
@@ -65,6 +67,12 @@ import {
 } from "../../features/settings/personalSettingsStore";
 import { FeedbackState } from "./FeedbackState";
 import { useToast } from "./Toast";
+import { useConfirmation } from "./useConfirmation";
+import { AuthContext } from "../../contexts/authContextValue";
+import { supabase } from "../../../lib/supabase";
+import { writeLogoutNotice } from "../../features/session-security/services/logoutNotice";
+import { reportMyIncident } from "../../features/session-security/services/sessionRegistry";
+import { getRuntimeSystemSettings } from "../../shared/systemRuntimeConfig";
 
 type NotificationFilterTab = "all" | "unread";
 
@@ -115,6 +123,11 @@ export function NotificationBell({
   active?: boolean;
 }) {
   const unreadHintId = React.useId();
+  const auth = useContext(AuthContext);
+  const logout = auth?.logout;
+  const confirmation = useConfirmation();
+  const [reportingSecurityId, setReportingSecurityId] = useState<string | null>(null);
+  const [reportedSecurityIds, setReportedSecurityIds] = useState<Set<string>>(() => new Set());
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [delivery, setDelivery] = useState<{
@@ -450,6 +463,47 @@ export function NotificationBell({
     [markingId, userId],
   );
 
+  const handleReportSecurity = useCallback(
+    async (notification: Notification) => {
+      const incidentId = notification.reason?.trim();
+      if (!incidentId || reportingSecurityId || reportedSecurityIds.has(notification.id)) return;
+      const confirmed = await confirmation.confirm({
+        title: "Report unrecognized sign-in?",
+        description:
+          "This will alert your System Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).",
+        actionLabel: "Report & sign out all devices",
+        danger: true,
+      });
+      if (!confirmed) return;
+      setReportingSecurityId(notification.id);
+      try {
+        await reportMyIncident(incidentId);
+        setReportedSecurityIds((prev) => new Set(prev).add(notification.id));
+        if (userId && !notification.read) {
+          await markRecentNotificationRead(userId, notification.id).catch(() => undefined);
+        }
+        writeLogoutNotice({
+          reason: "reported_unrecognized",
+          supportEmail: getRuntimeSystemSettings().supportEmail?.trim() || undefined,
+        });
+        if (logout) {
+          await logout({ preserveNotice: true, skipServerRelease: true });
+        } else {
+          await supabase.auth.signOut({ scope: "local" });
+        }
+      } catch (reason) {
+        const message =
+          reason instanceof Error && reason.message
+            ? reason.message
+            : "Could not send your report. Contact your Admin.";
+        toastRef.current(message, "error");
+      } finally {
+        setReportingSecurityId(null);
+      }
+    },
+    [confirmation, logout, reportedSecurityIds, reportingSecurityId, userId],
+  );
+
   const handleMarkAllRead = useCallback(async () => {
     if (!userId || markingAll) return;
     const recipient = userId;
@@ -655,6 +709,23 @@ export function NotificationBell({
               >
                 <span>{destination.label}</span>
                 <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {notification.type === "security_new_sign_in" && notification.reason && (
+              <button
+                type="button"
+                className="eflow-notif-item__row-btn"
+                disabled={reportingSecurityId === notification.id || reportedSecurityIds.has(notification.id)}
+                onClick={() => void handleReportSecurity(notification)}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {reportedSecurityIds.has(notification.id)
+                    ? "Reported to Admin"
+                    : reportingSecurityId === notification.id
+                      ? "Reporting…"
+                      : "This wasn't me — Report"}
+                </span>
               </button>
             )}
             {!notification.read && (
@@ -1080,6 +1151,7 @@ export function NotificationBell({
         )}
 
       {renderBannerPortal}
+      {confirmation.dialog}
     </>
   );
 }

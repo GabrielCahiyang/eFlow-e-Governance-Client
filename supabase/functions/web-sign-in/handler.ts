@@ -1,3 +1,5 @@
+import { claimSession } from "./session.ts";
+
 export type LoginPortal = "client" | "admin";
 
 type Config = {
@@ -15,7 +17,7 @@ const invalidFields = "Check the sign-in fields.";
 const invalidCredentials = "Email or password is incorrect.";
 const maxBodyBytes = 32 * 1024;
 const upstreamTimeoutMs = 20_000;
-const allowedPayloadKeys = new Set(["email", "password", "portal"]);
+const allowedPayloadKeys = new Set(["email", "password", "portal", "device_id"]);
 
 function reply(status: number, body: string | Record<string, string>) {
   return Response.json(typeof body === "string" ? { detail: body } : body, {
@@ -104,7 +106,7 @@ function roleMatchesPortal(
 }
 
 async function readCredentials(request: Request): Promise<
-  | { email: string; password: string; portal?: LoginPortal }
+  | { email: string; password: string; portal?: LoginPortal; deviceId?: string }
   | undefined
 > {
   const stream = request.body;
@@ -132,7 +134,7 @@ async function readCredentials(request: Request): Promise<
     const keys = Object.keys(fields);
     if (
       keys.length < 2 ||
-      keys.length > 3 ||
+      keys.length > 4 ||
       keys.some((key) => !allowedPayloadKeys.has(key)) ||
       typeof fields.email !== "string" ||
       typeof fields.password !== "string"
@@ -146,6 +148,13 @@ async function readCredentials(request: Request): Promise<
       portal = fields.portal;
     }
 
+    let deviceId: string | undefined;
+    if (fields.device_id !== undefined && fields.device_id !== null) {
+      if (typeof fields.device_id !== "string" || fields.device_id.length > 120) return;
+      const trimmedId = fields.device_id.trim();
+      if (trimmedId) deviceId = trimmedId;
+    }
+
     const email = fields.email.trim().toLowerCase();
     if (
       email.length < 3 ||
@@ -155,7 +164,7 @@ async function readCredentials(request: Request): Promise<
     ) {
       return;
     }
-    return { email, password: fields.password, portal };
+    return { email, password: fields.password, portal, deviceId };
   } catch {
     return;
   } finally {
@@ -358,6 +367,19 @@ export function createWebSignIn(
         if (result.status !== "success") {
           throw new Error("Unconfirmed login result");
         }
+      }
+
+      if (typeof data?.user?.id === "string" && data.user.id) {
+        await claimSession(
+          fetchUpstream,
+          base,
+          serviceKey,
+          request,
+          data.user.id,
+          data.access_token,
+          "web",
+          credentials.deviceId,
+        );
       }
 
       return reply(200, {

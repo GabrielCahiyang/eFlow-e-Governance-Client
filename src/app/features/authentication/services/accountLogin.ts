@@ -1,4 +1,5 @@
 import { supabase } from '../../../../lib/supabase';
+import { getOrCreateDeviceId } from '../../session-security/services/sessionRegistry';
 import type { LoginPortal } from './loginPortal';
 
 export class AccountSignInError extends Error {
@@ -17,9 +18,10 @@ function resolveWebSignInEndpoint(): { url: string; anonKey: string } {
 /** Only the hosted Supabase Edge Function verifies passwords and records failures; never report a browser counter. */
 export async function signInWithAccountProtection(email: string, password: string, portal?: LoginPortal) {
   const { url, anonKey } = resolveWebSignInEndpoint();
+  const device_id = getOrCreateDeviceId();
   const payload = portal
-    ? { email: email.trim(), password, portal }
-    : { email: email.trim(), password };
+    ? { email: email.trim(), password, portal, device_id }
+    : { email: email.trim(), password, device_id };
   const response = await fetch(url, {
     method: 'POST',
     headers: {

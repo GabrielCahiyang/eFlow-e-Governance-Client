@@ -3,6 +3,7 @@ import { KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { supabase } from '../../../../lib/supabase';
 import { signInWithAccountProtection } from '../../authentication';
+import { beginSelfReauth, endSelfReauth } from '../../session-security/services/sessionRegistry';
 import { Input } from '../../../components/ui/input';
 import { useNavigationBlocker } from '../../../shared/navigationGuard';
 import { validateNewPassword } from '../../../shared/passwordPolicy';
@@ -50,6 +51,7 @@ export function SecuritySettingsPage() {
     }
 
     setSaving(true);
+    beginSelfReauth();
     try {
       await signInWithAccountProtection(user.email, currentPassword);
 
@@ -62,6 +64,7 @@ export function SecuritySettingsPage() {
         : 'Your current password could not be verified, or your session has expired.';
       setResult({ tone: 'error', text: message });
     } finally {
+      endSelfReauth();
       clearPasswords();
       setSaving(false);
     }

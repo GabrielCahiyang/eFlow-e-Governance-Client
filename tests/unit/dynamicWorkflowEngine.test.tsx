@@ -164,6 +164,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       makeNode("acct", "role_step", {
         label: "Accounting Verification",
         targetRoleKey: "accounting_staff",
+        configJson: { sod_escalation_mode: "manual", sod_escalation_role_key: "head" },
       }),
       makeNode("done", "terminal_approved", { label: "Approved for Release" }),
     ];
@@ -183,8 +184,8 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     const check = validateWorkflowGraph(nodes, edges, SAMPLE_STAFF);
     expect(check.valid).toBe(true);
     expect(check.errors).toEqual([]);
-    // Single-officer SoD advisories are non-blocking warnings when only 1 staff holds each role
-    expect(check.warnings.every((w) => w.code === "single_approver_sod_risk")).toBe(true);
+    // Office Head (top authority) is NOT blocked even with 1 officer, and Accounting Staff has Manual escalation set.
+    expect(check.warnings).toEqual([]);
 
     const highRoute = simulateWorkflowRoute(nodes, edges, SAMPLE_STAFF, {
       amount: 65000,
@@ -223,7 +224,7 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     });
     expect(res.valid).toBe(false);
     expect(res.errors.some((e) => e.code === "cycle")).toBe(true);
-    expect(res.warnings.some((w) => w.code === "unstaffed_role")).toBe(true);
+    expect(res.errors.some((e) => e.code === "unstaffed_role")).toBe(true);
 
     const adminNodes = [
       makeNode("start", "start"),
@@ -810,14 +811,14 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
       }),
     );
 
-    // 2. Smart naming warnings catch both placeholder "New Approval Stage" and mismatched "Office Head Review" -> Bagong Role
-    expect(missingCheck.warnings).toContainEqual(
+    // 2. Placeholder "New Approval Stage" and mismatched "Office Head Review" -> Bagong Role are now RED blocking errors
+    expect(missingCheck.errors).toContainEqual(
       expect.objectContaining({
         code: "placeholder_stage_name",
         nodeId: "stage2",
       }),
     );
-    expect(missingCheck.warnings).toContainEqual(
+    expect(missingCheck.errors).toContainEqual(
       expect.objectContaining({
         code: "role_label_mismatch",
         nodeId: "stage1",
@@ -920,15 +921,232 @@ describe("Dynamic Workflow DAG Engine & System Navigation", () => {
     });
     expect(validReturn).toMatchObject({ allowed: true, edgeType: "return_for_revision" });
 
+    const fixedNodes = nodes.map((n) =>
+      n.id === "stage1"
+        ? {
+            ...n,
+            label: "Bagong Role Review",
+            configJson: { sod_escalation_mode: "auto" },
+          }
+        : n.id === "stage2"
+          ? { ...n, label: "Office Head Review" }
+          : n,
+    );
+    const staffWithBagong: WorkflowStaffMember[] = [
+      ...SAMPLE_STAFF,
+      {
+        id: "u-bagong",
+        fullName: "Andres Manili",
+        role: "member",
+        customRoleKey: "bagong_role",
+        effectiveRoleKey: "bagong_role",
+        orgId: "org-ledipo",
+        isActive: true,
+      },
+    ];
     const fixedCheck = validateWorkflowGraph(
-      nodes,
+      fixedNodes,
       [...edgesMissingSecondReturn, makeEdge("e5-ok", "stage2", "start", "return_for_revision")],
-      SAMPLE_STAFF,
-      { bagong_role: "Bagong Role", head: "Head" },
+      staffWithBagong,
+      { bagong_role: "Bagong Role", head: "Office Head" },
       [],
       "task_submission",
     );
     expect(fixedCheck.valid).toBe(true);
     expect(fixedCheck.errors).toEqual([]);
+  });
+
+  it("enforces blocking 1-officer SoD errors with explicit Auto/Manual escalation while never forcing Office Head downward", () => {
+    const ledipoStaff: WorkflowStaffMember[] = [
+      {
+        id: "u-head",
+        fullName: "James Adrian Denoy",
+        role: "head",
+        customRoleKey: null,
+        effectiveRoleKey: "head",
+        orgId: "org-ledipo",
+        isActive: true,
+      },
+      {
+        id: "u-acct",
+        fullName: "Kurt Dichosa",
+        role: "accounting_staff",
+        customRoleKey: null,
+        effectiveRoleKey: "accounting_staff",
+        orgId: "org-ledipo",
+        isActive: true,
+      },
+      {
+        id: "u-bagong",
+        fullName: "Andres Manili",
+        role: "member",
+        customRoleKey: "bagong_role",
+        effectiveRoleKey: "bagong_role",
+        orgId: "org-ledipo",
+        isActive: true,
+      },
+    ];
+    const labels = {
+      bagong_role: "Bagong Role",
+      head: "Office Head",
+      accounting_staff: "Accounting Staff",
+    };
+
+    const start = makeNode("start", "start", { label: "Work Submitted" });
+    const done = makeNode("done", "terminal_approved", {
+      label: "Completed & Verified",
+      actionHook: "complete_work_item",
+    });
+
+    // 1. Office Head alone (1 officer, mode = none) is NEVER blocked
+    const headOnly = validateWorkflowGraph(
+      [start, makeNode("h", "role_step", { label: "Office Head Review", targetRoleKey: "head" }), done],
+      [
+        makeEdge("e1", "start", "h", "approve"),
+        makeEdge("e2", "h", "done", "approve"),
+        makeEdge("e3", "h", "start", "return_for_revision"),
+      ],
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(headOnly.valid).toBe(true);
+    expect(headOnly.errors).toEqual([]);
+
+    // 2. Non-Head 1-officer role (Bagong Role) with mode = none is a BLOCKING ERROR
+    const bagongNone = validateWorkflowGraph(
+      [start, makeNode("b", "role_step", { label: "Bagong Role Review", targetRoleKey: "bagong_role" }), done],
+      [
+        makeEdge("e1", "start", "b", "approve"),
+        makeEdge("e2", "b", "done", "approve"),
+        makeEdge("e3", "b", "start", "return_for_revision"),
+      ],
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(bagongNone.valid).toBe(false);
+    expect(bagongNone.errors).toContainEqual(
+      expect.objectContaining({ code: "single_approver_sod_risk", nodeId: "b" }),
+    );
+
+    // 3. Auto mode with NO next approval stage is a BLOCKING ERROR (never guesses a random custom role)
+    const bagongAutoNoNext = validateWorkflowGraph(
+      [
+        start,
+        makeNode("b", "role_step", {
+          label: "Bagong Role Review",
+          targetRoleKey: "bagong_role",
+          configJson: { sod_escalation_mode: "auto" },
+        }),
+        done,
+      ],
+      [
+        makeEdge("e1", "start", "b", "approve"),
+        makeEdge("e2", "b", "done", "approve"),
+        makeEdge("e3", "b", "start", "return_for_revision"),
+      ],
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(bagongAutoNoNext.valid).toBe(false);
+    expect(bagongAutoNoNext.errors).toContainEqual(
+      expect.objectContaining({ code: "invalid_escalation_config", nodeId: "b" }),
+    );
+
+    // 4. Manual mode with blank role is a BLOCKING ERROR; with explicit role passes & simulates cleanly
+    const bagongManualBlank = validateWorkflowGraph(
+      [
+        start,
+        makeNode("b", "role_step", {
+          label: "Bagong Role Review",
+          targetRoleKey: "bagong_role",
+          configJson: { sod_escalation_mode: "manual" },
+        }),
+        done,
+      ],
+      [
+        makeEdge("e1", "start", "b", "approve"),
+        makeEdge("e2", "b", "done", "approve"),
+        makeEdge("e3", "b", "start", "return_for_revision"),
+      ],
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(bagongManualBlank.valid).toBe(false);
+    expect(bagongManualBlank.errors).toContainEqual(
+      expect.objectContaining({ code: "invalid_escalation_config", nodeId: "b" }),
+    );
+
+    const twoStageManualNodes = [
+      start,
+      makeNode("b", "role_step", {
+        label: "Bagong Role Review",
+        targetRoleKey: "bagong_role",
+        configJson: { sod_escalation_mode: "manual", sod_escalation_role_key: "accounting_staff" },
+      }),
+      makeNode("h", "role_step", { label: "Office Head Review", targetRoleKey: "head" }),
+      done,
+    ];
+    const twoStageEdges = [
+      makeEdge("e1", "start", "b", "approve"),
+      makeEdge("e2", "b", "start", "return_for_revision"),
+      makeEdge("e3", "b", "h", "approve"),
+      makeEdge("e4", "h", "start", "return_for_revision"),
+      makeEdge("e5", "h", "done", "approve"),
+    ];
+    const twoStageManualCheck = validateWorkflowGraph(
+      twoStageManualNodes,
+      twoStageEdges,
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(twoStageManualCheck.valid).toBe(true);
+    expect(twoStageManualCheck.errors).toEqual([]);
+
+    const manualSim = simulateWorkflowRoute(twoStageManualNodes, twoStageEdges, ledipoStaff, {
+      amount: 0,
+      officeId: "org-ledipo",
+      requesterRoleKey: "bagong_role",
+      roleLabels: labels,
+    });
+    expect(manualSim.sodBlockedNodeIds).toEqual([]);
+    const manualStage1 = manualSim.steps.find((s) => s.nodeId === "b");
+    expect(manualStage1?.escalatedToLabel).toBe("Manual → Accounting Staff");
+    expect(manualStage1?.assignees.map((a) => a.fullName)).toEqual(["Kurt Dichosa"]);
+
+    // 5. Auto mode WITH next stage (Office Head Review) passes & simulates Auto -> Office Head Review
+    const twoStageAutoNodes = twoStageManualNodes.map((n) =>
+      n.id === "b" ? { ...n, configJson: { sod_escalation_mode: "auto" } } : n,
+    );
+    const twoStageAutoCheck = validateWorkflowGraph(
+      twoStageAutoNodes,
+      twoStageEdges,
+      ledipoStaff,
+      labels,
+      [],
+      "task_submission",
+    );
+    expect(twoStageAutoCheck.valid).toBe(true);
+    expect(twoStageAutoCheck.errors).toEqual([]);
+
+    const autoSim = simulateWorkflowRoute(twoStageAutoNodes, twoStageEdges, ledipoStaff, {
+      amount: 0,
+      officeId: "org-ledipo",
+      requesterRoleKey: "bagong_role",
+      roleLabels: labels,
+    });
+    expect(autoSim.sodBlockedNodeIds).toEqual([]);
+    const autoStage1 = autoSim.steps.find((s) => s.nodeId === "b");
+    expect(autoStage1?.escalatedToLabel).toBe("Auto → Office Head Review");
+    expect(autoStage1?.assignees.map((a) => a.fullName)).toEqual(["James Adrian Denoy"]);
   });
 });

@@ -72,6 +72,8 @@ export type NotificationType =
   | 'workflow_completed'
   | 'workflow_returned'
   | 'workflow_rejected'
+  | 'security_new_sign_in'
+  | 'security_alert'
   | 'system';
 
 export interface Notification {

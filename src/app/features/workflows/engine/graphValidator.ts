@@ -2,6 +2,7 @@ import dagre from "@dagrejs/dagre";
 import { formatPeso, fromCentavos, toCentavos } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
 import {
+  getNodeSodEscalation,
   getProjectSubRoleMeta,
   getWorkflowEntityCapabilities,
   isMonetaryWorkflowEntityType,
@@ -326,6 +327,78 @@ export interface WorkflowGraphValidationOptions {
   officePettyCashCap?: number;
   /** Effective permission sets per role key (built-in and custom) from Roles & Access. */
   rolePermissions?: ReadonlyMap<string, ReadonlySet<string>> | Record<string, ReadonlySet<string>>;
+  /** Optional Role Hierarchy parent map (roleKey -> parentRoleKey) for Auto SoD escalation parity. */
+  roleHierarchyParentMap?: ReadonlyMap<string, string | null>;
+}
+
+export interface ResolvedAutoEscalationTarget {
+  targetNodeId: string;
+  targetNodeLabel: string;
+  targetRoleKey: string;
+  source: "next_stage";
+}
+
+/**
+ * Resolves the deterministic Auto-Escalation target for a static role_step:
+ * strictly the next downstream approval stage in THIS flow with a different non-Admin role.
+ * NEVER guesses a random custom role or falls back to an uninvolved role.
+ */
+export function resolveNodeAutoEscalationTarget(
+  node: Pick<WorkflowNodeRecord, "id" | "nodeType" | "targetRoleKey">,
+  nodes: readonly WorkflowNodeRecord[],
+  edges: readonly WorkflowEdgeRecord[],
+): ResolvedAutoEscalationTarget | null {
+  const primaryRole = node.targetRoleKey?.trim() || "";
+  if (node.nodeType !== "role_step" || !primaryRole) return null;
+
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const visited = new Set<string>([node.id]);
+  let currId = node.id;
+
+  for (let depth = 0; depth < 8; depth += 1) {
+    const outgoing = edges
+      .filter(
+        (e) =>
+          e.sourceNodeId === currId &&
+          e.edgeType !== "return_for_revision" &&
+          e.edgeType !== "reject",
+      )
+      .sort((a, b) => {
+        const aDef = a.edgeType === "default" ? 1 : 0;
+        const bDef = b.edgeType === "default" ? 1 : 0;
+        if (aDef !== bDef) return aDef - bDef;
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return a.id.localeCompare(b.id);
+      });
+
+    const nextEdge = outgoing[0];
+    if (!nextEdge || visited.has(nextEdge.targetNodeId)) break;
+    visited.add(nextEdge.targetNodeId);
+
+    const nextNode = nodeById.get(nextEdge.targetNodeId);
+    if (!nextNode) break;
+
+    const nextRole = nextNode.targetRoleKey?.trim() || "";
+    if (
+      nextNode.nodeType === "role_step" &&
+      nextRole &&
+      nextRole !== "admin" &&
+      nextRole !== primaryRole
+    ) {
+      return {
+        targetNodeId: nextNode.id,
+        targetNodeLabel: nextNode.label,
+        targetRoleKey: nextRole,
+        source: "next_stage",
+      };
+    }
+    if (nextNode.nodeType === "terminal_approved" || nextNode.nodeType === "terminal_rejected") {
+      break;
+    }
+    currId = nextNode.id;
+  }
+
+  return null;
 }
 
 /** Preserves all 4 numeric threshold operators without collapsing gt/lte into gte/lt. */
@@ -955,14 +1028,14 @@ export function validateWorkflowGraph(
         });
       }
 
-      // Smart naming checks: catch generic placeholder names and misleading role-specific labels
+      // Blocking naming checks: catch generic placeholder names and misleading role-specific labels
       const assignedRoleLabel = node.targetRoleKey
         ? getProjectSubRoleMeta(node.targetRoleKey)?.label ||
           roleLabels[node.targetRoleKey] ||
           node.targetRoleKey
         : null;
       if (/^new approval stage$/i.test(trimmedLabel) || /\(copy\)\s*$/i.test(trimmedLabel)) {
-        warnings.push({
+        errors.push({
           code: "placeholder_stage_name",
           nodeId: node.id,
           field: "label",
@@ -975,19 +1048,19 @@ export function validateWorkflowGraph(
         node.targetRoleKey !== "head" &&
         /\boffice\s+head\b|\bhead\s+(review|approval)\b/i.test(trimmedLabel)
       ) {
-        warnings.push({
+        errors.push({
           code: "role_label_mismatch",
           nodeId: node.id,
           roleKey: node.targetRoleKey,
           field: "label",
-          message: `"${node.label}" is assigned to "${assignedRoleLabel}" instead of Head — rename the stage (e.g. "${assignedRoleLabel} Review") so notifications and audit logs match the actual approver.`,
+          message: `"${node.label}" is assigned to "${assignedRoleLabel}" instead of Office Head — rename the stage (e.g. "${assignedRoleLabel} Review") so notifications and audit logs match the actual approver.`,
         });
       } else if (
         node.targetRoleKey &&
         node.targetRoleKey !== "accounting_staff" &&
         /\baccounting\b/i.test(trimmedLabel)
       ) {
-        warnings.push({
+        errors.push({
           code: "role_label_mismatch",
           nodeId: node.id,
           roleKey: node.targetRoleKey,
@@ -1046,32 +1119,129 @@ export function validateWorkflowGraph(
             message: `"${roleName}" on "${node.label}" has Review Queues ${permAudit.allowedCount}/${permAudit.totalCount} allowed (${missingLabels} denied). Enable Review Queues in Roles & Access so approvers can open Leader Reviews and verify submissions.`,
           });
         }
-        if (staff.length > 0) {
-          const assigned = resolveStaffForNode(node, staff, null);
-          if (assigned.length === 0) {
-            warnings.push({
-              code: "unstaffed_role",
+
+        const escConfig = getNodeSodEscalation(node);
+        const rawMode =
+          typeof node.configJson?.sod_escalation_mode === "string"
+            ? node.configJson.sod_escalation_mode.trim().toLowerCase()
+            : "none";
+        const assigned = staff.length > 0 ? resolveStaffForNode(node, staff, null) : [];
+        const soleOfficerId = assigned.length === 1 ? assigned[0].id : null;
+
+        if (staff.length > 0 && assigned.length === 0) {
+          errors.push({
+            code: "unstaffed_role",
+            nodeId: node.id,
+            roleKey: node.targetRoleKey,
+            field: "targetRoleKey",
+            message: `No active LEDIPO staff currently match "${roleName}" for "${node.label}". Assign at least one active officer before publishing.`,
+          });
+        } else {
+          if (rawMode && !["none", "auto", "manual"].includes(rawMode)) {
+            errors.push({
+              code: "invalid_escalation_config",
+              nodeId: node.id,
+              field: "sodEscalation",
+              message: `Invalid escalation mode on "${node.label}". Choose None, Auto, or Manual.`,
+            });
+          } else if (
+            staff.length > 0 &&
+            assigned.length === 1 &&
+            node.targetRoleKey !== "head" &&
+            escConfig.mode === "none"
+          ) {
+            // Blocking error on non-Head 1-officer stages; Office Head (top authority) is NEVER forced to escalate downward.
+            errors.push({
+              code: "single_approver_sod_risk",
               nodeId: node.id,
               roleKey: node.targetRoleKey,
-              message: `No active LEDIPO staff match "${roleName}" for "${node.label}".`,
+              field: "sodEscalation",
+              message: `Only 1 active LEDIPO officer matches "${node.label}". Set Self-Submission Escalation to Auto or Manual, or assign a second officer to "${roleName}".`,
             });
-          } else {
-            if (assigned.length === 1) {
-              warnings.push({
-                code: "single_approver_sod_risk",
+          } else if (escConfig.mode === "auto") {
+            const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, validEdges);
+            if (!autoTarget) {
+              errors.push({
+                code: "invalid_escalation_config",
                 nodeId: node.id,
-                roleKey: node.targetRoleKey,
-                message: `Only 1 active LEDIPO officer matches "${node.label}" — add a backup if that officer may submit requests.`,
+                field: "sodEscalation",
+                message: `Auto escalation on "${node.label}" requires a next approval stage in this flow. Add a next stage (e.g. Office Head Review) or switch to Manual and pick who should approve.`,
               });
+            } else if (staff.length > 0 && !isProjectSubRoleKey(autoTarget.targetRoleKey)) {
+              const targetStaff = resolveStaffForNode(
+                {
+                  nodeType: "role_step",
+                  targetRoleKey: autoTarget.targetRoleKey,
+                  scopeResolution: node.scopeResolution,
+                  specificOfficeId: node.specificOfficeId,
+                },
+                staff,
+                null,
+                soleOfficerId,
+              );
+              if (targetStaff.length === 0) {
+                const targetRoleLabel =
+                  roleLabels[autoTarget.targetRoleKey] || autoTarget.targetRoleKey;
+                errors.push({
+                  code: "invalid_escalation_config",
+                  nodeId: node.id,
+                  field: "sodEscalation",
+                  message: `Auto escalation target "${targetRoleLabel}" for "${node.label}" has no active independent LEDIPO officers.`,
+                });
+              }
             }
-            if (node.approvalPolicy === "all_in_scope" && assigned.length > 5) {
-              warnings.push({
-                code: "high_quorum_risk",
+          } else if (escConfig.mode === "manual") {
+            if (!escConfig.roleKey) {
+              errors.push({
+                code: "invalid_escalation_config",
                 nodeId: node.id,
-                roleKey: node.targetRoleKey,
-                message: `"${node.label}" requires unanimous approval from all ${assigned.length} eligible officers.`,
+                field: "sodEscalationRoleKey",
+                message: `Select an escalation role for "${node.label}" when Manual escalation is enabled.`,
               });
+            } else if (
+              escConfig.roleKey === "admin" ||
+              escConfig.roleKey === node.targetRoleKey
+            ) {
+              errors.push({
+                code: "invalid_escalation_config",
+                nodeId: node.id,
+                field: "sodEscalationRoleKey",
+                message: `Manual escalation role on "${node.label}" must be a different non-Admin operational role.`,
+              });
+            } else if (staff.length > 0 && escConfig.roleKey !== "nearest_lead") {
+              const escStaff = resolveStaffForNode(
+                {
+                  nodeType: "role_step",
+                  targetRoleKey: escConfig.roleKey,
+                  scopeResolution: node.scopeResolution,
+                  specificOfficeId: node.specificOfficeId,
+                },
+                staff,
+                null,
+                soleOfficerId,
+              );
+              if (escStaff.length === 0) {
+                const escRoleLabel =
+                  getProjectSubRoleMeta(escConfig.roleKey)?.label ||
+                  roleLabels[escConfig.roleKey] ||
+                  escConfig.roleKey;
+                errors.push({
+                  code: "invalid_escalation_config",
+                  nodeId: node.id,
+                  field: "sodEscalationRoleKey",
+                  message: `Selected escalation role "${escRoleLabel}" on "${node.label}" has no active independent LEDIPO officers.`,
+                });
+              }
             }
+          }
+
+          if (staff.length > 0 && node.approvalPolicy === "all_in_scope" && assigned.length > 5) {
+            warnings.push({
+              code: "high_quorum_risk",
+              nodeId: node.id,
+              roleKey: node.targetRoleKey,
+              message: `"${node.label}" requires unanimous approval from all ${assigned.length} eligible officers.`,
+            });
           }
         }
       }
@@ -1383,6 +1553,7 @@ export function simulateWorkflowRoute(
     requesterRoleKey?: string | null;
     roleLabels?: Record<string, string>;
     officeNameMap?: Record<string, string>;
+    roleHierarchyParentMap?: ReadonlyMap<string, string | null>;
   },
 ): RouteSimulationResult {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -1441,7 +1612,7 @@ export function simulateWorkflowRoute(
       node.nodeType === "role_step" && !isSubRole
         ? resolveStaffForNode(node, staff, input.officeId, null)
         : [];
-    const sodAssignees =
+    let sodAssignees =
       node.nodeType === "role_step" && !isSubRole
         ? resolveStaffForNode(node, staff, input.officeId, simulatedRequester?.id ?? null)
         : [];
@@ -1481,7 +1652,72 @@ export function simulateWorkflowRoute(
       excludedRequesterCount > 0 &&
       sodAssignees.length === 0
     ) {
-      sodBlockedNodeIds.push(node.id);
+      const esc = getNodeSodEscalation(node);
+      if (esc.mode === "auto") {
+        const autoTarget = resolveNodeAutoEscalationTarget(node, nodes, edges);
+        if (autoTarget) {
+          const targetLabel =
+            autoTarget.targetNodeLabel ||
+            getProjectSubRoleMeta(autoTarget.targetRoleKey)?.label ||
+            input.roleLabels?.[autoTarget.targetRoleKey] ||
+            autoTarget.targetRoleKey;
+          const escStaff = isProjectSubRoleKey(autoTarget.targetRoleKey)
+            ? []
+            : resolveStaffForNode(
+                {
+                  nodeType: "role_step",
+                  targetRoleKey: autoTarget.targetRoleKey,
+                  scopeResolution: node.scopeResolution,
+                  specificOfficeId: node.specificOfficeId,
+                },
+                staff,
+                input.officeId,
+                simulatedRequester?.id ?? null,
+              );
+          if (isProjectSubRoleKey(autoTarget.targetRoleKey) || escStaff.length > 0) {
+            sodAssignees = escStaff;
+            escalatedToLabel = `Auto → ${targetLabel}`;
+            stepNote = `Auto-escalates to next stage "${targetLabel}" when the sole officer submits their own item.`;
+          } else {
+            sodBlockedNodeIds.push(node.id);
+            stepNote = `Auto-escalation target "${targetLabel}" has 0 independent officers.`;
+          }
+        } else {
+          sodBlockedNodeIds.push(node.id);
+          stepNote =
+            "Auto escalation requires a next approval stage in this flow, or switch to Manual.";
+        }
+      } else if (esc.mode === "manual" && esc.roleKey) {
+        const escLabel =
+          getProjectSubRoleMeta(esc.roleKey)?.label ||
+          input.roleLabels?.[esc.roleKey] ||
+          esc.roleKey;
+        const escStaff = isProjectSubRoleKey(esc.roleKey)
+          ? []
+          : resolveStaffForNode(
+              {
+                nodeType: "role_step",
+                targetRoleKey: esc.roleKey,
+                scopeResolution: node.scopeResolution,
+                specificOfficeId: node.specificOfficeId,
+              },
+              staff,
+              input.officeId,
+              simulatedRequester?.id ?? null,
+            );
+        if (esc.roleKey === "nearest_lead" || escStaff.length > 0) {
+          sodAssignees = escStaff;
+          escalatedToLabel = `Manual → ${escLabel}`;
+          stepNote = `Escalates to your selected role "${escLabel}" when the sole officer submits their own item.`;
+        } else {
+          sodBlockedNodeIds.push(node.id);
+          stepNote = `Selected escalation role "${escLabel}" has 0 independent officers.`;
+        }
+      } else {
+        sodBlockedNodeIds.push(node.id);
+        stepNote =
+          "SoD clash: Submitter is the only officer in this role and no Auto or Manual escalation is configured.";
+      }
     }
 
     if (typeof node.slaHours === "number" && node.slaHours > 0) {

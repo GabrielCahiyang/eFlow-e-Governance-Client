@@ -24,7 +24,33 @@ export type WorkflowScopeResolution =
 
 export type WorkflowJoinPolicy = "any_incoming" | "all_incoming";
 export type WorkflowApprovalPolicy = "any_one" | "all_in_scope";
+export type WorkflowSodEscalationMode = "none" | "auto" | "manual";
 export type WorkflowLayoutDirection = "TB" | "LR";
+
+export interface NodeSodEscalationConfig {
+  mode: WorkflowSodEscalationMode;
+  roleKey: string | null;
+}
+
+export function getNodeSodEscalation(
+  node: Pick<WorkflowNodeRecord, "configJson"> | null | undefined,
+): NodeSodEscalationConfig {
+  const cfg = (node?.configJson ?? {}) as Record<string, unknown>;
+  const rawMode =
+    typeof cfg.sod_escalation_mode === "string"
+      ? cfg.sod_escalation_mode.trim().toLowerCase()
+      : "none";
+  const mode: WorkflowSodEscalationMode =
+    rawMode === "auto" || rawMode === "manual" ? rawMode : "none";
+  const rawRole =
+    typeof cfg.sod_escalation_role_key === "string"
+      ? cfg.sod_escalation_role_key.trim()
+      : "";
+  return {
+    mode,
+    roleKey: mode === "manual" && rawRole ? rawRole : null,
+  };
+}
 export type WorkflowVersionStatus = "draft" | "published" | "archived";
 export type WorkflowInstanceStatus =
   | "in_progress"
