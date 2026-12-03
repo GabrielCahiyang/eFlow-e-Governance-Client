@@ -277,6 +277,107 @@ export interface WorkflowActiveEntityState {
   canAct: boolean;
   canReturn: boolean;
   canReject: boolean;
+  currentStepIndex?: number | null;
+  totalSteps?: number;
+  completedSteps?: number;
+  currentAssignees?: string[];
+  nextNodeLabel?: string | null;
+  nextRoleLabel?: string | null;
+  nextAssignees?: string[];
+}
+
+export interface WorkflowJourneyAssignee {
+  userId: string;
+  fullName: string;
+  roleKey: string;
+  roleLabel: string;
+  hasApproved: boolean;
+}
+
+export interface WorkflowJourneySodInfo {
+  mode: WorkflowSodEscalationMode;
+  triggered: boolean;
+  deduped: boolean;
+  fromRoleLabel?: string | null;
+  toRoleLabel?: string | null;
+  note?: string;
+}
+
+export interface WorkflowJourneyDecisionInfo {
+  action: "approve" | "return" | "reject";
+  actorName: string;
+  actorRoleLabel?: string | null;
+  remarks: string;
+  actedAt: string;
+}
+
+export type WorkflowJourneyStageStatus =
+  | "completed"
+  | "active"
+  | "upcoming"
+  | "escalated_skip"
+  | "returned"
+  | "rejected";
+
+export interface WorkflowApprovalJourneyStage {
+  stepNumber: number;
+  nodeId: string;
+  label: string;
+  targetRoleKey: string | null;
+  targetRoleLabel: string;
+  approvalPolicy: WorkflowApprovalPolicy;
+  slaHours: number | null;
+  status: WorkflowJourneyStageStatus;
+  tokenId: string | null;
+  enteredAt: string | null;
+  dueAt: string | null;
+  approvalsRecorded: number;
+  approvalsRequired: number;
+  canAct: boolean;
+  canReturn: boolean;
+  canReject: boolean;
+  assignees: WorkflowJourneyAssignee[];
+  sodEscalation: WorkflowJourneySodInfo | null;
+  decision: WorkflowJourneyDecisionInfo | null;
+}
+
+export interface WorkflowApprovalJourneyLog {
+  id: string;
+  nodeId: string;
+  nodeLabel: string;
+  action: "start" | "approve" | "reject" | "return" | "system_advance" | "cancel" | "resubmit";
+  actorName: string | null;
+  actorRoleLabel: string | null;
+  remarks: string;
+  actedAt: string;
+}
+
+export interface WorkflowApprovalJourney {
+  instanceId: string;
+  workflowKey: string;
+  workflowName: string;
+  versionNumber: number;
+  entityType: string;
+  entityId: string;
+  entityTitle: string;
+  status: WorkflowInstanceStatus;
+  requesterId: string;
+  requesterName: string;
+  startedAt: string;
+  completedAt: string | null;
+  startLabel: string;
+  terminalLabel: string;
+  currentStepIndex: number | null;
+  totalSteps: number;
+  completedSteps: number;
+  stages: WorkflowApprovalJourneyStage[];
+  logs: WorkflowApprovalJourneyLog[];
+}
+
+export interface WorkflowFinancialSettlementSummary {
+  hasFinancialActivity: boolean;
+  state: "not_applicable" | "cleared" | "pending_accounting" | "changes_requested" | "awaiting_receipts";
+  message?: string | null;
 }
 
 export const MONETARY_WORKFLOW_ENTITY_TYPES = new Set<string>([

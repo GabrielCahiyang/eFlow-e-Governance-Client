@@ -22,6 +22,9 @@ export interface ProjectCompletionReadiness {
   workBlockersCount?: number;
   unreturnedProjectFunding?: number;
   financialCloseoutSummary?: ProjectFinancialCloseoutSummary;
+  hasProjectFinancialActivity?: boolean;
+  requiresCloseoutApprovalFlow?: boolean;
+  closeoutStage1Label?: string | null;
   projectLeadId?: string | null;
   projectLeadName?: string;
   requiresHeadCompletionReview?: boolean;

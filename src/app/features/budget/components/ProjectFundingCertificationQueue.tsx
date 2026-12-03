@@ -21,6 +21,7 @@ import {
   fetchActiveEntityStates,
   WORKFLOWS_CHANGED_EVENT,
 } from "../../workflows/services/workflowService";
+import { ApprovalStageBadgeButton } from "../../workflows/components/ApprovalJourneyStrip";
 import { writeNavigationLocation } from "../../navigation";
 import { useNotificationNavigationIntent } from "../../notifications";
 import { peso } from "./budgetUi";
@@ -331,13 +332,22 @@ export function ProjectFundingCertificationQueue({
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-neutral-900">{item.projectTitle}</h3>
-                      <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        {stageLabel
-                          ? stageLabel
-                          : isHeadStage
-                            ? "Step 1/2 · Pending Head approval"
-                            : "Step 2/2 · Pending Accounting certification"}
-                      </span>
+                      {wf?.instanceId && typeof ApprovalStageBadgeButton === "function" ? (
+                        <ApprovalStageBadgeButton
+                          entityType="project_funding"
+                          entityId={item.id}
+                          entityTitle={`${item.projectTitle} · ${peso.format(item.totalAmount)}`}
+                          workflowState={wf}
+                        />
+                      ) : (
+                        <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          {stageLabel
+                            ? stageLabel
+                            : isHeadStage
+                              ? "Pending Head approval"
+                              : "Pending Accounting certification"}
+                        </span>
+                      )}
                       {roleLabel && (
                         <span className="inline-flex items-center rounded-[5px] border border-neutral-200 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
                           {roleLabel}

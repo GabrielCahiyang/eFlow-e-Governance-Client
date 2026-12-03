@@ -28,6 +28,9 @@ export interface LogoutNotice {
   newDevice?: string;
   displacedDevice?: string;
   supportEmail?: string;
+  accountEmail?: string;
+  isAdminAccount?: boolean;
+  passwordResetSent?: boolean;
 }
 
 export interface LogoutNoticeInput {
@@ -42,6 +45,9 @@ export interface LogoutNoticeInput {
   newDevice?: string;
   displacedDevice?: string;
   supportEmail?: string;
+  accountEmail?: string;
+  isAdminAccount?: boolean;
+  passwordResetSent?: boolean;
 }
 
 export const LOGOUT_NOTICE_EVENT = "eflow-logout-notice-changed";
@@ -94,6 +100,9 @@ export function buildLogoutNotice(input: LogoutNoticeInput): LogoutNotice {
   const newDevice = cleanOptional(input.newDevice);
   const displacedDevice = cleanOptional(input.displacedDevice);
   const supportEmail = cleanOptional(input.supportEmail);
+  const accountEmail = cleanOptional(input.accountEmail);
+  const isAdminAccount = Boolean(input.isAdminAccount);
+  const passwordResetSent = Boolean(input.passwordResetSent);
 
   switch (input.reason) {
     case "inactivity": {
@@ -176,29 +185,52 @@ export function buildLogoutNotice(input: LogoutNoticeInput): LogoutNotice {
             : "Your account was signed in from another browser or device, so this session was automatically signed out."),
         detail:
           input.detail ??
-          "eFlow allows one active session per account at a time. If this wasn’t you, report it to your Admin immediately to sign out all devices and protect your account.",
+          (isAdminAccount
+            ? "eFlow allows one active session per account at a time. If this wasn’t you, sign out all devices and send a password reset link to your email address immediately."
+            : "eFlow allows one active session per account at a time. If this wasn’t you, report it to your Admin immediately to sign out all devices and protect your account."),
         occurredAt,
         incidentId,
         reportToken,
         newDevice,
         displacedDevice,
         supportEmail,
+        accountEmail,
+        isAdminAccount: isAdminAccount || undefined,
       };
 
     case "reported_unrecognized":
       return {
         reason: "reported_unrecognized",
         tone: "danger",
-        badge: "Security report sent",
-        title: input.title ?? "All sessions signed out",
+        badge: isAdminAccount
+          ? passwordResetSent
+            ? "Password reset sent"
+            : "All sessions signed out"
+          : "Security report sent",
+        title:
+          input.title ??
+          (isAdminAccount && passwordResetSent
+            ? "All sessions signed out & reset link sent"
+            : "All sessions signed out"),
         message:
           input.message ??
-          "An unrecognized sign-in was reported on your account, so every active session has been signed out and your Admin has been alerted.",
+          (isAdminAccount
+            ? passwordResetSent && accountEmail
+              ? `An unrecognized sign-in was flagged on your admin account. Every active session has been signed out, and a password reset link was sent to ${accountEmail}.`
+              : "An unrecognized sign-in was flagged on your admin account, so every active session has been signed out and logged in Account Audit."
+            : "An unrecognized sign-in was reported on your account, so every active session has been signed out and your Admin has been alerted."),
         detail:
           input.detail ??
-          "Reset your password now before signing back in to keep your account secure.",
+          (isAdminAccount && passwordResetSent
+            ? "Check your inbox (and spam folder) and use the link to change your password before signing back in."
+            : isAdminAccount
+              ? "Change your password now before signing back in to keep your admin account secure."
+              : "Reset your password now before signing back in to keep your account secure."),
         occurredAt,
         supportEmail,
+        accountEmail,
+        isAdminAccount: isAdminAccount || undefined,
+        passwordResetSent: passwordResetSent || undefined,
       };
 
     case "admin_force_signout":
@@ -285,6 +317,9 @@ export function parseLogoutNotice(raw: string | null): LogoutNotice | null {
         newDevice: cleanOptional(parsed.newDevice),
         displacedDevice: cleanOptional(parsed.displacedDevice),
         supportEmail: cleanOptional(parsed.supportEmail),
+        accountEmail: cleanOptional(parsed.accountEmail),
+        isAdminAccount: parsed.isAdminAccount === true ? true : undefined,
+        passwordResetSent: parsed.passwordResetSent === true ? true : undefined,
       };
     }
   } catch {
@@ -360,4 +395,16 @@ export function clearLogoutNotice(storage?: Storage | null): void {
 /** Standard Philippine timestamp format (`MM/DD/YYYY hh:mmAM/PM`, `Asia/Manila`). */
 export function formatLogoutTimestamp(timestampMs: number): string {
   return formatManilaDateTime(timestampMs, "");
+}
+
+/** Replaces legacy "report it to your Admin" guidance on Admin-owned security notifications. */
+export function formatSecuritySignInNotificationMessage(
+  message: string,
+  isAdminAccount: boolean,
+): string {
+  if (!isAdminAccount || !message) return message;
+  return message.replace(
+    /If this was not you,\s*report it to your Admin\.?/i,
+    "If this was not you, sign out all devices and change your password immediately.",
+  );
 }

@@ -20,6 +20,10 @@ import {
   WORKFLOWS_CHANGED_EVENT,
 } from "../../workflows/services/workflowService";
 import {
+  ApprovalJourneyStrip,
+  ApprovalStageBadgeButton,
+} from "../../workflows/components/ApprovalJourneyStrip";
+import {
   acknowledgePettyCashRelease,
   cancelContextualCashRequest,
   createReceiptSignedUrl,
@@ -306,7 +310,14 @@ export function CashRequestTimeline({
                   <strong className="text-[13px] text-foreground">
                     FR-{String(request.requestNumber).padStart(5, "0")}
                   </strong>
-                  {wfState?.nodeLabel && isPendingApprovalStatus ? (
+                  {wfState?.instanceId && isPendingApprovalStatus && typeof ApprovalStageBadgeButton === "function" ? (
+                    <ApprovalStageBadgeButton
+                      entityType="petty_cash_request"
+                      entityId={request.id}
+                      entityTitle={`FR-${String(request.requestNumber).padStart(5, "0")} · ${request.purpose}`}
+                      workflowState={wfState}
+                    />
+                  ) : wfState?.nodeLabel && isPendingApprovalStatus ? (
                     <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
                       {wfState.nodeLabel}
                     </span>
@@ -344,44 +355,55 @@ export function CashRequestTimeline({
                 {peso.format(request.approvedAmount ?? request.requestedAmount)}
               </strong>
             </div>
-            <div className="mt-3 rounded-lg border border-border bg-muted/25 p-2.5" aria-label="Approval progress">
-              <ol className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px]">
-                {workflow.steps.map((step, index) => (
-                  <li key={step.id} className="inline-flex items-center gap-1.5">
-                    <span
-                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] text-[10px] font-semibold ${
-                        step.state === "complete"
-                          ? "bg-emerald-600 text-white"
-                          : step.state === "current"
-                            ? "bg-[var(--eflow-primary)] text-[var(--eflow-on-primary)]"
+            {isPendingApprovalStatus && wfState?.instanceId && typeof ApprovalJourneyStrip === "function" ? (
+              <div className="mt-3">
+                <ApprovalJourneyStrip
+                  entityType="petty_cash_request"
+                  entityId={request.id}
+                  entityTitle={`FR-${String(request.requestNumber).padStart(5, "0")} · ${request.purpose}`}
+                  compact
+                />
+              </div>
+            ) : (
+              <div className="mt-3 rounded-lg border border-border bg-muted/25 p-2.5" aria-label="Approval progress">
+                <ol className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px]">
+                  {workflow.steps.map((step, index) => (
+                    <li key={step.id} className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] text-[10px] font-semibold ${
+                          step.state === "complete"
+                            ? "bg-emerald-600 text-white"
+                            : step.state === "current"
+                              ? "bg-[var(--eflow-primary)] text-[var(--eflow-on-primary)]"
+                              : step.state === "attention"
+                                ? "bg-amber-600 text-white"
+                                : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {step.state === "complete" ? "✓" : index + 1}
+                      </span>
+                      <span
+                        className={
+                          step.state === "current"
+                            ? "font-semibold text-foreground"
                             : step.state === "attention"
-                              ? "bg-amber-600 text-white"
-                              : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {step.state === "complete" ? "✓" : index + 1}
-                    </span>
-                    <span
-                      className={
-                        step.state === "current"
-                          ? "font-semibold text-foreground"
-                          : step.state === "attention"
-                            ? "font-semibold text-amber-800"
-                            : step.state === "complete"
-                              ? "text-foreground"
-                              : "text-muted-foreground"
-                      }
-                    >
-                      {step.label}
-                    </span>
-                    {index < workflow.steps.length - 1 && (
-                      <span className="text-muted-foreground/60" aria-hidden="true">→</span>
-                    )}
-                  </li>
-                ))}
-              </ol>
-              <p className="mt-1.5 text-[12px] text-muted-foreground">{workflow.nextAction}</p>
-            </div>
+                              ? "font-semibold text-amber-800"
+                              : step.state === "complete"
+                                ? "text-foreground"
+                                : "text-muted-foreground"
+                        }
+                      >
+                        {step.label}
+                      </span>
+                      {index < workflow.steps.length - 1 && (
+                        <span className="text-muted-foreground/60" aria-hidden="true">→</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-1.5 text-[12px] text-muted-foreground">{workflow.nextAction}</p>
+              </div>
+            )}
             <LiquidationStageNotice request={request} liquidation={latest}/>
             {["rejected", "leader_changes_requested", "department_changes_requested"].includes(request.status) &&
               (request.departmentDecisionReason || request.leaderDecisionReason || request.approvalReason) && (

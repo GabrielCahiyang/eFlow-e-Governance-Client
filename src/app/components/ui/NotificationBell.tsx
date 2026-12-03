@@ -21,6 +21,7 @@ import {
   Bell,
   Check,
   CheckCheck,
+  KeyRound,
   Maximize2,
   Minimize2,
   Search,
@@ -70,8 +71,13 @@ import { useToast } from "./Toast";
 import { useConfirmation } from "./useConfirmation";
 import { AuthContext } from "../../contexts/authContextValue";
 import { supabase } from "../../../lib/supabase";
-import { writeLogoutNotice } from "../../features/session-security/services/logoutNotice";
+import { requestPasswordReset } from "../../features/authentication/services/passwordRecovery";
+import {
+  formatSecuritySignInNotificationMessage,
+  writeLogoutNotice,
+} from "../../features/session-security/services/logoutNotice";
 import { reportMyIncident } from "../../features/session-security/services/sessionRegistry";
+import { isAdminRole } from "../../shared/roles";
 import { getRuntimeSystemSettings } from "../../shared/systemRuntimeConfig";
 
 type NotificationFilterTab = "all" | "unread";
@@ -125,6 +131,8 @@ export function NotificationBell({
   const unreadHintId = React.useId();
   const auth = useContext(AuthContext);
   const logout = auth?.logout;
+  const isAdminAccount = isAdminRole(role ?? auth?.userProfile?.role);
+  const accountEmail = (auth?.user?.email || auth?.userProfile?.email || "").trim() || undefined;
   const confirmation = useConfirmation();
   const [reportingSecurityId, setReportingSecurityId] = useState<string | null>(null);
   const [reportedSecurityIds, setReportedSecurityIds] = useState<Set<string>>(() => new Set());
@@ -245,13 +253,21 @@ export function NotificationBell({
               }
 
               const incoming: LiveNotificationBannerItem[] = newUnread.map((item) => {
+                const isAdmin = isAdminRole(roleRef.current);
+                const normalizedItem =
+                  item.type === "security_new_sign_in" && isAdmin
+                    ? {
+                        ...item,
+                        message: formatSecuritySignInNotificationMessage(item.message, true),
+                      }
+                    : item;
                 const dest = roleRef.current
-                  ? resolveNotificationDestination(item, roleRef.current)
+                  ? resolveNotificationDestination(normalizedItem, roleRef.current)
                   : null;
                 return {
                   kind: "single",
-                  key: `single-${item.id}`,
-                  notification: item,
+                  key: `single-${normalizedItem.id}`,
+                  notification: normalizedItem,
                   actionLabel: dest?.label || "Open",
                 };
               });
@@ -267,6 +283,11 @@ export function NotificationBell({
           ) {
             try {
               const first = newUnread[0];
+              const isAdmin = isAdminRole(roleRef.current);
+              const firstMessage =
+                first.type === "security_new_sign_in" && isAdmin
+                  ? formatSecuritySignInNotificationMessage(first.message, true)
+                  : first.message;
               const desktop = new window.Notification(
                 newUnread.length === 1
                   ? first.title || "New eFlow notification"
@@ -274,7 +295,7 @@ export function NotificationBell({
                 {
                   body:
                     newUnread.length === 1
-                      ? first.message || first.taskTitle || "Open eFlow for details."
+                      ? firstMessage || first.taskTitle || "Open eFlow for details."
                       : "Switch back to eFlow to review your new notifications.",
                   tag: newUnread.length === 1 ? `eflow-${first.id}` : "eflow-notif-burst",
                 },
@@ -467,17 +488,44 @@ export function NotificationBell({
     async (notification: Notification) => {
       const incidentId = notification.reason?.trim();
       if (!incidentId || reportingSecurityId || reportedSecurityIds.has(notification.id)) return;
-      const confirmed = await confirmation.confirm({
-        title: "Report unrecognized sign-in?",
-        description:
-          "This will alert your System Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).",
-        actionLabel: "Report & sign out all devices",
-        danger: true,
-      });
+      const confirmed = await confirmation.confirm(
+        isAdminAccount
+          ? {
+              title: "Sign out all devices & change password?",
+              description: accountEmail
+                ? `This will immediately end every active session on your admin account (including this one), record the event in Account Audit, and send a password reset link to ${accountEmail}.`
+                : "This will immediately end every active session on your admin account (including this one), record the event in Account Audit, and take you to reset your password.",
+              actionLabel: accountEmail
+                ? "Send reset link & sign out all"
+                : "Sign out all & change password",
+              danger: true,
+            }
+          : {
+              title: "Report unrecognized sign-in?",
+              description:
+                "This will alert your System Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).",
+              actionLabel: "Report & sign out all devices",
+              danger: true,
+            },
+      );
       if (!confirmed) return;
       setReportingSecurityId(notification.id);
       try {
-        await reportMyIncident(incidentId);
+        await reportMyIncident(
+          incidentId,
+          isAdminAccount
+            ? "Admin requested password reset and signed out all devices."
+            : undefined,
+        );
+        let passwordResetSent = false;
+        if (isAdminAccount && accountEmail) {
+          try {
+            await requestPasswordReset(accountEmail);
+            passwordResetSent = true;
+          } catch {
+            passwordResetSent = false;
+          }
+        }
         setReportedSecurityIds((prev) => new Set(prev).add(notification.id));
         if (userId && !notification.read) {
           await markRecentNotificationRead(userId, notification.id).catch(() => undefined);
@@ -485,6 +533,9 @@ export function NotificationBell({
         writeLogoutNotice({
           reason: "reported_unrecognized",
           supportEmail: getRuntimeSystemSettings().supportEmail?.trim() || undefined,
+          accountEmail,
+          isAdminAccount,
+          passwordResetSent,
         });
         if (logout) {
           await logout({ preserveNotice: true, skipServerRelease: true });
@@ -493,15 +544,25 @@ export function NotificationBell({
         }
       } catch (reason) {
         const message =
-          reason instanceof Error && reason.message
+          reason instanceof Error && reason.message && !isAdminAccount
             ? reason.message
-            : "Could not send your report. Contact your Admin.";
+            : isAdminAccount
+              ? "Could not sign out all sessions right now. Try resetting your password directly."
+              : "Could not send your report. Contact your Admin.";
         toastRef.current(message, "error");
       } finally {
         setReportingSecurityId(null);
       }
     },
-    [confirmation, logout, reportedSecurityIds, reportingSecurityId, userId],
+    [
+      accountEmail,
+      confirmation,
+      isAdminAccount,
+      logout,
+      reportedSecurityIds,
+      reportingSecurityId,
+      userId,
+    ],
   );
 
   const handleMarkAllRead = useCallback(async () => {
@@ -687,7 +748,11 @@ export function NotificationBell({
               </time>
             </div>
             {notification.message && (
-              <span className="eflow-notif-item__message">{notification.message}</span>
+              <span className="eflow-notif-item__message">
+                {notification.type === "security_new_sign_in"
+                  ? formatSecuritySignInNotificationMessage(notification.message, isAdminAccount)
+                  : notification.message}
+              </span>
             )}
             {notification.taskTitle && (
               <span className="eflow-notif-item__context">Task: {notification.taskTitle}</span>
@@ -718,13 +783,23 @@ export function NotificationBell({
                 disabled={reportingSecurityId === notification.id || reportedSecurityIds.has(notification.id)}
                 onClick={() => void handleReportSecurity(notification)}
               >
-                <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                {isAdminAccount ? (
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
                 <span>
                   {reportedSecurityIds.has(notification.id)
-                    ? "Reported to Admin"
+                    ? isAdminAccount
+                      ? "Reset link sent"
+                      : "Reported to Admin"
                     : reportingSecurityId === notification.id
-                      ? "Reporting…"
-                      : "This wasn't me — Report"}
+                      ? isAdminAccount
+                        ? "Securing account…"
+                        : "Reporting…"
+                      : isAdminAccount
+                        ? "This wasn't me — Change password"
+                        : "This wasn't me — Report"}
                 </span>
               </button>
             )}
@@ -762,7 +837,11 @@ export function NotificationBell({
             </time>
           </span>
           {notification.message && (
-            <span className="eflow-notif-item__message">{notification.message}</span>
+            <span className="eflow-notif-item__message">
+              {notification.type === "security_new_sign_in"
+                ? formatSecuritySignInNotificationMessage(notification.message, isAdminAccount)
+                : notification.message}
+            </span>
           )}
           {detail && (
             <span className={`eflow-notif-item__detail eflow-notif-item__detail--${detail.tone}`}>

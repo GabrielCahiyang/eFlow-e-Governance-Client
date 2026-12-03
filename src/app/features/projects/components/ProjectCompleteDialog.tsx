@@ -1,6 +1,6 @@
 import { readableUiError } from '../../../shared/userFacingError';
 import { formatManilaDateTime } from '../../../shared/calendarDisplay';
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ClipboardCheck, Loader2, RotateCcw, Send } from "lucide-react";
 import { Modal } from "../../../components/ui/Modal";
 import { ActionBlockerGroup, type ActionBlockerItem } from "../../../components/ui/action-blockers";
@@ -22,6 +22,12 @@ import { CompletionBlockersList } from './CompletionBlockersList';
 import { ProjectFinancialCloseoutCard } from './ProjectFinancialCloseoutCard';
 import { formatPeso, toCentavos } from '../../../shared/currency';
 import { requestNavigation } from '../../../shared/navigationGuard';
+import {
+  ApprovalJourneyStrip,
+  WORKFLOWS_CHANGED_EVENT,
+  fetchActiveEntityStates,
+  type WorkflowActiveEntityState,
+} from '../../workflows';
 
 export function ProjectCompleteDialog({ projectId, projectTitle, project, onClose, onSuccess, onOpenTask, onOpenGovernance, onResolve, archiveReview = false }: {
   projectId: string;
@@ -84,6 +90,38 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
   const completionReviewStatus =
     readiness?.completionReviewStatus ?? project?.completionReviewStatus ?? 'none';
   const requiresHeadCompletionReview = Boolean(readiness?.requiresHeadCompletionReview);
+  const requiresCloseoutApprovalFlow = Boolean(readiness?.requiresCloseoutApprovalFlow);
+  const closeoutStage1Label = readiness?.closeoutStage1Label || 'closeout clearance';
+  const [closeoutWf, setCloseoutWf] = useState<WorkflowActiveEntityState | null>(null);
+
+  useEffect(() => {
+    if (
+      archiveReview ||
+      completionReviewStatus !== 'requested' ||
+      typeof fetchActiveEntityStates !== 'function'
+    ) {
+      setCloseoutWf(null);
+      return;
+    }
+    let active = true;
+    const loadWf = () => {
+      void fetchActiveEntityStates('project_closeout', [projectId])
+        .then((states) => {
+          if (active) setCloseoutWf(states?.[projectId] ?? null);
+        })
+        .catch(() => {
+          if (active) setCloseoutWf(null);
+        });
+    };
+    loadWf();
+    if (typeof window === 'undefined') return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    };
+  }, [archiveReview, completionReviewStatus, projectId]);
+
   const canSubmitLeadReview = Boolean(
     isNonHeadProjectLead &&
       !archiveReview &&
@@ -100,9 +138,41 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
       requiresHeadCompletionReview &&
       completionReviewStatus === 'requested',
   );
+  const requiresHeadStage1Submit = Boolean(
+    isOfficeHead &&
+      !archiveReview &&
+      requiresCloseoutApprovalFlow &&
+      completionReviewStatus !== 'requested' &&
+      !headReviewingSubmission,
+  );
+  const canSubmitHeadStage1 = Boolean(
+    requiresHeadStage1Submit &&
+      readiness &&
+      !loading &&
+      !checks.error &&
+      (readiness.blockers?.length ?? 0) === 0 &&
+      (readiness.canRequestCompletionReview ?? readiness.status === 'active'),
+  );
+  const waitingOnCloseoutStage = Boolean(
+    !archiveReview &&
+      completionReviewStatus === 'requested' &&
+      closeoutWf?.instanceId &&
+      closeoutWf.instanceStatus === 'in_progress' &&
+      !closeoutWf.canAct,
+  );
+  const closeoutStageWaitReason =
+    waitingOnCloseoutStage && closeoutWf
+      ? `Currently awaiting ${closeoutWf.nodeLabel || 'another approval stage'}${
+          closeoutWf.currentAssignees && closeoutWf.currentAssignees.length > 0
+            ? ` (${closeoutWf.currentAssignees.join(', ')})`
+            : closeoutWf.targetRoleLabel
+              ? ` (${closeoutWf.targetRoleLabel})`
+              : ''
+        } before this project can be marked complete.`
+      : '';
 
   const confirm = async () => {
-    if (!isOfficeHead || !checks.enabled || error || inFlight.current) return;
+    if (!isOfficeHead || !checks.enabled || waitingOnCloseoutStage || error || inFlight.current) return;
     inFlight.current = true;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -130,7 +200,7 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
   };
 
   const submitForHeadReview = async () => {
-    if (!canSubmitLeadReview || inFlight.current) return;
+    if ((!canSubmitLeadReview && !canSubmitHeadStage1) || inFlight.current) return;
     inFlight.current = true;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -138,7 +208,14 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
       await assertActionActor(userProfile.id);
       await requestProjectCompletionReview(projectId, note);
       setNote("");
-      setNotice("Submitted to the Office Head for final completion review.");
+      setNotice(
+        requiresHeadStage1Submit
+          ? `Submitted Project Closeout for ${closeoutStage1Label}.`
+          : "Submitted to the Office Head for final completion review.",
+      );
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(WORKFLOWS_CHANGED_EVENT));
+      }
       await checks.refresh();
     } catch (caught) {
       setError(readableUiError(caught, "Could not submit project for completion review.", 'write'));
@@ -246,17 +323,30 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
         : leadBlockers.length > 0
           ? toModalBlockers(leadBlockers)
           : [checks.reason || 'Completion review cannot be submitted right now.'];
+  const submitHeadStage1Disabled = busy || !canSubmitHeadStage1 || Boolean(error);
+  const submitHeadStage1Blockers: ActionBlockerItem[] | string[] =
+    !submitHeadStage1Disabled || busy || loading
+      ? []
+      : error
+        ? [error]
+        : checks.error
+          ? [checks.error]
+          : displayedBlockers.length > 0
+            ? toModalBlockers(displayedBlockers)
+            : [checks.reason || 'Project closeout cannot be submitted for clearance right now.'];
   const sendChangesDisabled = busy || Boolean(returnFeedbackError);
-  const confirmDisabled = busy || !checks.enabled || Boolean(error);
+  const confirmDisabled = busy || !checks.enabled || waitingOnCloseoutStage || Boolean(error);
   const confirmBlockers: ActionBlockerItem[] | string[] = !confirmDisabled || busy || loading
     ? []
-    : error
-      ? [error]
-      : checks.error
-        ? [checks.error]
-        : displayedBlockers.length > 0
-          ? toModalBlockers(displayedBlockers)
-          : [checks.reason || 'This project is not ready to be marked complete yet.'];
+    : waitingOnCloseoutStage
+      ? [closeoutStageWaitReason]
+      : error
+        ? [error]
+        : checks.error
+          ? [checks.error]
+          : displayedBlockers.length > 0
+            ? toModalBlockers(displayedBlockers)
+            : [checks.reason || 'This project is not ready to be marked complete yet.'];
   const dialogTitle = archiveReview
     ? 'Archive requirements'
     : isNonHeadProjectLead
@@ -285,6 +375,26 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           >
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
             {busy ? 'Submitting…' : 'Submit for Head completion review'}
+          </button>
+        </ActionBlockerGroup>
+      )}
+      {!archiveReview && requiresHeadStage1Submit && !returnMode && (
+        <ActionBlockerGroup
+          actionLabel={`Submit for ${closeoutStage1Label}`}
+          blockers={submitHeadStage1Blockers}
+          busy={busy || loading}
+          onRefresh={() => { setError(''); void checks.refresh(); }}
+          refreshing={loading}
+        >
+          <button
+            type="button"
+            disabled={submitHeadStage1Disabled}
+            aria-describedby="project-completion-reason"
+            onClick={() => void submitForHeadReview()}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#00006b] px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+          >
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+            {busy ? 'Submitting…' : `Submit for ${closeoutStage1Label}`}
           </button>
         </ActionBlockerGroup>
       )}
@@ -319,7 +429,7 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
           </button>
         </>
       )}
-      {!archiveReview && isOfficeHead && !returnMode && (
+      {!archiveReview && isOfficeHead && !requiresHeadStage1Submit && !returnMode && (
         <ActionBlockerGroup
           actionLabel={headReviewingSubmission ? 'Approve & mark complete' : 'Confirm completion'}
           blockers={confirmBlockers}
@@ -352,6 +462,14 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
         <p className="text-sm text-neutral-700">
           Review the Project Lead’s completion submission for <strong>{projectTitle}</strong>. Approving marks this project complete so you can proceed to archiving and blockchain sealing.
         </p>
+      ) : requiresHeadStage1Submit ? (
+        <p className="text-sm text-neutral-700">
+          Before marking <strong>{projectTitle}</strong> complete, submit Project Closeout for <strong>{closeoutStage1Label}</strong> so the configured approval flow completes. Archiving and blockchain sealing remain separate steps.
+        </p>
+      ) : readiness?.financialCloseoutSummary?.fundingNotRequired && !readiness?.hasProjectFinancialActivity ? (
+        <p className="text-sm text-neutral-700">
+          Complete <strong>{projectTitle}</strong>? This changes only this project—not other projects in the work plan. Archiving and blockchain sealing remain separate steps.
+        </p>
       ) : (
         <p className="text-sm text-neutral-700">
           Complete <strong>{projectTitle}</strong>? This changes only this project—not other projects in the work plan. All unused project funding must be manually returned to the Office Budget before this project can be marked complete. Archiving and blockchain sealing remain separate steps.
@@ -369,20 +487,30 @@ export function ProjectCompleteDialog({ projectId, projectTitle, project, onClos
       )}
 
       {!archiveReview && completionReviewStatus === 'requested' && (
-        <div role="status" className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-sm text-blue-950 space-y-1">
-          <p className="flex items-center gap-2 font-semibold">
-            <ClipboardCheck size={16} aria-hidden="true" />
-            Submitted for Office Head final completion review
-          </p>
-          <p className="text-xs text-blue-900/90">
-            Requested by <strong>{readiness?.completionRequestedByName || readiness?.projectLeadName || 'Project Lead'}</strong>
-            {readiness?.completionRequestedAt ? ` on ${formatManilaDateTime(readiness.completionRequestedAt)}` : ''}
-          </p>
-          {readiness?.completionRequestNote && (
-            <p className="pt-1 text-xs text-neutral-800">
-              <span className="font-medium">Project Lead note:</span> {readiness.completionRequestNote}
-            </p>
+        <div className="space-y-2.5">
+          {typeof ApprovalJourneyStrip === 'function' && (
+            <ApprovalJourneyStrip
+              entityType="project_closeout"
+              entityId={projectId}
+              entityTitle={projectTitle}
+              compact
+            />
           )}
+          <div role="status" className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-sm text-blue-950 space-y-1">
+            <p className="flex items-center gap-2 font-semibold">
+              <ClipboardCheck size={16} aria-hidden="true" />
+              Submitted for project closeout approval
+            </p>
+            <p className="text-xs text-blue-900/90">
+              Requested by <strong>{readiness?.completionRequestedByName || readiness?.projectLeadName || 'Project Lead'}</strong>
+              {readiness?.completionRequestedAt ? ` on ${formatManilaDateTime(readiness.completionRequestedAt)}` : ''}
+            </p>
+            {readiness?.completionRequestNote && (
+              <p className="pt-1 text-xs text-neutral-800">
+                <span className="font-medium">Project Lead note:</span> {readiness.completionRequestNote}
+              </p>
+            )}
+          </div>
         </div>
       )}
 

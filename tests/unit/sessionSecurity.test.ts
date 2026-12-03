@@ -5,6 +5,7 @@ import {
   clearSessionActivity,
   formatLogoutTimestamp,
   formatRemainingTime,
+  formatSecuritySignInNotificationMessage,
   getInactivityState,
   getSessionActivityStorageKey,
   hasPendingLogoutNotice,
@@ -116,5 +117,50 @@ describe("session inactivity policy", () => {
     const formatted = formatLogoutTimestamp(Date.parse("2026-08-19T01:30:00Z"));
     expect(formatted).toContain("2026");
     expect(formatted).toMatch(/9:30\s*AM/i);
+  });
+
+  it("persists admin email & password-reset metadata and rewrites legacy self-report guidance for admins", () => {
+    writeLogoutNotice(
+      {
+        reason: "signed_in_elsewhere",
+        incidentId: "inc-1",
+        reportToken: "tok-1",
+        accountEmail: "admin@lgu.gov.ph",
+        isAdminAccount: true,
+      },
+      storage,
+    );
+
+    expect(readLogoutNotice(storage)).toMatchObject({
+      reason: "signed_in_elsewhere",
+      accountEmail: "admin@lgu.gov.ph",
+      isAdminAccount: true,
+      detail: expect.stringMatching(/password reset link to your email address/i),
+    });
+
+    writeLogoutNotice(
+      {
+        reason: "reported_unrecognized",
+        accountEmail: "admin@lgu.gov.ph",
+        isAdminAccount: true,
+        passwordResetSent: true,
+      },
+      storage,
+    );
+
+    expect(readLogoutNotice(storage)).toMatchObject({
+      reason: "reported_unrecognized",
+      badge: "Password reset sent",
+      accountEmail: "admin@lgu.gov.ph",
+      isAdminAccount: true,
+      passwordResetSent: true,
+    });
+
+    const raw =
+      "Your account was signed in on Web · Chrome, so your session on Web · Edge was signed out. If this was not you, report it to your Admin.";
+    expect(formatSecuritySignInNotificationMessage(raw, true)).toContain(
+      "sign out all devices and change your password immediately.",
+    );
+    expect(formatSecuritySignInNotificationMessage(raw, false)).toBe(raw);
   });
 });

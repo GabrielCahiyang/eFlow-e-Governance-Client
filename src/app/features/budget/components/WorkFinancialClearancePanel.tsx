@@ -5,6 +5,13 @@ import { useConfirmation } from "../../../components/ui/useConfirmation";
 import { useToast } from "../../../components/ui/Toast";
 import { readableUiError } from "../../../shared/userFacingError";
 import { subscribeWorkChanges } from "../../../shared/workChanges";
+import {
+  ApprovalJourneyStrip,
+  WORKFLOWS_CHANGED_EVENT,
+  fetchEntityApprovalJourney,
+  type WorkflowApprovalJourney,
+  type WorkflowFinancialSettlementSummary,
+} from "../../workflows";
 import { subscribeCashRequestChanges } from "../services/cashRequestUpdates";
 import {
   fetchWorkFinancialClearance,
@@ -18,6 +25,7 @@ import {
 export function WorkFinancialClearancePanel({
   root,
   node,
+  entityTitle,
   readOnly = false,
   leadName,
   onSaved,
@@ -25,6 +33,7 @@ export function WorkFinancialClearancePanel({
 }: {
   root: string;
   node?: string | null;
+  entityTitle?: string;
   readOnly?: boolean;
   leadName?: string | null;
   onSaved?: () => void | Promise<void>;
@@ -44,9 +53,12 @@ export function WorkFinancialClearancePanel({
   const { toast } = useToast();
   const confirmation = useConfirmation();
   const normalizedNode = node ?? null;
+  const entityType = normalizedNode ? "subtask_submission" : "task_submission";
+  const entityId = normalizedNode ?? root;
   const scope = `finalize-clearance:${root}:${normalizedNode ?? "task"}`;
 
   const [data, setData] = useState<WorkFinancialClearance>();
+  const [journey, setJourney] = useState<WorkflowApprovalJourney | null>(null);
   const [initialLoading, setInitialLoading] = useState(Boolean(actor));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -62,6 +74,7 @@ export function WorkFinancialClearancePanel({
   useEffect(() => {
     hasLoadedOnce.current = false;
     setData(undefined);
+    setJourney(null);
     setError("");
     setInitialLoading(Boolean(actor));
   }, [actor, root, normalizedNode]);
@@ -96,6 +109,7 @@ export function WorkFinancialClearancePanel({
   const refresh = useCallback(async () => {
     if (!actor) {
       setData(undefined);
+      setJourney(null);
       setInitialLoading(false);
       setRefreshing(false);
       setError("");
@@ -108,15 +122,20 @@ export function WorkFinancialClearancePanel({
       setRefreshing(true);
     }
     try {
-      const next = await fetchWorkFinancialClearance(root, normalizedNode);
+      const [next, nextJourney] = await Promise.all([
+        fetchWorkFinancialClearance(root, normalizedNode),
+        typeof fetchEntityApprovalJourney === "function"
+          ? fetchEntityApprovalJourney(entityType, entityId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (run === version.current) {
         hasLoadedOnce.current = true;
         setData(next);
+        setJourney(nextJourney);
         setError("");
       }
     } catch (caught) {
       if (run === version.current) {
-        // Keep last verified snapshot if a background refresh fails transiently
         if (!hasLoadedOnce.current) {
           setData(undefined);
         }
@@ -134,7 +153,7 @@ export function WorkFinancialClearancePanel({
         setRefreshing(false);
       }
     }
-  }, [actor, normalizedNode, root]);
+  }, [actor, entityId, entityType, normalizedNode, root]);
 
   useEffect(() => {
     loadRecovery();
@@ -153,6 +172,7 @@ export function WorkFinancialClearancePanel({
     window.addEventListener("eflow:finance-updated", reload);
     window.addEventListener("eflow:expenses-updated", reload);
     window.addEventListener("eflow:subtask-budget-changed", reload);
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, reload);
     const unsubscribe = subscribeWorkChanges(reload, root);
     const unsubscribeCash = subscribeCashRequestChanges(root, reload);
     const interval = window.setInterval(() => {
@@ -165,16 +185,16 @@ export function WorkFinancialClearancePanel({
       window.removeEventListener("eflow:finance-updated", reload);
       window.removeEventListener("eflow:expenses-updated", reload);
       window.removeEventListener("eflow:subtask-budget-changed", reload);
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, reload);
       unsubscribe();
       unsubscribeCash();
       window.clearInterval(interval);
     };
   }, [actor, loadRecovery, refresh, root]);
 
-  // Keep previous data mounted across background refreshes so the panel NEVER flickers!
   const current = data;
   const isSubmittedOrAccepted = Boolean(
-    current?.completionSubmitted || current?.workAccepted,
+    current?.completionSubmitted || current?.workAccepted || journey,
   );
 
   useEffect(() => {
@@ -280,49 +300,137 @@ export function WorkFinancialClearancePanel({
       current?.workAccepted ||
       current?.workReviewState === "approved",
   );
-  const financeState = current?.completed
-    ? "cleared"
-    : current?.financeState ??
-      (current?.cashOutstanding ? "awaiting_receipts" : "cleared");
 
+  // Only show Accounting settlement when funding or petty cash actually exists on this task/subtask
+  const hasFinancialActivity = Boolean(
+    current?.hasFinancialActivity === true ||
+      current?.cashOutstanding ||
+      (current?.financeState &&
+        current.financeState !== "not_applicable" &&
+        current.financeState !== "cleared") ||
+      (current?.hasFinancialActivity === undefined &&
+        current?.financeState === "cleared"),
+  );
+
+  const financeState: WorkflowFinancialSettlementSummary["state"] = !hasFinancialActivity
+    ? "not_applicable"
+    : current?.completed
+      ? "cleared"
+      : current?.financeState ??
+        (current?.cashOutstanding ? "awaiting_receipts" : "cleared");
+
+  const financialSettlement: WorkflowFinancialSettlementSummary | null = hasFinancialActivity
+    ? {
+        hasFinancialActivity: true,
+        state: financeState,
+        message:
+          current?.financeMessage ??
+          (current?.cashOutstanding
+            ? normalizedNode
+              ? "Submit receipts in Funding details so Accounting can review and approve this subtask's spending."
+              : "Submit receipts and any unused cash return in Task funding so Accounting can settle the released cash."
+            : "All cash and receipts cleared."),
+      }
+    : null;
+
+  // Dynamic scalable UI when a published workflow instance exists (1..N stages)
+  if (journey && !error) {
+    return (
+      <section aria-label="Approval progress" className="space-y-2.5">
+        {confirmation.dialog}
+        <ApprovalJourneyStrip
+          entityType={entityType}
+          entityId={entityId}
+          entityTitle={entityTitle || journey.entityTitle}
+          journey={journey}
+          financialSettlement={financialSettlement}
+        />
+
+        {actionError && (
+          <p
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {actionError}
+          </p>
+        )}
+
+        {recoveryError && (
+          <div
+            role="alert"
+            className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <p>{recoveryError}</p>
+            <button
+              type="button"
+              className="font-medium underline"
+              onClick={loadRecovery}
+            >
+              Retry saved completion check
+            </button>
+          </div>
+        )}
+
+        {!readOnly && ((current?.canFinalize && !current?.completed) || recovery) && (
+          <button
+            type="button"
+            disabled={initialLoading || !!recoveryError || busy}
+            onClick={() => void finalize()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--eflow-primary)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--eflow-primary-hover)] disabled:opacity-50"
+          >
+            <CheckCircle2 size={14} />
+            {busy
+              ? "Saving…"
+              : recovery
+                ? "Check saved completion"
+                : "Finalize completion"}
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  // Fallback for legacy pre-workflow items (still hides Accounting settlement when unfunded!)
   const headerBadge = current?.completed
     ? { label: "Completed", className: "border-emerald-200 bg-emerald-50 text-emerald-900" }
-    : financeState === "changes_requested"
+    : hasFinancialActivity && financeState === "changes_requested"
       ? { label: "Receipt corrections needed", className: "border-rose-200 bg-rose-50 text-rose-800" }
-      : financeState === "pending_accounting"
+      : hasFinancialActivity && financeState === "pending_accounting"
         ? { label: "Awaiting Accounting", className: "border-amber-200 bg-amber-50 text-amber-900" }
-        : financeState === "awaiting_receipts"
+        : hasFinancialActivity && financeState === "awaiting_receipts"
           ? { label: "Submit receipts", className: "border-amber-200 bg-amber-50 text-amber-900" }
           : !workApproved
             ? { label: "Awaiting work approval", className: "border-amber-200 bg-amber-50 text-amber-900" }
-            : { label: "Cleared", className: "border-emerald-200 bg-emerald-50 text-emerald-900" };
+            : { label: "Approved", className: "border-emerald-200 bg-emerald-50 text-emerald-900" };
 
   const summaryMessage = current?.completed
-    ? "Work approval and Accounting financial clearance are both complete."
-    : current?.financeMessage
+    ? hasFinancialActivity
+      ? "Work approval and Accounting financial clearance are both complete."
+      : "Work approval is complete."
+    : hasFinancialActivity && current?.financeMessage
       ? current.financeMessage
-      : current?.cashOutstanding
+      : hasFinancialActivity && current?.cashOutstanding
         ? normalizedNode
           ? "Submit receipts in Funding details so Accounting can review and approve this subtask's spending."
           : "Submit receipts and any unused cash return in Task funding so Accounting can settle the released cash."
         : !workApproved
           ? normalizedNode
-            ? "Receipts are cleared — waiting for Task Lead work approval to auto-complete."
-            : "Financial settlement is complete — waiting for Project Reviewer approval to auto-complete."
+            ? "Waiting for Task Lead work approval."
+            : "Waiting for reviewer approval."
           : leadName
             ? `All approvals complete. ${leadName} can finalize if not yet auto-completed.`
             : "All approvals complete.";
 
   return (
     <section
-      aria-label="Financial clearance"
-      className="rounded-xl border border-border bg-card p-4 space-y-3"
+      aria-label={hasFinancialActivity ? "Approval and financial clearance" : "Approval progress"}
+      className="space-y-3 rounded-xl border border-border bg-card p-4"
     >
       {confirmation.dialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">
-            Completion &amp; financial clearance
+            {hasFinancialActivity ? "Approval & financial clearance" : "Approval progress"}
           </h3>
           {current && (
             <span
@@ -344,9 +452,8 @@ export function WorkFinancialClearancePanel({
         )}
       </div>
 
-      {/* Dual-Gate Approval Checklist */}
       {current && (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className={hasFinancialActivity ? "grid gap-2 sm:grid-cols-2" : "grid gap-2"}>
           <div
             className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
               workApproved
@@ -361,7 +468,13 @@ export function WorkFinancialClearancePanel({
             )}
             <div className="min-w-0">
               <div className="font-semibold">
-                {normalizedNode ? "1. Task Lead approval" : "1. Reviewer approval"}
+                {normalizedNode
+                  ? hasFinancialActivity
+                    ? "1. Task Lead approval"
+                    : "Task Lead approval"
+                  : hasFinancialActivity
+                    ? "1. Reviewer approval"
+                    : "Reviewer approval"}
               </div>
               <div className="text-[11px] opacity-85">
                 {workApproved ? "Approved" : "Pending review"}
@@ -369,35 +482,37 @@ export function WorkFinancialClearancePanel({
             </div>
           </div>
 
-          <div
-            className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
-              financeState === "cleared"
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
-                : financeState === "changes_requested"
-                  ? "border-rose-200 bg-rose-50/70 text-rose-950"
-                  : "border-amber-200 bg-amber-50/70 text-amber-950"
-            }`}
-          >
-            {financeState === "cleared" ? (
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-700" />
-            ) : financeState === "changes_requested" ? (
-              <AlertCircle size={14} className="mt-0.5 shrink-0 text-rose-700" />
-            ) : (
-              <Clock3 size={14} className="mt-0.5 shrink-0 text-amber-700" />
-            )}
-            <div className="min-w-0">
-              <div className="font-semibold">2. Accounting settlement</div>
-              <div className="text-[11px] opacity-85">
-                {financeState === "cleared"
-                  ? "Cleared"
-                  : financeState === "pending_accounting"
-                    ? "Pending Accounting approval"
-                    : financeState === "changes_requested"
-                      ? "Corrections requested"
-                      : "Submit receipts in Funding details"}
+          {hasFinancialActivity && (
+            <div
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                financeState === "cleared"
+                  ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                  : financeState === "changes_requested"
+                    ? "border-rose-200 bg-rose-50/70 text-rose-950"
+                    : "border-amber-200 bg-amber-50/70 text-amber-950"
+              }`}
+            >
+              {financeState === "cleared" ? (
+                <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-700" />
+              ) : financeState === "changes_requested" ? (
+                <AlertCircle size={14} className="mt-0.5 shrink-0 text-rose-700" />
+              ) : (
+                <Clock3 size={14} className="mt-0.5 shrink-0 text-amber-700" />
+              )}
+              <div className="min-w-0">
+                <div className="font-semibold">2. Accounting settlement</div>
+                <div className="text-[11px] opacity-85">
+                  {financeState === "cleared"
+                    ? "Cleared"
+                    : financeState === "pending_accounting"
+                      ? "Pending Accounting approval"
+                      : financeState === "changes_requested"
+                        ? "Corrections requested"
+                        : "Submit receipts in Funding details"}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -417,7 +532,7 @@ export function WorkFinancialClearancePanel({
         >
           {error}
         </p>
-      ) : (
+      ) : hasFinancialActivity || current?.completed ? (
         <p
           role="status"
           className={`rounded-lg border px-3 py-2 text-xs leading-relaxed ${
@@ -435,17 +550,17 @@ export function WorkFinancialClearancePanel({
             </span>
           )}
         </p>
-      )}
+      ) : null}
 
       {recoveryError && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-1"
+          className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <p>{recoveryError}</p>
           <button
             type="button"
-            className="underline font-medium"
+            className="font-medium underline"
             onClick={loadRecovery}
           >
             Retry saved completion check

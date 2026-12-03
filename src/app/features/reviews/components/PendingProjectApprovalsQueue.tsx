@@ -23,6 +23,12 @@ import {
   type PendingNonHeadProjectApproval,
   type Project,
 } from "../../projects";
+import {
+  ApprovalStageBadgeButton,
+  WORKFLOWS_CHANGED_EVENT,
+  fetchActiveEntityStates,
+  type WorkflowActiveEntityState,
+} from "../../workflows";
 
 const MAX_APPROVAL_FEEDBACK = 2000;
 
@@ -44,6 +50,9 @@ export function PendingProjectApprovalsQueue({
   focusProjectId?: string;
 }) {
   const [items, setItems] = useState<PendingNonHeadProjectApproval[]>([]);
+  const [workflowStates, setWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -59,6 +68,7 @@ export function PendingProjectApprovalsQueue({
   const load = useCallback(async () => {
     if (!orgId) {
       setItems([]);
+      setWorkflowStates({});
       setLoading(false);
       return;
     }
@@ -67,6 +77,15 @@ export function PendingProjectApprovalsQueue({
     try {
       const next = await listPendingProjectApprovals(orgId);
       setItems(next);
+      if (next.length > 0 && typeof fetchActiveEntityStates === "function") {
+        const states = await fetchActiveEntityStates(
+          "project_opening",
+          next.map((entry) => entry.projectId),
+        ).catch(() => ({} as Record<string, WorkflowActiveEntityState>));
+        setWorkflowStates(states ?? {});
+      } else {
+        setWorkflowStates({});
+      }
     } catch (caught) {
       setError(
         readableUiError(caught, "Could not load pending project approvals.", "read"),
@@ -80,7 +99,11 @@ export function PendingProjectApprovalsQueue({
     void load();
     const onSetupUpdate = () => void load();
     window.addEventListener("eflow:project-setup", onSetupUpdate);
-    return () => window.removeEventListener("eflow:project-setup", onSetupUpdate);
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, onSetupUpdate);
+    return () => {
+      window.removeEventListener("eflow:project-setup", onSetupUpdate);
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, onSetupUpdate);
+    };
   }, [load, projects]);
 
   useEffect(() => {
@@ -221,9 +244,18 @@ export function PendingProjectApprovalsQueue({
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
-                      <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        Awaiting Head approval
-                      </span>
+                      {workflowStates[item.projectId]?.instanceId && typeof ApprovalStageBadgeButton === "function" ? (
+                        <ApprovalStageBadgeButton
+                          entityType="project_opening"
+                          entityId={item.projectId}
+                          entityTitle={item.title}
+                          workflowState={workflowStates[item.projectId]}
+                        />
+                      ) : (
+                        <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Awaiting Head approval
+                        </span>
+                      )}
                       <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                         {item.fundingNotRequired ? "No funding required" : "Funded project"}
                       </span>

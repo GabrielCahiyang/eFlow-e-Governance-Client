@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useAuth } from "../../contexts/AuthContext";
+import { isAdminRole } from "../../shared/roles";
 import {
   getRuntimeSystemSettings,
   getSessionSecurityPolicy,
@@ -61,8 +62,10 @@ export function SessionSecurityProvider({
   timeoutMs?: number;
   warningLeadMs?: number;
 }) {
-  const { user, logout } = useAuth();
+  const { user, userProfile, logout } = useAuth();
   const userId = user?.id;
+  const accountEmail = (user?.email || userProfile?.email || "").trim() || undefined;
+  const isAdminAccount = isAdminRole(userProfile?.role);
   const storageKey = userId ? getSessionActivityStorageKey(userId) : "";
 
   const [runtimePolicy, setRuntimePolicy] = useState(getSessionSecurityPolicy);
@@ -175,12 +178,16 @@ export function SessionSecurityProvider({
         reason: "reported_unrecognized",
         occurredAt: displacement.occurredAt,
         supportEmail,
+        accountEmail,
+        isAdminAccount,
       });
     } else if (displacement?.reason === "admin_force_signout") {
       writeLogoutNotice({
         reason: "admin_force_signout",
         occurredAt: displacement.occurredAt,
         supportEmail,
+        accountEmail,
+        isAdminAccount,
       });
     } else {
       writeLogoutNotice({
@@ -191,6 +198,8 @@ export function SessionSecurityProvider({
         displacedDevice: displacement?.displacedDevice ?? undefined,
         occurredAt: displacement?.occurredAt,
         supportEmail,
+        accountEmail,
+        isAdminAccount,
       });
     }
 
@@ -201,7 +210,7 @@ export function SessionSecurityProvider({
     } satisfies SessionMessage);
 
     await logout({ preserveNotice: true, skipServerRelease: true });
-  }, [logout, userId]);
+  }, [accountEmail, isAdminAccount, logout, userId]);
 
   const verifySingleSession = useCallback(
     async (options?: { delayMs?: number; force?: boolean }) => {

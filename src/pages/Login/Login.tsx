@@ -194,8 +194,13 @@ export function Login() {
     void loginWithCredentials(account.email, account.password);
   };
 
-  const openForgotPassword = () => {
-    setForgotEmail(email.trim());
+  const openForgotPassword = (overrideEmail?: unknown) => {
+    const prefill =
+      (typeof overrideEmail === "string" ? overrideEmail.trim() : "") ||
+      email.trim() ||
+      logoutNotice?.accountEmail?.trim() ||
+      "";
+    setForgotEmail(prefill);
     setForgotFieldError(undefined);
     setForgotError(null);
     setForgotSentTo(null);
@@ -724,6 +729,7 @@ export function Login() {
         <LogoutReasonModal
           notice={logoutNotice}
           isAdminPortal={isAdminPortal}
+          prefilledEmail={email}
           onDismiss={handleDismissLogoutNotice}
           onRequestPasswordReset={openForgotPassword}
         />

@@ -18,6 +18,7 @@ import {
   type CashReviewFocus,
 } from '../../budget';
 import {
+  ApprovalStageBadgeButton,
   WORKFLOWS_CHANGED_EVENT,
   WorkflowActionBar,
   fetchActiveEntityStates,
@@ -148,13 +149,24 @@ export function TaskReviewPanel({
           />
           <div className="space-y-2.5 rounded-lg border border-[#0d544f]/20 bg-teal-50/40 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
-                <GitBranch size={13} aria-hidden="true" />
-                {workflowState.nodeLabel || "Review Stage"}
-                <span className="font-normal text-muted-foreground">
-                  · {workflowState.workflowName || "Task Output Review"}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
+                  <GitBranch size={13} aria-hidden="true" />
+                  {workflowState.nodeLabel || "Review Stage"}
+                  <span className="font-normal text-muted-foreground">
+                    · {workflowState.workflowName || "Task Output Review"}
+                  </span>
                 </span>
-              </span>
+                {typeof ApprovalStageBadgeButton === "function" && (
+                  <ApprovalStageBadgeButton
+                    entityType="task_submission"
+                    entityId={task.id}
+                    entityTitle={task.title}
+                    workflowState={workflowState}
+                    stageLabel="View steps"
+                  />
+                )}
+              </div>
               {workflowState.dueAt ? (
                 <span className="text-[11px] text-muted-foreground tabular-nums">
                   Due {formatManilaDateTime(workflowState.dueAt)}
@@ -183,13 +195,30 @@ export function TaskReviewPanel({
       ) : !loading && !error && waitingOnOtherWorkflowStage && workflowState ? (
         <div
           role="status"
-          className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2.5 text-[12px] text-[var(--eflow-text-secondary)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] px-3 py-2.5 text-[12px] text-[var(--eflow-text-secondary)]"
         >
-          Currently awaiting{" "}
-          <strong className="text-[var(--eflow-text)]">
-            {workflowState.nodeLabel || "another approval stage"}
-          </strong>
-          {workflowState.targetRoleLabel ? ` (${workflowState.targetRoleLabel})` : ""} before the next review step.
+          <span>
+            Currently awaiting{" "}
+            <strong className="text-[var(--eflow-text)]">
+              {workflowState.nodeLabel || "another approval stage"}
+            </strong>
+            {workflowState.currentAssignees && workflowState.currentAssignees.length > 0
+              ? ` (${workflowState.currentAssignees.join(", ")})`
+              : workflowState.targetRoleLabel
+                ? ` (${workflowState.targetRoleLabel})`
+                : ""}{" "}
+            {workflowState.nextNodeLabel
+              ? `· Next: ${workflowState.nextNodeLabel}`
+              : "before the next review step."}
+          </span>
+          {typeof ApprovalStageBadgeButton === "function" && (
+            <ApprovalStageBadgeButton
+              entityType="task_submission"
+              entityId={task.id}
+              entityTitle={task.title}
+              workflowState={workflowState}
+            />
+          )}
         </div>
       ) : showDecision && !loading && !error && effectiveCanReview && latest ? (
         <ReviewDecisionForm

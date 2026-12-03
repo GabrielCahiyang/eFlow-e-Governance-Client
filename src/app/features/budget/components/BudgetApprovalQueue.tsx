@@ -20,6 +20,7 @@ import {
   fetchActiveEntityStates,
   WORKFLOWS_CHANGED_EVENT,
 } from "../../workflows/services/workflowService";
+import { ApprovalStageBadgeButton } from "../../workflows/components/ApprovalJourneyStrip";
 import {
   createReceiptSignedUrl,
   authorizeLateLiquidation,
@@ -504,11 +505,18 @@ export function BudgetApprovalQueue({
             );
             const workflowBadges = hasActiveWorkflow ? (
               <>
-                {wf?.nodeLabel && (
+                {wf?.instanceId && typeof ApprovalStageBadgeButton === "function" ? (
+                  <ApprovalStageBadgeButton
+                    entityType="petty_cash_request"
+                    entityId={item.id}
+                    entityTitle={`FR-${String(item.requestNumber).padStart(5, "0")} · ${hierarchy || item.purpose}`}
+                    workflowState={wf}
+                  />
+                ) : wf?.nodeLabel ? (
                   <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
                     {wf.nodeLabel}
                   </span>
-                )}
+                ) : null}
                 {wf?.targetRoleLabel && (
                   <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground">
                     {wf.targetRoleLabel}
@@ -603,7 +611,11 @@ export function BudgetApprovalQueue({
                     ) : (
                       <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                         Waiting on: {wf?.nodeLabel || "Approval"}
-                        {wf?.targetRoleLabel ? ` (${wf.targetRoleLabel})` : ""}
+                        {wf?.currentAssignees && wf.currentAssignees.length > 0
+                          ? ` (${wf.currentAssignees.join(", ")})`
+                          : wf?.targetRoleLabel
+                            ? ` (${wf.targetRoleLabel})`
+                            : ""}
                       </span>
                     )
                   ) : (

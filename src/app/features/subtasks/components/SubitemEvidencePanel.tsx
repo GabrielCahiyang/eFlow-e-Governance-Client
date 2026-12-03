@@ -84,6 +84,7 @@ export function SubitemEvidencePanel({
         <WorkFinancialClearancePanel
           root={tree.root.id}
           node={node.id}
+          entityTitle={node.title}
           readOnly={scopeReadOnly || startPaused || tree.root.project_status === 'on_hold'}
           leadName={tree.people.find((person) => person.id === node.lead_id)?.name}
           onSaved={onChanged}

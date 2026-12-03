@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Banknote, Clock3, Plus, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { isAdminRole } from '../../../shared/roles';
@@ -9,10 +9,13 @@ import { Modal } from '../../../components/ui/Modal';
 import { ActionBlockerGroup, type ActionBlockerItem } from '../../../components/ui/action-blockers';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { StatusPill } from '../../../components/ui/workspace/StatusPill';
+import type { WorkflowActiveEntityState } from '../../workflows/types';
 import {
   advanceWorkflowToken,
+  fetchActiveEntityStates,
   WORKFLOWS_CHANGED_EVENT,
 } from '../../workflows/services/workflowService';
+import { ApprovalStageBadgeButton } from '../../workflows/components/ApprovalJourneyStrip';
 import { OfficeCashDialog, actionLabels } from './OfficeCashDialog';
 import { OfficeCashReturnBadge } from './OfficeCashReturnBadge';
 import { computeReturnedAmount, getLiquidationDueStatus } from '../validation/officeCashValidation';
@@ -85,6 +88,40 @@ function PettyCashRequestsTable({
   onStartAction: (action: PettyAction, request: OfficeCashRequest, options?: { returnOnly?: boolean }) => void;
   onOpenReceiptError: (message: string) => void;
 }) {
+  const [workflowStates, setWorkflowStates] = useState<Record<string, WorkflowActiveEntityState>>({});
+  const trackableIdsKey = useMemo(
+    () =>
+      requests
+        .filter((item) => item.status === 'pending' || item.status === 'approved')
+        .map((item) => item.id)
+        .sort()
+        .join(','),
+    [requests],
+  );
+  useEffect(() => {
+    if (typeof fetchActiveEntityStates !== 'function') return;
+    const ids = trackableIdsKey ? trackableIdsKey.split(',') : [];
+    if (!ids.length) {
+      setWorkflowStates({});
+      return;
+    }
+    let mounted = true;
+    const load = () => {
+      void fetchActiveEntityStates('office_petty_cash', ids)
+        .then((states) => {
+          if (mounted) setWorkflowStates(states ?? {});
+        })
+        .catch(() => {});
+    };
+    load();
+    if (typeof window === 'undefined') return () => { mounted = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, load);
+    return () => {
+      mounted = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, load);
+    };
+  }, [trackableIdsKey]);
+
   const button = (
     action: PettyAction,
     r: OfficeCashRequest,
@@ -148,15 +185,16 @@ function PettyCashRequestsTable({
               !isAdmin && actor !== r.requester && r.status === 'receipt_approved' && r.headCanSettle === true;
             const hasAccountingSettlementPerm =
               !isAdmin && (hasPerm('accounting.settle_liquidation') || role === 'accounting_staff');
+            const wfState = workflowStates[r.id] ?? null;
             const statusLabel =
-              r.status === 'pending' && r.workflowStageLabel
-                ? r.workflowStageLabel
+              r.status === 'pending' && (wfState?.nodeLabel || r.workflowStageLabel)
+                ? (wfState?.nodeLabel || r.workflowStageLabel)!
                 : r.status === 'receipt_approved' && spent <= 0 && returned > 0
                   ? 'Awaiting return confirmation'
                   : statusLabels[r.status] || r.status.replace(/_/g, ' ');
             const workflowDueLabel =
-              r.status === 'pending' && r.workflowDueAt
-                ? formatManilaDateTime(r.workflowDueAt, '')
+              r.status === 'pending' && (wfState?.dueAt || r.workflowDueAt)
+                ? formatManilaDateTime((wfState?.dueAt || r.workflowDueAt)!, '')
                 : '';
 
             return (
@@ -192,11 +230,26 @@ function PettyCashRequestsTable({
                       tone={statusTone[r.status as keyof typeof statusTone]}
                     />
                   </span>
-                  {r.status === 'pending' && r.workflowRoleLabel && (
-                    <small className="opc-breakdown">
-                      {canApprovePending ? 'Approver' : 'Waiting on'}: {r.workflowRoleLabel}
-                    </small>
+                  {wfState?.instanceId && typeof ApprovalStageBadgeButton === 'function' && (
+                    <div className="mt-1">
+                      <ApprovalStageBadgeButton
+                        entityType="office_petty_cash"
+                        entityId={r.id}
+                        entityTitle={r.purpose}
+                        workflowState={wfState}
+                      />
+                    </div>
                   )}
+                  {r.status === 'pending' &&
+                    (wfState?.currentAssignees?.length || r.workflowRoleLabel) && (
+                      <small className="opc-breakdown">
+                        {canApprovePending ? 'Approver' : 'Waiting on'}:{' '}
+                        {wfState?.currentAssignees?.length
+                          ? wfState.currentAssignees.join(', ')
+                          : r.workflowRoleLabel}
+                        {wfState?.nextNodeLabel ? ` · Next: ${wfState.nextNodeLabel}` : ''}
+                      </small>
+                    )}
                   {workflowDueLabel && (
                     <small className="opc-due inline-flex items-center gap-1">
                       <Clock3 size={11} aria-hidden="true" />

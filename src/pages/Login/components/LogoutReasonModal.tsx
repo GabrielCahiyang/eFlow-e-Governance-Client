@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   Clock3,
   KeyRound,
+  Lock,
   LogOut,
+  MailCheck,
   MonitorSmartphone,
   ShieldAlert,
   ShieldCheck,
@@ -12,6 +14,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { FieldValidationTooltip } from "../../../app/components/ui/FieldValidationTooltip";
+import { requestPasswordReset } from "../../../app/features/authentication/services/passwordRecovery";
 import {
   formatLogoutTimestamp,
   type LogoutNotice,
@@ -24,13 +27,22 @@ import {
 export interface LogoutReasonModalProps {
   notice: LogoutNotice | null;
   isAdminPortal?: boolean;
+  prefilledEmail?: string;
   onDismiss: () => void;
-  onRequestPasswordReset?: () => void;
+  onRequestPasswordReset?: (email?: string) => void;
 }
 
 const REPORT_NOTE_MAX_CHARS = 300;
 
-function getToneStyles(notice: LogoutNotice) {
+function getToneStyles(notice: LogoutNotice, isPositiveOverride = false) {
+  if (isPositiveOverride) {
+    return {
+      barColor: "#197a4b",
+      iconChipClass: "border-[#b7e4cc] bg-[#e9f9f0] text-[#197a4b]",
+      badgeClass: "border-[#b7e4cc] bg-[#e9f9f0] text-[#197a4b]",
+      detailIconClass: "text-[#197a4b]",
+    };
+  }
   switch (notice.tone) {
     case "danger":
       return {
@@ -56,7 +68,10 @@ function getToneStyles(notice: LogoutNotice) {
   }
 }
 
-function renderReasonIcon(notice: LogoutNotice) {
+function renderReasonIcon(notice: LogoutNotice, isPositiveOverride = false) {
+  if (isPositiveOverride) {
+    return <MailCheck size={20} strokeWidth={2.1} />;
+  }
   switch (notice.reason) {
     case "inactivity":
       return <Clock3 size={20} strokeWidth={2.1} />;
@@ -75,12 +90,15 @@ function renderReasonIcon(notice: LogoutNotice) {
 export function LogoutReasonModal({
   notice,
   isAdminPortal = false,
+  prefilledEmail = "",
   onDismiss,
   onRequestPasswordReset,
 }: LogoutReasonModalProps) {
   const shouldReduceMotion = useReducedMotion();
   const [reportOpen, setReportOpen] = useState(false);
   const [reportNote, setReportNote] = useState("");
+  const [sessionsRevoked, setSessionsRevoked] = useState(false);
+  const [sentResetEmail, setSentResetEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reported, setReported] = useState(false);
@@ -88,9 +106,14 @@ export function LogoutReasonModal({
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const tooltipTimerRef = useRef<number | undefined>(undefined);
 
+  // Strictly bound to the displaced account's email — never editable to another user's email.
+  const lockedAdminEmail = (notice?.accountEmail || prefilledEmail || "").trim();
+
   useEffect(() => {
     setReportOpen(false);
     setReportNote("");
+    setSessionsRevoked(false);
+    setSentResetEmail(null);
     setSubmitting(false);
     setReportError(null);
     setReported(false);
@@ -120,6 +143,13 @@ export function LogoutReasonModal({
     window.clearTimeout(tooltipTimerRef.current);
     tooltipTimerRef.current = window.setTimeout(() => setNoteTooltip(null), 3200);
   };
+
+  const isAdminFlow = Boolean(isAdminPortal || notice?.isAdminAccount);
+  const isDisplaced = notice?.reason === "signed_in_elsewhere";
+  const isAdminResetAlreadySent = Boolean(
+    isAdminFlow && notice?.reason === "reported_unrecognized" && notice?.passwordResetSent,
+  );
+  const canSubmitTokenReport = Boolean(isDisplaced && notice?.incidentId && notice?.reportToken);
 
   const handleConfirmItWasMe = () => {
     if (notice?.incidentId && notice?.reportToken) {
@@ -154,16 +184,77 @@ export function LogoutReasonModal({
     }
   };
 
-  const handleGoToResetPassword = () => {
-    onDismiss();
-    onRequestPasswordReset?.();
+  const handleAdminResetAndSignOut = async () => {
+    if (!notice || submitting) return;
+
+    setSubmitting(true);
+    setReportError(null);
+
+    let revokedNow = sessionsRevoked;
+    try {
+      if (canSubmitTokenReport && !revokedNow && notice.incidentId && notice.reportToken) {
+        await reportUnrecognizedSignIn({
+          incidentId: notice.incidentId,
+          token: notice.reportToken,
+          note: "Admin requested password reset and signed out all devices.",
+        });
+        revokedNow = true;
+        setSessionsRevoked(true);
+      }
+
+      if (lockedAdminEmail) {
+        await requestPasswordReset(lockedAdminEmail);
+        setSentResetEmail(lockedAdminEmail);
+      }
+
+      setReported(true);
+      setReportOpen(false);
+    } catch (reason) {
+      const errorText =
+        reason instanceof Error && reason.message
+          ? reason.message
+          : "Could not send a password reset email right now. Please try again.";
+      setReportError(
+        revokedNow
+          ? `All active sessions were signed out, but the password reset email could not be sent: ${errorText}`
+          : errorText,
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const tone = notice ? getToneStyles(notice) : null;
+  const handleGoToResetPassword = (targetEmail?: string) => {
+    onDismiss();
+    onRequestPasswordReset?.(targetEmail?.trim() || lockedAdminEmail || undefined);
+  };
+
+  const tone = notice ? getToneStyles(notice, isAdminResetAlreadySent) : null;
   const formattedTime = notice ? formatLogoutTimestamp(notice.occurredAt) : "";
   const portalLabel = isAdminPortal ? "eFlow Admin" : "eFlow";
-  const isDisplaced = notice?.reason === "signed_in_elsewhere";
-  const canSubmitTokenReport = Boolean(isDisplaced && notice?.incidentId && notice?.reportToken);
+
+  const displayedMessage = (() => {
+    if (!notice) return "";
+    if (
+      isAdminFlow &&
+      notice.reason === "reported_unrecognized" &&
+      /admin has been alerted/i.test(notice.message)
+    ) {
+      return notice.passwordResetSent && notice.accountEmail
+        ? `An unrecognized sign-in was flagged on your admin account. Every active session has been signed out, and a password reset link was sent to ${notice.accountEmail}.`
+        : "An unrecognized sign-in was flagged on your admin account, so every active session has been signed out and logged in Account Audit.";
+    }
+    return notice.message;
+  })();
+
+  const displayedDetail = (() => {
+    if (!notice?.detail) return undefined;
+    if (isAdminFlow && isDisplaced) {
+      return "eFlow allows one active session per account at a time. If this wasn’t you, sign out all devices and send a password reset link to your email address immediately.";
+    }
+    return notice.detail;
+  })();
+
   const noteCount = reportNote.length;
   const noteRatio = noteCount / REPORT_NOTE_MAX_CHARS;
   const noteCounterToneClass =
@@ -208,81 +299,188 @@ export function LogoutReasonModal({
             />
 
             {reported ? (
-              <>
-                <div className="px-6 pt-6 pb-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border border-[#b7e4cc] bg-[#e9f9f0] text-[#197a4b]"
-                        aria-hidden="true"
+              isAdminFlow ? (
+                <>
+                  <div className="px-6 pt-6 pb-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border border-[#b7e4cc] bg-[#e9f9f0] text-[#197a4b]"
+                          aria-hidden="true"
+                        >
+                          {sentResetEmail ? (
+                            <MailCheck size={20} strokeWidth={2.1} />
+                          ) : (
+                            <CheckCircle2 size={20} strokeWidth={2.1} />
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <span className="inline-flex w-fit items-center rounded-[6px] border border-[#b7e4cc] bg-[#e9f9f0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.07em] text-[#197a4b]">
+                            {sentResetEmail ? "Password reset sent" : "All sessions signed out"}
+                          </span>
+                          <span className="text-[11px] font-medium tabular-nums text-[#5e6b85]">
+                            {portalLabel}
+                            {formattedTime ? ` · ${formattedTime}` : ""}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onDismiss}
+                        aria-label="Close sign-out notice"
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
                       >
-                        <CheckCircle2 size={20} strokeWidth={2.1} />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <span className="inline-flex w-fit items-center rounded-[6px] border border-[#b7e4cc] bg-[#e9f9f0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.07em] text-[#197a4b]">
-                          Reported to Admin
-                        </span>
-                        <span className="text-[11px] font-medium text-[#5e6b85]">
-                          {portalLabel}
-                          {formattedTime ? ` · ${formattedTime}` : ""}
-                        </span>
-                      </div>
+                        <X size={16} aria-hidden="true" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={onDismiss}
-                      aria-label="Close sign-out notice"
-                      className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+
+                    <h2
+                      id="logout-reason-title"
+                      className="mt-4 text-[18px] font-bold leading-snug tracking-[-0.02em] text-[#161b35]"
                     >
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <h2
-                    id="logout-reason-title"
-                    className="mt-4 text-[18px] font-bold leading-snug tracking-[-0.02em] text-[#161b35]"
-                  >
-                    Admin alerted &amp; all sessions signed out
-                  </h2>
-                  <p
-                    id="logout-reason-description"
-                    className="mt-1.5 text-[13px] leading-[1.55] text-[#505c77]"
-                  >
-                    We alerted your System Admin, logged this incident in Account Audit, and ended
-                    every active session on your account.
-                  </p>
-
-                  <div className="mt-4 flex items-start gap-3 rounded-[10px] border border-[#f6c5c2] bg-[#fff5f5] px-3.5 py-3">
-                    <KeyRound size={17} className="mt-0.5 shrink-0 text-[#c92a3a]" aria-hidden="true" />
-                    <p className="text-[12px] leading-[1.5] text-[#505c77]">
-                      <strong>Recommended next step:</strong> Reset your password now so the other
-                      device cannot sign back in.
-                      {notice.supportEmail ? ` You can also reach support at ${notice.supportEmail}.` : ""}
+                      {sentResetEmail
+                        ? sessionsRevoked
+                          ? "All sessions signed out & reset link sent"
+                          : "Password reset link sent"
+                        : "All sessions signed out"}
+                    </h2>
+                    <p
+                      id="logout-reason-description"
+                      className="mt-1.5 text-[13px] leading-[1.55] text-[#505c77]"
+                    >
+                      {sentResetEmail
+                        ? sessionsRevoked
+                          ? `We ended every active session on your admin account, logged this event in Account Audit, and sent a password reset link to ${sentResetEmail}.`
+                          : `We sent a password reset link to ${sentResetEmail} so you can change your admin password right away.`
+                        : "We ended every active session on your admin account and logged this event in Account Audit."}
                     </p>
-                  </div>
-                </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#e6ecf6] bg-[#f8faff] px-6 py-4">
-                  <button
-                    type="button"
-                    onClick={onDismiss}
-                    className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb]"
-                  >
-                    Back to sign in
-                  </button>
-                  {onRequestPasswordReset && (
+                    <div className="mt-4 flex items-start gap-3 rounded-[10px] border border-[#b7e4cc] bg-[#f3fbf6] px-3.5 py-3">
+                      <KeyRound
+                        size={17}
+                        className="mt-0.5 shrink-0 text-[#197a4b]"
+                        aria-hidden="true"
+                      />
+                      <p className="text-[12px] leading-[1.5] text-[#325243]">
+                        {sentResetEmail ? (
+                          <>
+                            <strong>Next step:</strong> Check your inbox (and spam folder) and open
+                            the reset link to set a new password before signing back in.
+                          </>
+                        ) : (
+                          <>
+                            <strong>Next step:</strong> Reset your admin password now so the other
+                            device cannot sign back in.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#e6ecf6] bg-[#f8faff] px-6 py-4">
+                    {!sentResetEmail && onRequestPasswordReset && (
+                      <button
+                        type="button"
+                        onClick={() => handleGoToResetPassword()}
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb]"
+                      >
+                        <KeyRound size={14} aria-hidden="true" />
+                        Reset password
+                      </button>
+                    )}
                     <button
                       type="button"
                       autoFocus
-                      onClick={handleGoToResetPassword}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                      onClick={onDismiss}
+                      className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
                     >
-                      <KeyRound size={14} aria-hidden="true" />
-                      Reset password
+                      Back to sign in
                     </button>
-                  )}
-                </div>
-              </>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="px-6 pt-6 pb-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border border-[#b7e4cc] bg-[#e9f9f0] text-[#197a4b]"
+                          aria-hidden="true"
+                        >
+                          <CheckCircle2 size={20} strokeWidth={2.1} />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <span className="inline-flex w-fit items-center rounded-[6px] border border-[#b7e4cc] bg-[#e9f9f0] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.07em] text-[#197a4b]">
+                            Reported to Admin
+                          </span>
+                          <span className="text-[11px] font-medium text-[#5e6b85]">
+                            {portalLabel}
+                            {formattedTime ? ` · ${formattedTime}` : ""}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onDismiss}
+                        aria-label="Close sign-out notice"
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+                      >
+                        <X size={16} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <h2
+                      id="logout-reason-title"
+                      className="mt-4 text-[18px] font-bold leading-snug tracking-[-0.02em] text-[#161b35]"
+                    >
+                      Admin alerted &amp; all sessions signed out
+                    </h2>
+                    <p
+                      id="logout-reason-description"
+                      className="mt-1.5 text-[13px] leading-[1.55] text-[#505c77]"
+                    >
+                      We alerted your System Admin, logged this incident in Account Audit, and ended
+                      every active session on your account.
+                    </p>
+
+                    <div className="mt-4 flex items-start gap-3 rounded-[10px] border border-[#f6c5c2] bg-[#fff5f5] px-3.5 py-3">
+                      <KeyRound
+                        size={17}
+                        className="mt-0.5 shrink-0 text-[#c92a3a]"
+                        aria-hidden="true"
+                      />
+                      <p className="text-[12px] leading-[1.5] text-[#505c77]">
+                        <strong>Recommended next step:</strong> Reset your password now so the other
+                        device cannot sign back in.
+                        {notice.supportEmail
+                          ? ` You can also reach support at ${notice.supportEmail}.`
+                          : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#e6ecf6] bg-[#f8faff] px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={onDismiss}
+                      className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb]"
+                    >
+                      Back to sign in
+                    </button>
+                    {onRequestPasswordReset && (
+                      <button
+                        type="button"
+                        autoFocus
+                        onClick={() => handleGoToResetPassword()}
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                      >
+                        <KeyRound size={14} aria-hidden="true" />
+                        Reset password
+                      </button>
+                    )}
+                  </div>
+                </>
+              )
             ) : (
               <>
                 {/* Main content */}
@@ -293,7 +491,7 @@ export function LogoutReasonModal({
                         className={`grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border ${tone.iconChipClass}`}
                         aria-hidden="true"
                       >
-                        {renderReasonIcon(notice)}
+                        {renderReasonIcon(notice, isAdminResetAlreadySent)}
                       </div>
                       <div className="flex flex-col gap-1">
                         <span
@@ -329,7 +527,7 @@ export function LogoutReasonModal({
                     id="logout-reason-description"
                     className="mt-1.5 text-[13px] leading-[1.55] text-[#505c77]"
                   >
-                    {notice.message}
+                    {displayedMessage}
                   </p>
 
                   {isDisplaced && (notice.newDevice || formattedTime) && (
@@ -351,9 +549,15 @@ export function LogoutReasonModal({
                     </div>
                   )}
 
-                  {notice.detail && (
+                  {displayedDetail && (
                     <div className="mt-3.5 flex items-start gap-3 rounded-[10px] border border-[#d6deed] bg-[#f5f7fc] px-3.5 py-3">
-                      {notice.tone === "danger" ? (
+                      {isAdminResetAlreadySent ? (
+                        <KeyRound
+                          size={17}
+                          className={`mt-0.5 shrink-0 ${tone.detailIconClass}`}
+                          aria-hidden="true"
+                        />
+                      ) : notice.tone === "danger" ? (
                         <ShieldAlert
                           size={17}
                           className={`mt-0.5 shrink-0 ${tone.detailIconClass}`}
@@ -367,16 +571,67 @@ export function LogoutReasonModal({
                         />
                       )}
                       <p className="text-[12px] leading-[1.5] text-[#505c77]">
-                        {notice.detail}
-                        {isDisplaced && !canSubmitTokenReport && notice.supportEmail
+                        {displayedDetail}
+                        {!isAdminFlow && isDisplaced && !canSubmitTokenReport && notice.supportEmail
                           ? ` Contact your System Admin at ${notice.supportEmail}.`
                           : ""}
                       </p>
                     </div>
                   )}
 
-                  {/* Inline "This wasn't me — Report to Admin" note composer */}
-                  {canSubmitTokenReport && reportOpen && (
+                  {/* Admin portal: locked read-only confirmation for this displaced admin account */}
+                  {isAdminFlow && isDisplaced && reportOpen && (
+                    <div className="mt-4 space-y-2.5 rounded-[10px] border border-[#f6c5c2] bg-[#fff8f8] p-3.5">
+                      <p className="text-[12px] font-semibold text-[#8c1d28]">
+                        {lockedAdminEmail
+                          ? "Confirm password reset & sign out"
+                          : "Confirm sign out of all devices"}
+                      </p>
+
+                      {lockedAdminEmail && (
+                        <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#e7d4d6] bg-white px-3 py-2 text-[12.5px]">
+                          <span className="font-medium text-[#5e6b85]">Account email</span>
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[#161b35]">
+                            <Lock size={12} className="shrink-0 text-[#5e6b85]" aria-hidden="true" />
+                            <span className="truncate">{lockedAdminEmail}</span>
+                          </span>
+                        </div>
+                      )}
+
+                      {sessionsRevoked && (
+                        <div
+                          role="status"
+                          className="flex items-start gap-2 rounded-[8px] border border-[#b7e4cc] bg-[#e9f9f0] px-2.5 py-2 text-[12px] text-[#197a4b]"
+                        >
+                          <CheckCircle2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                          <span>All active sessions on your admin account have been signed out.</span>
+                        </div>
+                      )}
+
+                      {reportError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-[8px] border border-[#f6c5c2] bg-[#fde9e8] px-2.5 py-2 text-[12px] text-[#9b1c2a]"
+                        >
+                          <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                          <span>{reportError}</span>
+                        </div>
+                      )}
+
+                      <p className="text-[11.5px] leading-[1.45] text-[#6d3840]">
+                        {lockedAdminEmail
+                          ? canSubmitTokenReport && !sessionsRevoked
+                            ? `This will immediately sign out every active device on this account, log this event in Account Audit, and send a password reset link to ${lockedAdminEmail}.`
+                            : sessionsRevoked
+                              ? `Retry sending the password reset link to ${lockedAdminEmail} to change your password.`
+                              : `We’ll send a password reset link directly to ${lockedAdminEmail} so you can change your password immediately.`
+                          : "This will immediately sign your admin account out of every device and log this event in Account Audit. After that, use Reset password on the sign-in screen."}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Client portal: inline "This wasn't me — Report to Admin" note composer */}
+                  {!isAdminFlow && canSubmitTokenReport && reportOpen && (
                     <div className="mt-4 space-y-2 rounded-[10px] border border-[#f6c5c2] bg-[#fff8f8] p-3.5">
                       <label
                         htmlFor="unrecognized-signin-note"
@@ -430,7 +685,8 @@ export function LogoutReasonModal({
                         <span
                           className={`pointer-events-none absolute right-2.5 bottom-2 text-[11px] tabular-nums ${noteCounterToneClass}`}
                         >
-                          {noteCount.toLocaleString("en-PH")} / {REPORT_NOTE_MAX_CHARS.toLocaleString("en-PH")}
+                          {noteCount.toLocaleString("en-PH")} /{" "}
+                          {REPORT_NOTE_MAX_CHARS.toLocaleString("en-PH")}
                         </span>
                         <FieldValidationTooltip
                           anchorRef={noteInputRef}
@@ -461,7 +717,85 @@ export function LogoutReasonModal({
                 {/* Action footer */}
                 <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#e6ecf6] bg-[#f8faff] px-6 py-4">
                   {isDisplaced ? (
-                    canSubmitTokenReport ? (
+                    isAdminFlow ? (
+                      reportOpen ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => {
+                              setReportOpen(false);
+                              setReportError(null);
+                            }}
+                            className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleAdminResetAndSignOut()}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#c92a3a] px-4 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(201,42,58,0.24)] transition-colors hover:bg-[#a61e2c] disabled:opacity-60"
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                            {submitting
+                              ? lockedAdminEmail
+                                ? "Sending reset link…"
+                                : "Signing out all devices…"
+                              : lockedAdminEmail
+                                ? sessionsRevoked
+                                  ? "Retry sending reset link"
+                                  : canSubmitTokenReport
+                                    ? "Send reset link & sign out all"
+                                    : "Send password reset link"
+                                : "Sign out all devices"}
+                          </button>
+                        </>
+                      ) : canSubmitTokenReport || lockedAdminEmail ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportOpen(true);
+                              setReportError(null);
+                            }}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#f2b5b1] bg-[#fff3f2] px-4 text-[13px] font-semibold text-[#b42333] transition-colors hover:bg-[#fde4e2]"
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                            This wasn’t me — Change password
+                          </button>
+                          <button
+                            type="button"
+                            autoFocus
+                            onClick={canSubmitTokenReport ? handleConfirmItWasMe : onDismiss}
+                            className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                          >
+                            {canSubmitTokenReport ? "That was me" : "Continue to sign in"}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {onRequestPasswordReset && (
+                            <button
+                              type="button"
+                              onClick={() => handleGoToResetPassword()}
+                              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#f2b5b1] bg-[#fff3f2] px-4 text-[13px] font-semibold text-[#b42333] transition-colors hover:bg-[#fde4e2]"
+                            >
+                              <KeyRound size={14} aria-hidden="true" />
+                              Change password
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            autoFocus
+                            onClick={onDismiss}
+                            className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                          >
+                            Continue to sign in
+                          </button>
+                        </>
+                      )
+                    ) : canSubmitTokenReport ? (
                       reportOpen ? (
                         <>
                           <button
@@ -513,7 +847,7 @@ export function LogoutReasonModal({
                         {onRequestPasswordReset && (
                           <button
                             type="button"
-                            onClick={handleGoToResetPassword}
+                            onClick={() => handleGoToResetPassword()}
                             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#f2b5b1] bg-[#fff3f2] px-4 text-[13px] font-semibold text-[#b42333] transition-colors hover:bg-[#fde4e2]"
                           >
                             <KeyRound size={14} aria-hidden="true" />
@@ -531,24 +865,35 @@ export function LogoutReasonModal({
                       </>
                     )
                   ) : notice.reason === "reported_unrecognized" && onRequestPasswordReset ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={onDismiss}
-                        className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb]"
-                      >
-                        Back to sign in
-                      </button>
+                    isAdminResetAlreadySent ? (
                       <button
                         type="button"
                         autoFocus
-                        onClick={handleGoToResetPassword}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                        onClick={onDismiss}
+                        className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
                       >
-                        <KeyRound size={14} aria-hidden="true" />
-                        Reset password
+                        Back to sign in
                       </button>
-                    </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={onDismiss}
+                          className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[#d6deed] bg-white px-4 text-[13px] font-semibold text-[#161b35] transition-colors hover:bg-[#f2f5fb]"
+                        >
+                          Back to sign in
+                        </button>
+                        <button
+                          type="button"
+                          autoFocus
+                          onClick={() => handleGoToResetPassword(notice.accountEmail)}
+                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#00006b] px-5 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,107,0.22)] transition-colors hover:bg-[#00004f]"
+                        >
+                          <KeyRound size={14} aria-hidden="true" />
+                          {isAdminFlow ? "Change password" : "Reset password"}
+                        </button>
+                      </>
+                    )
                   ) : (
                     <button
                       type="button"

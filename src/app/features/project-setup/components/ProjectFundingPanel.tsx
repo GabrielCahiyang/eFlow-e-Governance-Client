@@ -21,6 +21,10 @@ import {
   fetchActiveEntityStates,
   WORKFLOWS_CHANGED_EVENT,
 } from '../../workflows/services/workflowService';
+import {
+  ApprovalJourneyStrip,
+  ApprovalStageBadgeButton,
+} from '../../workflows/components/ApprovalJourneyStrip';
 import { projectFlowCall, ProjectFlowError } from '../services/projectFlow';
 import { FlowError } from './FlowError';
 import { fundingEntryError, fundingErrorMessage, fundingHardError, fundingRowIssues } from '../fundingMessages';
@@ -897,6 +901,14 @@ export function ProjectFundingPanel({
                     : 'Pending Office Head endorsement'}{' '}
                 · {formatPeso(requestTotal)}
               </strong>
+              {wf?.instanceId && typeof ApprovalStageBadgeButton === 'function' && (
+                <ApprovalStageBadgeButton
+                  entityType="project_funding"
+                  entityId={request.id}
+                  entityTitle={`Project Funding · ${formatPeso(requestTotal)}`}
+                  workflowState={wf}
+                />
+              )}
               {roleLabel && (
                 <span className="inline-flex items-center rounded-[5px] border border-amber-300/70 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-neutral-800">
                   {roleLabel}
@@ -914,6 +926,16 @@ export function ProjectFundingPanel({
                 </span>
               )}
             </div>
+            {wf?.instanceId && typeof ApprovalJourneyStrip === 'function' && (
+              <div className="my-2">
+                <ApprovalJourneyStrip
+                  entityType="project_funding"
+                  entityId={request.id}
+                  entityTitle={`Project Funding · ${formatPeso(requestTotal)}`}
+                  compact
+                />
+              </div>
+            )}
             <p>{request.reason}</p>
             {(request.actorName || submittedAt) && (
               <p className="text-xs opacity-80">

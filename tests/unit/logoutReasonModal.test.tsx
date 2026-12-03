@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthContextValue } from "../../src/app/contexts/authContextValue";
 import { SessionSecurityProvider } from "../../src/app/features/session-security/SessionSecurityProvider";
@@ -10,6 +10,39 @@ import {
 } from "../../src/app/features/session-security/services/logoutNotice";
 import { getSessionActivityStorageKey } from "../../src/app/features/session-security/services/sessionActivityStorage";
 import { LogoutReasonModal } from "../../src/pages/Login/components/LogoutReasonModal";
+
+const {
+  mockReportUnrecognizedSignIn,
+  mockConfirmUnrecognizedSignInWithToken,
+  mockRequestPasswordReset,
+} = vi.hoisted(() => ({
+  mockReportUnrecognizedSignIn: vi.fn(async () => undefined),
+  mockConfirmUnrecognizedSignInWithToken: vi.fn(async () => undefined),
+  mockRequestPasswordReset: vi.fn(async () => undefined),
+}));
+
+vi.mock("../../src/app/features/session-security/services/sessionRegistry", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../src/app/features/session-security/services/sessionRegistry")
+    >();
+  return {
+    ...actual,
+    reportUnrecognizedSignIn: mockReportUnrecognizedSignIn,
+    confirmUnrecognizedSignInWithToken: mockConfirmUnrecognizedSignInWithToken,
+  };
+});
+
+vi.mock("../../src/app/features/authentication/services/passwordRecovery", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../src/app/features/authentication/services/passwordRecovery")
+    >();
+  return {
+    ...actual,
+    requestPasswordReset: mockRequestPasswordReset,
+  };
+});
 
 function makeAuthValue(userId: string, logout = vi.fn(async () => undefined)): AuthContextValue {
   return {
@@ -29,6 +62,15 @@ function makeAuthValue(userId: string, logout = vi.fn(async () => undefined)): A
 }
 
 describe("LogoutReasonModal", () => {
+  beforeEach(() => {
+    mockReportUnrecognizedSignIn.mockReset();
+    mockReportUnrecognizedSignIn.mockResolvedValue(undefined);
+    mockConfirmUnrecognizedSignInWithToken.mockReset();
+    mockConfirmUnrecognizedSignInWithToken.mockResolvedValue(undefined);
+    mockRequestPasswordReset.mockReset();
+    mockRequestPasswordReset.mockResolvedValue(undefined);
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -89,6 +131,131 @@ describe("LogoutReasonModal", () => {
       <LogoutReasonModal notice={null} onDismiss={vi.fn()} />,
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("replaces 'Report to Admin' with a locked read-only change-password reset flow on the Admin portal", async () => {
+    const staleNotice = buildLogoutNotice({
+      reason: "signed_in_elsewhere",
+      incidentId: "inc-admin-1",
+      reportToken: "tok-admin-1",
+      newDevice: "Web · Windows · Chrome",
+      occurredAt: Date.parse("2026-12-03T09:21:00Z"),
+      // Deliberately simulate an older cached notice with legacy staff copy
+      detail:
+        "eFlow allows one active session per account at a time. If this wasn't you, report it to your Admin immediately to sign out all devices and protect your account.",
+    });
+
+    render(
+      <LogoutReasonModal
+        notice={staleNotice}
+        isAdminPortal={true}
+        prefilledEmail="admin@ormoc.gov.ph"
+        onDismiss={vi.fn()}
+        onRequestPasswordReset={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/report it to your Admin/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Report to Admin/i })).toBeNull();
+    expect(
+      screen.getByText(/sign out all devices and send a password reset link to your email address/i),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /This wasn’t me — Change password/i }));
+
+    expect(screen.queryByText(/Optional details for your Admin/i)).toBeNull();
+    // Must NEVER expose an editable email input where someone could type another account's email
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("Account email")).toBeTruthy();
+    expect(screen.getByText("admin@ormoc.gov.ph")).toBeTruthy();
+
+    // Confirming revokes all sessions AND sends password reset strictly to the locked account email
+    fireEvent.click(screen.getByRole("button", { name: /Send reset link & sign out all/i }));
+
+    await waitFor(() => {
+      expect(mockReportUnrecognizedSignIn).toHaveBeenCalledWith({
+        incidentId: "inc-admin-1",
+        token: "tok-admin-1",
+        note: "Admin requested password reset and signed out all devices.",
+      });
+      expect(mockRequestPasswordReset).toHaveBeenCalledWith("admin@ormoc.gov.ph");
+    });
+
+    expect(screen.getByText("Password reset sent")).toBeTruthy();
+    expect(screen.getByText("All sessions signed out & reset link sent")).toBeTruthy();
+    expect(screen.getByText(/admin@ormoc\.gov\.ph/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Send to another email/i })).toBeNull();
+  });
+
+  it("allows retrying password reset email without re-consuming the revocation token if email sending fails", async () => {
+    mockRequestPasswordReset.mockRejectedValueOnce(new Error("SMTP rate limit reached"));
+
+    const notice = buildLogoutNotice({
+      reason: "signed_in_elsewhere",
+      incidentId: "inc-admin-2",
+      reportToken: "tok-admin-2",
+      accountEmail: "superadmin@ormoc.gov.ph",
+      isAdminAccount: true,
+    });
+
+    render(
+      <LogoutReasonModal
+        notice={notice}
+        isAdminPortal={true}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /This wasn’t me — Change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Send reset link & sign out all/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/SMTP rate limit reached/i)).toBeTruthy();
+    });
+    expect(screen.getByText(/All active sessions on your admin account have been signed out/i)).toBeTruthy();
+    expect(mockReportUnrecognizedSignIn).toHaveBeenCalledTimes(1);
+
+    mockRequestPasswordReset.mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByRole("button", { name: /Retry sending reset link/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Password reset sent")).toBeTruthy();
+    });
+    expect(mockReportUnrecognizedSignIn).toHaveBeenCalledTimes(1);
+    expect(mockRequestPasswordReset).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the standard 'Report to Admin' flow intact for non-admin client portal users", async () => {
+    const notice = buildLogoutNotice({
+      reason: "signed_in_elsewhere",
+      incidentId: "inc-staff-1",
+      reportToken: "tok-staff-1",
+      newDevice: "Web · Windows · Edge",
+    });
+
+    render(
+      <LogoutReasonModal
+        notice={notice}
+        isAdminPortal={false}
+        onDismiss={vi.fn()}
+        onRequestPasswordReset={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /This wasn’t me — Report to Admin/i }));
+    const noteBox = screen.getByLabelText(/Optional details for your Admin/i);
+    fireEvent.change(noteBox, { target: { value: "Not my laptop" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send report & sign out all/i }));
+
+    await waitFor(() => {
+      expect(mockReportUnrecognizedSignIn).toHaveBeenCalledWith({
+        incidentId: "inc-staff-1",
+        token: "tok-staff-1",
+        note: "Not my laptop",
+      });
+    });
+    expect(mockRequestPasswordReset).not.toHaveBeenCalled();
+    expect(screen.getByText("Reported to Admin")).toBeTruthy();
   });
 });
 

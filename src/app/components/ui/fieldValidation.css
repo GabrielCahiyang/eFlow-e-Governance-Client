@@ -2,7 +2,7 @@
 
 .eflow-validation-tooltip {
   position: fixed;
-  z-index: calc(var(--eflow-layer-toast, 600) + 10);
+  z-index: max(calc(var(--eflow-layer-toast, 600) + 10), 10060);
   display: inline-flex;
   align-items: flex-start;
   gap: 7px;

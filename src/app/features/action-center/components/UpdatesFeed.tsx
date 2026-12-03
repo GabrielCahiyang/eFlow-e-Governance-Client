@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCheck,
   ExternalLink,
+  KeyRound,
   Search,
   ShieldAlert,
   Volume2,
@@ -10,8 +11,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
-import { writeLogoutNotice } from '../../session-security/services/logoutNotice';
+import { requestPasswordReset } from '../../authentication/services/passwordRecovery';
+import {
+  formatSecuritySignInNotificationMessage,
+  writeLogoutNotice,
+} from '../../session-security/services/logoutNotice';
 import { reportMyIncident } from '../../session-security/services/sessionRegistry';
+import { isAdminRole } from '../../../shared/roles';
 import { getRuntimeSystemSettings } from '../../../shared/systemRuntimeConfig';
 import {
   markAllNotificationsRead,
@@ -72,6 +78,8 @@ function UpdatesFeedSkeleton() {
 
 export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) => void }) {
   const { user, userProfile, logout } = useAuth();
+  const isAdminAccount = isAdminRole(userProfile?.role);
+  const accountEmail = (user?.email || userProfile?.email || '').trim() || undefined;
   const confirmation = useConfirmation();
   const [reportingId, setReportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -480,7 +488,9 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
                           </time>
                         </div>
                         <p className="text-[13px] leading-5 text-[var(--eflow-text-secondary)] break-words">
-                          {item.message}
+                          {item.type === 'security_new_sign_in'
+                            ? formatSecuritySignInNotificationMessage(item.message, isAdminAccount)
+                            : item.message}
                         </p>
                         {item.taskTitle && (
                           <p className="text-[12px] text-[var(--eflow-text-muted)] break-words">
@@ -503,30 +513,62 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
                             onClick={async () => {
                               const incidentId = item.reason?.trim();
                               if (!incidentId) return;
-                              const ok = await confirmation.confirm({
-                                title: 'Report unrecognized sign-in?',
-                                description:
-                                  'This will alert your Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).',
-                                actionLabel: 'Report & sign out all devices',
-                                danger: true,
-                              });
+                              const ok = await confirmation.confirm(
+                                isAdminAccount
+                                  ? {
+                                      title: 'Sign out all devices & change password?',
+                                      description: accountEmail
+                                        ? `This will immediately end every active session on your admin account (including this one), record the event in Account Audit, and send a password reset link to ${accountEmail}.`
+                                        : 'This will immediately end every active session on your admin account (including this one), record the event in Account Audit, and take you to reset your password.',
+                                      actionLabel: accountEmail
+                                        ? 'Send reset link & sign out all'
+                                        : 'Sign out all & change password',
+                                      danger: true,
+                                    }
+                                  : {
+                                      title: 'Report unrecognized sign-in?',
+                                      description:
+                                        'This will alert your Admin, record the incident in Account Audit, and immediately sign your account out of all devices (including this one).',
+                                      actionLabel: 'Report & sign out all devices',
+                                      danger: true,
+                                    },
+                              );
                               if (!ok) return;
                               setReportingId(item.id);
                               try {
-                                await reportMyIncident(incidentId);
+                                await reportMyIncident(
+                                  incidentId,
+                                  isAdminAccount
+                                    ? 'Admin requested password reset and signed out all devices.'
+                                    : undefined,
+                                );
+                                let passwordResetSent = false;
+                                if (isAdminAccount && accountEmail) {
+                                  try {
+                                    await requestPasswordReset(accountEmail);
+                                    passwordResetSent = true;
+                                  } catch {
+                                    passwordResetSent = false;
+                                  }
+                                }
                                 if (user?.id && !read) {
                                   await markRecentNotificationRead(user.id, item.id).catch(() => undefined);
                                 }
                                 writeLogoutNotice({
                                   reason: 'reported_unrecognized',
                                   supportEmail: getRuntimeSystemSettings().supportEmail?.trim() || undefined,
+                                  accountEmail,
+                                  isAdminAccount,
+                                  passwordResetSent,
                                 });
                                 await logout({ preserveNotice: true, skipServerRelease: true });
                               } catch (reason) {
                                 toastRef.current(
-                                  reason instanceof Error && reason.message
+                                  reason instanceof Error && reason.message && !isAdminAccount
                                     ? reason.message
-                                    : 'Could not send your report. Contact your Admin.',
+                                    : isAdminAccount
+                                      ? 'Could not sign out all sessions right now. Try resetting your password directly.'
+                                      : 'Could not send your report. Contact your Admin.',
                                   'error',
                                 );
                               } finally {
@@ -534,8 +576,20 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
                               }
                             }}
                           >
-                            <ShieldAlert size={13} aria-hidden="true" />
-                            <span>{reportingId === item.id ? 'Reporting…' : "This wasn't me — Report"}</span>
+                            {isAdminAccount ? (
+                              <KeyRound size={13} aria-hidden="true" />
+                            ) : (
+                              <ShieldAlert size={13} aria-hidden="true" />
+                            )}
+                            <span>
+                              {reportingId === item.id
+                                ? isAdminAccount
+                                  ? 'Securing account…'
+                                  : 'Reporting…'
+                                : isAdminAccount
+                                  ? "This wasn't me — Change password"
+                                  : "This wasn't me — Report"}
+                            </span>
                           </Button>
                         )}
                         <Button

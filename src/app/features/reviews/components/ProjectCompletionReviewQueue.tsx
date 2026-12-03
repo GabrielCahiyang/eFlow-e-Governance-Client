@@ -11,6 +11,12 @@ import {
   type Project,
 } from "../../projects";
 import { ProjectCompleteDialog } from "../../projects/components/ProjectCompleteDialog";
+import {
+  ApprovalStageBadgeButton,
+  WORKFLOWS_CHANGED_EVENT,
+  fetchActiveEntityStates,
+  type WorkflowActiveEntityState,
+} from "../../workflows";
 
 export function ProjectCompletionReviewQueue({
   orgId,
@@ -23,6 +29,9 @@ export function ProjectCompletionReviewQueue({
 }) {
   const { toast } = useToast();
   const [items, setItems] = useState<PendingProjectCompletionReview[]>([]);
+  const [workflowStates, setWorkflowStates] = useState<
+    Record<string, WorkflowActiveEntityState>
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reviewing, setReviewing] = useState<PendingProjectCompletionReview | null>(null);
@@ -31,6 +40,7 @@ export function ProjectCompletionReviewQueue({
   const load = useCallback(async () => {
     if (!orgId) {
       setItems([]);
+      setWorkflowStates({});
       setLoading(false);
       return;
     }
@@ -39,6 +49,15 @@ export function ProjectCompletionReviewQueue({
     try {
       const next = await listPendingProjectCompletionReviews(orgId);
       setItems(next);
+      if (next.length > 0 && typeof fetchActiveEntityStates === "function") {
+        const states = await fetchActiveEntityStates(
+          "project_closeout",
+          next.map((entry) => entry.projectId),
+        ).catch(() => ({} as Record<string, WorkflowActiveEntityState>));
+        setWorkflowStates(states ?? {});
+      } else {
+        setWorkflowStates({});
+      }
     } catch (caught) {
       setError(readableUiError(caught, "Could not load project completion review requests.", "read"));
     } finally {
@@ -48,6 +67,9 @@ export function ProjectCompletionReviewQueue({
 
   useEffect(() => {
     void load();
+    const onWfUpdate = () => void load();
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, onWfUpdate);
+    return () => window.removeEventListener(WORKFLOWS_CHANGED_EVENT, onWfUpdate);
   }, [load, projects]);
 
   useEffect(() => {
@@ -118,9 +140,18 @@ export function ProjectCompletionReviewQueue({
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-foreground">{item.projectTitle}</h3>
-                <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                  Awaiting Head completion review
-                </span>
+                {workflowStates[item.projectId]?.instanceId && typeof ApprovalStageBadgeButton === "function" ? (
+                  <ApprovalStageBadgeButton
+                    entityType="project_closeout"
+                    entityId={item.projectId}
+                    entityTitle={item.projectTitle}
+                    workflowState={workflowStates[item.projectId]}
+                  />
+                ) : (
+                  <span className="inline-flex items-center rounded-[5px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    Awaiting Head completion review
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground">
                 Project Lead: <strong className="text-foreground">{item.projectLeadName}</strong>

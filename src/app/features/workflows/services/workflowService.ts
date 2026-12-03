@@ -4,6 +4,7 @@ import type {
   PendingWorkflowApproval,
   WorkflowActionLogRecord,
   WorkflowActiveEntityState,
+  WorkflowApprovalJourney,
   WorkflowApprovalPolicy,
   WorkflowBlueprint,
   WorkflowBudgetLockEntry,
@@ -19,6 +20,7 @@ import type {
   WorkflowOfficeOption,
   WorkflowPublishLockStatus,
   WorkflowScopeResolution,
+  WorkflowSodEscalationMode,
   WorkflowStaffMember,
   WorkflowSyncedThreshold,
   WorkflowVersionGraph,
@@ -634,9 +636,132 @@ export async function fetchActiveEntityStates(
       canAct: Boolean(row.canAct),
       canReturn: Boolean(row.canReturn),
       canReject: Boolean(row.canReject),
+      currentStepIndex:
+        typeof row.currentStepIndex === "number" ? row.currentStepIndex : null,
+      totalSteps: typeof row.totalSteps === "number" ? row.totalSteps : 0,
+      completedSteps: typeof row.completedSteps === "number" ? row.completedSteps : 0,
+      currentAssignees: Array.isArray(row.currentAssignees)
+        ? row.currentAssignees.map((name: unknown) => String(name)).filter(Boolean)
+        : [],
+      nextNodeLabel: row.nextNodeLabel ? String(row.nextNodeLabel) : null,
+      nextRoleLabel: row.nextRoleLabel ? String(row.nextRoleLabel) : null,
+      nextAssignees: Array.isArray(row.nextAssignees)
+        ? row.nextAssignees.map((name: unknown) => String(name)).filter(Boolean)
+        : [],
     };
   }
   return result;
+}
+
+export async function fetchEntityApprovalJourney(
+  entityType: string,
+  entityId: string,
+): Promise<WorkflowApprovalJourney | null> {
+  if (!entityType || !entityId) return null;
+  const { data, error } = await supabase.rpc("wf_get_entity_approval_journey", {
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+  });
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") return null;
+    throw error;
+  }
+  if (!data || typeof data !== "object") return null;
+  const payload = data as Record<string, any>;
+  if (!payload.instanceId) return null;
+
+  const stages = Array.isArray(payload.stages)
+    ? payload.stages.map((s: Record<string, any>, idx: number) => ({
+        stepNumber: Number(s.stepNumber) || idx + 1,
+        nodeId: String(s.nodeId || ""),
+        label: String(s.label || `Stage ${idx + 1}`),
+        targetRoleKey: s.targetRoleKey ? String(s.targetRoleKey) : null,
+        targetRoleLabel: String(s.targetRoleLabel || ""),
+        approvalPolicy: (s.approvalPolicy as WorkflowApprovalPolicy) || "any_one",
+        slaHours: typeof s.slaHours === "number" ? s.slaHours : null,
+        status: (s.status as WorkflowApprovalJourney["stages"][number]["status"]) || "upcoming",
+        tokenId: s.tokenId ? String(s.tokenId) : null,
+        enteredAt: typeof s.enteredAt === "string" ? s.enteredAt : null,
+        dueAt: typeof s.dueAt === "string" ? s.dueAt : null,
+        approvalsRecorded: Number(s.approvalsRecorded) || 0,
+        approvalsRequired: Number(s.approvalsRequired) || 1,
+        canAct: Boolean(s.canAct),
+        canReturn: Boolean(s.canReturn),
+        canReject: Boolean(s.canReject),
+        assignees: Array.isArray(s.assignees)
+          ? s.assignees.map((a: Record<string, any>) => ({
+              userId: String(a.userId || ""),
+              fullName: String(a.fullName || "Officer"),
+              roleKey: String(a.roleKey || ""),
+              roleLabel: String(a.roleLabel || ""),
+              hasApproved: Boolean(a.hasApproved),
+            }))
+          : [],
+        sodEscalation:
+          s.sodEscalation && typeof s.sodEscalation === "object"
+            ? {
+                mode: (s.sodEscalation.mode as WorkflowSodEscalationMode) || "auto",
+                triggered: Boolean(s.sodEscalation.triggered),
+                deduped: Boolean(s.sodEscalation.deduped),
+                fromRoleLabel: s.sodEscalation.fromRoleLabel
+                  ? String(s.sodEscalation.fromRoleLabel)
+                  : null,
+                toRoleLabel: s.sodEscalation.toRoleLabel
+                  ? String(s.sodEscalation.toRoleLabel)
+                  : null,
+                note: s.sodEscalation.note ? String(s.sodEscalation.note) : "",
+              }
+            : null,
+        decision:
+          s.decision && typeof s.decision === "object"
+            ? {
+                action: s.decision.action,
+                actorName: String(s.decision.actorName || "Approver"),
+                actorRoleLabel: s.decision.actorRoleLabel
+                  ? String(s.decision.actorRoleLabel)
+                  : null,
+                remarks: String(s.decision.remarks || ""),
+                actedAt: String(s.decision.actedAt || ""),
+              }
+            : null,
+      }))
+    : [];
+
+  const logs = Array.isArray(payload.logs)
+    ? payload.logs.map((l: Record<string, any>) => ({
+        id: String(l.id || ""),
+        nodeId: String(l.nodeId || ""),
+        nodeLabel: String(l.nodeLabel || ""),
+        action: l.action,
+        actorName: l.actorName ? String(l.actorName) : null,
+        actorRoleLabel: l.actorRoleLabel ? String(l.actorRoleLabel) : null,
+        remarks: String(l.remarks || ""),
+        actedAt: String(l.actedAt || ""),
+      }))
+    : [];
+
+  return {
+    instanceId: String(payload.instanceId),
+    workflowKey: String(payload.workflowKey || ""),
+    workflowName: String(payload.workflowName || "Approval Flow"),
+    versionNumber: Number(payload.versionNumber) || 1,
+    entityType: String(payload.entityType || entityType),
+    entityId: String(payload.entityId || entityId),
+    entityTitle: String(payload.entityTitle || payload.workflowName || "Request"),
+    status: (payload.status as WorkflowInstanceStatus) || "in_progress",
+    requesterId: String(payload.requesterId || ""),
+    requesterName: String(payload.requesterName || "Staff"),
+    startedAt: String(payload.startedAt || ""),
+    completedAt: typeof payload.completedAt === "string" ? payload.completedAt : null,
+    startLabel: String(payload.startLabel || "Submitted"),
+    terminalLabel: String(payload.terminalLabel || "Approved"),
+    currentStepIndex:
+      typeof payload.currentStepIndex === "number" ? payload.currentStepIndex : null,
+    totalSteps: Number(payload.totalSteps) || stages.length,
+    completedSteps: Number(payload.completedSteps) || 0,
+    stages,
+    logs,
+  };
 }
 
 export async function publishWorkflowVersion(

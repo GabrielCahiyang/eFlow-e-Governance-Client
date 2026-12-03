@@ -8,11 +8,12 @@ export type WorkFinancialClearance = {
   workAccepted: boolean;
   completionSubmitted?: boolean;
   cashOutstanding: boolean;
+  hasFinancialActivity?: boolean;
   completed: boolean;
   canFinalize: boolean;
   workReviewState?: "not_submitted" | "pending_review" | "approved" | "changes_requested";
-  financeState?: "cleared" | "awaiting_receipts" | "pending_accounting" | "changes_requested";
-  financeMessage?: string;
+  financeState?: "not_applicable" | "cleared" | "awaiting_receipts" | "pending_accounting" | "changes_requested";
+  financeMessage?: string | null;
 };
 
 export type ReceiptSubmissionClearance = {

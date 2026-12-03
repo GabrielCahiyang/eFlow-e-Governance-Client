@@ -22,7 +22,7 @@ export function SubitemWorkflow({task,subtask,prerequisite,capabilities,clearanc
  return <>
   {showClearance&&(
    <div className="subitem-bento-clearance">
-    <WorkFinancialClearancePanel root={task.id} node={subtask.id} readOnly={pending||clearanceReadOnly} onSaved={onSaved} onStatusChange={status=>setClearanceAccepted(Boolean(status?.workAccepted&&!status.completed))}/>
+    <WorkFinancialClearancePanel root={task.id} node={subtask.id} entityTitle={subtask.title} readOnly={pending||clearanceReadOnly} onSaved={onSaved} onStatusChange={status=>setClearanceAccepted(Boolean(status?.workAccepted&&!status.completed))}/>
    </div>
   )}
   {hasExecutionTile&&(

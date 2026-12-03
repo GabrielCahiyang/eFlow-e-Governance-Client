@@ -66,6 +66,7 @@ import {
   type NotificationNavigationIntent,
 } from "../../notifications";
 import {
+  ApprovalStageBadgeButton,
   WORKFLOWS_CHANGED_EVENT,
   WORKFLOW_ENTITY_TYPE_OPTIONS,
   WorkflowActionBar,
@@ -698,11 +699,25 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center rounded-[5px] border border-[#0d544f]/20 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-[#0d544f]">
-                          {item.nodeLabel === "Office Head Review" && item.targetRoleKey !== "head"
-                            ? "Approver Review"
-                            : item.nodeLabel}
-                        </span>
+                        {typeof ApprovalStageBadgeButton === "function" ? (
+                          <ApprovalStageBadgeButton
+                            entityType={item.entityType}
+                            entityId={item.entityId}
+                            entityTitle={item.entityTitle}
+                            instanceId={item.instanceId}
+                            stageLabel={
+                              item.nodeLabel === "Office Head Review" && item.targetRoleKey !== "head"
+                                ? "Approver Review"
+                                : item.nodeLabel
+                            }
+                          />
+                        ) : (
+                          <span className="inline-flex items-center rounded-[5px] border border-[#0d544f]/20 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-[#0d544f]">
+                            {item.nodeLabel === "Office Head Review" && item.targetRoleKey !== "head"
+                              ? "Approver Review"
+                              : item.nodeLabel}
+                          </span>
+                        )}
                         <span className="inline-flex items-center rounded-[5px] border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                           {flowLabel}
                         </span>
@@ -929,13 +944,25 @@ export function ForReviewInbox({ scope = "department" }: ForReviewInboxProps) {
                       {activeSelectedWorkflowToken && !activeSelectedWorkflowToken.isRequester ? (
                         <div className="mb-4 space-y-2.5 rounded-lg border border-[#0d544f]/20 bg-teal-50/40 p-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
-                              <GitBranch size={13} aria-hidden="true" />
-                              {activeSelectedWorkflowToken.nodeLabel}
-                              <span className="font-normal text-muted-foreground">
-                                · {activeSelectedWorkflowToken.workflowName}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0d544f]">
+                                <GitBranch size={13} aria-hidden="true" />
+                                {activeSelectedWorkflowToken.nodeLabel}
+                                <span className="font-normal text-muted-foreground">
+                                  · {activeSelectedWorkflowToken.workflowName}
+                                </span>
                               </span>
-                            </span>
+                              {typeof ApprovalStageBadgeButton === "function" && (
+                                <ApprovalStageBadgeButton
+                                  entityType="task_submission"
+                                  entityId={selected.id}
+                                  entityTitle={selected.title}
+                                  workflowState={taskWorkflowStates[selected.id]}
+                                  instanceId={activeSelectedWorkflowToken.instanceId}
+                                  stageLabel="View steps"
+                                />
+                              )}
+                            </div>
                             {activeSelectedWorkflowToken.dueAt ? (
                               <span className="text-[11px] text-muted-foreground tabular-nums">
                                 Due {formatManilaDateTime(activeSelectedWorkflowToken.dueAt)}

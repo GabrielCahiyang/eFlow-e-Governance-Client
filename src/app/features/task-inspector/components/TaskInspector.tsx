@@ -298,6 +298,7 @@ function TaskInspectorContent({
                 <div className="mb-4">
                   <WorkFinancialClearancePanel
                     root={task.id}
+                    entityTitle={task.title}
                     readOnly={clearanceReadOnly}
                     leadName={taskLeadName}
                     onSaved={handleClearanceSaved}
@@ -331,6 +332,7 @@ function TaskInspectorContent({
               {typeof WorkFinancialClearancePanel === 'function' && (
                 <WorkFinancialClearancePanel
                   root={task.id}
+                  entityTitle={task.title}
                   readOnly={clearanceReadOnly}
                   leadName={taskLeadName}
                   onSaved={handleClearanceSaved}

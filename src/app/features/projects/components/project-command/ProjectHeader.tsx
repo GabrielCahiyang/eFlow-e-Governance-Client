@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import type { Organization, UserProfile } from '../../../../types';
 import { useAuth } from '../../../../contexts/AuthContext';
+import { isAdminRole } from '../../../../shared/roles';
 import {
   ActionBlockerStopButton,
   ActionBlockersModal,
@@ -15,6 +16,14 @@ import { formatManilaDate, formatManilaInstant } from '../../../../shared/calend
 import { getPhilippineCalendarDate } from '../../../../shared/calendarDates';
 import { INPUT_LIMITS } from '../../../../shared/inputLimits';
 import { readableUiError } from '../../../../shared/userFacingError';
+import {
+  ApprovalJourneyStrip,
+  WORKFLOWS_CHANGED_EVENT,
+  WorkflowActionBar,
+  fetchActiveEntityStates,
+  getWorkflowEntityCapabilities,
+  type WorkflowActiveEntityState,
+} from '../../../workflows';
 import {
   decideNonHeadProjectApproval,
   effectiveProjectLifecycleStatus,
@@ -68,6 +77,7 @@ export function ProjectHeader({
   const startDiff = manilaDayDiff(project.startDate, todayManila);
   const targetMeta = formatProjectTargetDateSubtext(project, metrics?.nextDeadline, todayManila);
 
+  const isAdmin = isAdminRole(userProfile?.role);
   const isOfficeHead = Boolean(
     userProfile?.is_active !== false &&
       project.orgId &&
@@ -75,55 +85,123 @@ export function ProjectHeader({
       (organization?.head_user_id === userProfile.id || userProfile.role === 'head'),
   );
 
+  const [openingWf, setOpeningWf] = useState<WorkflowActiveEntityState | null>(null);
+  const [closeoutWf, setCloseoutWf] = useState<WorkflowActiveEntityState | null>(null);
+  const needsOpeningWf =
+    project.status === 'planning' && project.projectApprovalStatus === 'pending_head';
+  const needsCloseoutWf =
+    project.status === 'active' && project.completionReviewStatus === 'requested';
+
+  useEffect(() => {
+    if (typeof fetchActiveEntityStates !== 'function') return;
+    if (!needsOpeningWf && !needsCloseoutWf) {
+      setOpeningWf(null);
+      setCloseoutWf(null);
+      return;
+    }
+    let active = true;
+    const loadWf = () => {
+      if (needsOpeningWf) {
+        void fetchActiveEntityStates('project_opening', [project.id])
+          .then((states) => {
+            if (active) setOpeningWf(states?.[project.id] ?? null);
+          })
+          .catch(() => {
+            if (active) setOpeningWf(null);
+          });
+      } else {
+        setOpeningWf(null);
+      }
+      if (needsCloseoutWf) {
+        void fetchActiveEntityStates('project_closeout', [project.id])
+          .then((states) => {
+            if (active) setCloseoutWf(states?.[project.id] ?? null);
+          })
+          .catch(() => {
+            if (active) setCloseoutWf(null);
+          });
+      } else {
+        setCloseoutWf(null);
+      }
+    };
+    loadWf();
+    if (typeof window === 'undefined') return () => { active = false; };
+    window.addEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    return () => {
+      active = false;
+      window.removeEventListener(WORKFLOWS_CHANGED_EVENT, loadWf);
+    };
+  }, [project.id, needsOpeningWf, needsCloseoutWf]);
+
   const headerApprovalBlockers: ActionBlockerItem[] = (() => {
     const list: ActionBlockerItem[] = [];
     if (project.status === 'planning' && project.projectApprovalStatus === 'pending_head') {
+      const openingWaitingOn =
+        openingWf?.currentAssignees && openingWf.currentAssignees.length > 0
+          ? openingWf.currentAssignees.join(', ')
+          : openingWf?.targetRoleLabel || 'Office Head';
+      const openingStageProgress =
+        openingWf?.currentStepIndex && (openingWf.totalSteps ?? 0) > 1
+          ? `Stage ${openingWf.currentStepIndex}/${openingWf.totalSteps} · `
+          : '';
       list.push({
         id: 'header-project-head',
         category: 'head_approval',
-        title: 'Waiting for Office Head approval',
-        detail: isOfficeHead
-          ? 'Review and approve this non-Head project proposal so it can move to Waiting for activation.'
-          : 'Submitted for Office Head approval. Once approved, status moves to Waiting for activation.',
-        waitingOn: 'Office Head',
-        statusLabel: 'Pending Head',
+        title: openingWf?.nodeLabel
+          ? `Waiting for ${openingWf.nodeLabel}`
+          : 'Waiting for Office Head approval',
+        detail: openingWf?.instanceId
+          ? `Currently at ${openingStageProgress}${openingWf.nodeLabel || 'Project Opening Approval'} (${openingWaitingOn})${openingWf.nextNodeLabel ? ` · Next: ${openingWf.nextNodeLabel}` : ''}. Once all approval stages pass, status moves to Waiting for activation.`
+          : isOfficeHead
+            ? 'Review and approve this non-Head project proposal so it can move to Waiting for activation.'
+            : 'Submitted for Office Head approval. Once approved, status moves to Waiting for activation.',
+        waitingOn: openingWaitingOn,
+        statusLabel: openingWf?.nodeLabel
+          ? `${openingStageProgress}${openingWf.nodeLabel}`
+          : 'Pending Head',
       });
     }
     if (project.status === 'planning' && project.fundingApprovalStatus === 'pending_head') {
       list.push({
         id: 'header-funding-head',
         category: 'head_approval',
-        title: 'Waiting for Office Head funding endorsement',
-        detail: 'Step 1 of 2: Project funding requires Office Head endorsement before moving to Financial Officer (Accounting) certification.',
-        waitingOn: 'Office Head',
-        statusLabel: 'Step 1/2 · Pending Head',
-      });
-      list.push({
-        id: 'header-funding-acct',
-        category: 'accounting_approval',
-        title: 'Waiting for Financial Officer (Accounting) certification',
-        detail: 'Step 2 of 2: Independent Financial Officer (Accounting) certification is required before funds are reserved and the project moves to Waiting for activation.',
-        waitingOn: 'Financial Officer (Accounting)',
-        statusLabel: 'Step 2/2 · Queued',
+        title: 'Waiting for project funding approval',
+        detail: 'Project funding approval is in progress. Open the Budget tab to inspect all approval stages and assigned approvers before funds are reserved.',
+        waitingOn: 'Funding Approvers',
+        statusLabel: 'Pending Funding Approval',
       });
     } else if (project.status === 'planning' && project.fundingApprovalStatus === 'pending_accounting') {
       list.push({
         id: 'header-funding-acct-only',
         category: 'accounting_approval',
         title: 'Waiting for Financial Officer (Accounting) certification',
-        detail: 'Endorsed by Office Head; pending independent Financial Officer (Accounting) certification before this project moves to Waiting for activation.',
+        detail: 'Pending Financial Officer (Accounting) certification before funds are reserved and this project moves to Waiting for activation.',
         waitingOn: 'Financial Officer (Accounting)',
-        statusLabel: 'Step 2/2 · Pending Financial Officer',
+        statusLabel: 'Pending Accounting Certification',
       });
     }
     if (project.status === 'active' && project.completionReviewStatus === 'requested') {
+      const closeoutWaitingOn =
+        closeoutWf?.currentAssignees && closeoutWf.currentAssignees.length > 0
+          ? closeoutWf.currentAssignees.join(', ')
+          : closeoutWf?.targetRoleLabel || 'Office Head';
+      const closeoutStageProgress =
+        closeoutWf?.currentStepIndex && (closeoutWf.totalSteps ?? 0) > 1
+          ? `Stage ${closeoutWf.currentStepIndex}/${closeoutWf.totalSteps} · `
+          : '';
       list.push({
         id: 'header-completion-head',
         category: 'head_approval',
-        title: 'Waiting for Office Head final completion approval',
-        detail: 'Submitted by the Project Lead for Office Head final completion review before marking complete and archiving.',
-        waitingOn: 'Office Head',
-        statusLabel: 'Pending Head completion',
+        title: closeoutWf?.nodeLabel
+          ? `Waiting for ${closeoutWf.nodeLabel}`
+          : 'Waiting for Office Head final completion approval',
+        detail: closeoutWf?.instanceId
+          ? `Currently at ${closeoutStageProgress}${closeoutWf.nodeLabel || 'Project Closeout & Seal'} (${closeoutWaitingOn})${closeoutWf.nextNodeLabel ? ` · Next: ${closeoutWf.nextNodeLabel}` : ''}.`
+          : 'Submitted by the Project Lead for Office Head final completion review before marking complete and archiving.',
+        waitingOn: closeoutWaitingOn,
+        statusLabel: closeoutWf?.nodeLabel
+          ? `${closeoutStageProgress}${closeoutWf.nodeLabel}`
+          : 'Pending Head completion',
       });
     }
     return list;
@@ -287,7 +365,39 @@ export function ProjectHeader({
         </p>
       )}
 
-      {project.status === 'planning' && project.projectApprovalStatus === 'pending_head' && isOfficeHead && (
+      {needsOpeningWf && openingWf?.instanceId && typeof ApprovalJourneyStrip === 'function' ? (
+        <div className="space-y-2.5" role="region" aria-label="Project opening approval status">
+          <ApprovalJourneyStrip
+            entityType="project_opening"
+            entityId={project.id}
+            entityTitle={project.title}
+            compact
+          />
+          {!isAdmin && openingWf.canAct && openingWf.tokenId && typeof WorkflowActionBar === 'function' && (
+            <div className="rounded-xl border border-[#0d544f]/20 bg-teal-50/40 p-3">
+              <WorkflowActionBar
+                tokenId={openingWf.tokenId}
+                instanceId={openingWf.instanceId}
+                mode="decide"
+                canReturn={openingWf.canReturn}
+                canReject={
+                  openingWf.canReject &&
+                  getWorkflowEntityCapabilities('project_opening').allowRejection
+                }
+                isRequester={Boolean(
+                  userProfile?.id &&
+                    (project.projectApprovalRequestedBy === userProfile.id ||
+                      project.createdBy === userProfile.id),
+                )}
+                isAdmin={isAdmin}
+                onCompleted={async () => {
+                  window.dispatchEvent(new Event('eflow:project-setup'));
+                }}
+              />
+            </div>
+          )}
+        </div>
+      ) : needsOpeningWf && isOfficeHead ? (
         <div className="eflow-project-identity__context" role="status">
           <div className="flex items-start gap-2">
             <ShieldCheck size={16} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
@@ -325,6 +435,39 @@ export function ProjectHeader({
                 <X size={14} aria-hidden="true" />
                 <span className="ml-1">Return for revisions</span>
               </Button>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {needsCloseoutWf && closeoutWf?.instanceId && typeof ApprovalJourneyStrip === 'function' && (
+        <div className="space-y-2.5" role="region" aria-label="Project closeout approval status">
+          <ApprovalJourneyStrip
+            entityType="project_closeout"
+            entityId={project.id}
+            entityTitle={project.title}
+            compact
+          />
+          {!isAdmin && closeoutWf.canAct && closeoutWf.tokenId && typeof WorkflowActionBar === 'function' && (
+            <div className="rounded-xl border border-[#0d544f]/20 bg-teal-50/40 p-3">
+              <WorkflowActionBar
+                tokenId={closeoutWf.tokenId}
+                instanceId={closeoutWf.instanceId}
+                mode="decide"
+                canReturn={closeoutWf.canReturn}
+                canReject={
+                  closeoutWf.canReject &&
+                  getWorkflowEntityCapabilities('project_closeout').allowRejection
+                }
+                isRequester={Boolean(
+                  userProfile?.id &&
+                    project.completionRequestedBy === userProfile.id,
+                )}
+                isAdmin={isAdmin}
+                onCompleted={async () => {
+                  window.dispatchEvent(new Event('eflow:project-setup'));
+                }}
+              />
             </div>
           )}
         </div>
