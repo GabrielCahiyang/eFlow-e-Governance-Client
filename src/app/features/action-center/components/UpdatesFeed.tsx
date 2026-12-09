@@ -249,14 +249,14 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
 
   return (
     <section className="space-y-4" aria-label="Notifications">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eflow-border)] pb-2.5">
-        <div className="flex items-center gap-1" role="tablist" aria-label="Notification filter">
+      <div className="space-y-3">
+        <div className="flex items-center gap-1 border-b border-[var(--eflow-border)]" role="tablist" aria-label="Notification filter">
           <button
             type="button"
             role="tab"
             aria-selected={filter === 'all'}
             onClick={() => setFilters(current => ({ ...current, unreadOnly: false }))}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors -mb-[11px] ${
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors -mb-px ${
               filter === 'all'
                 ? 'border-[var(--eflow-primary)] text-[var(--eflow-primary)] font-semibold'
                 : 'border-transparent text-[var(--eflow-text-secondary)] hover:text-[var(--eflow-text)]'
@@ -269,7 +269,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
             role="tab"
             aria-selected={filter === 'unread'}
             onClick={() => setFilters(current => ({ ...current, unreadOnly: true }))}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors -mb-[11px] ${
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors -mb-px ${
               filter === 'unread'
                 ? 'border-[var(--eflow-primary)] text-[var(--eflow-primary)] font-semibold'
                 : 'border-transparent text-[var(--eflow-text-secondary)] hover:text-[var(--eflow-text)]'
@@ -284,7 +284,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
             <Search
               size={14}
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-[11px] z-10 text-[var(--eflow-text-muted)]"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 z-10 text-[var(--eflow-text-muted)]"
             />
             <BoundedTextInput
               value={searchDraft}
@@ -294,7 +294,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
               type="search"
               aria-label="Search notifications"
               placeholder="Search title, task, person…"
-              className="h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] pl-8 pr-8 text-[12.5px] text-[var(--eflow-text)] focus:border-[var(--eflow-primary)] focus:outline-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
+              className="h-10 sm:h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] pl-8 pr-9 text-[12.5px] text-[var(--eflow-text)] focus:border-[var(--eflow-primary)] focus:outline-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
               onChange={event => setSearchDraft(event.target.value)}
             />
             {searchDraft && (
@@ -302,7 +302,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setSearchDraft('')}
-                className="absolute right-2 top-[7px] inline-flex size-6 items-center justify-center rounded-md text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)] hover:text-[var(--eflow-text)]"
+                className="inbox-search-clear absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-7 items-center justify-center rounded-md text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)] hover:text-[var(--eflow-text)]"
               >
                 <X size={13} aria-hidden="true" />
               </button>
@@ -310,7 +310,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
           </div>
           <select
             aria-label="Activity type"
-            className="h-9 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
+            className="h-10 sm:h-9 flex-1 sm:flex-initial rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
             value={filters.category}
             onChange={event =>
               setFilters(current => ({
@@ -327,7 +327,7 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
           </select>
           <select
             aria-label="Time period"
-            className="h-9 rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
+            className="h-10 sm:h-9 flex-1 sm:flex-initial rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
             value={filters.period}
             onChange={event =>
               setFilters(current => ({

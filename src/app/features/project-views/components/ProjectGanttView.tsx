@@ -10,11 +10,14 @@ import type { ProjectCommandData } from '../../projects';
 import { calendarDay, dayString, scheduledTaskRows, shiftedTaskDates, longestDependencyChain } from '../selectors';
 import { useProjectViewActions } from '../hooks/useProjectViewActions';
 import { TaskDatesDialog } from './TaskDatesDialog';
+import { useMediaQuery } from '../../../shared/useMediaQuery';
 import '../projectViews.css';
 
-const ROW = 52, LABEL = 240, HEADER = 48;
+const ROW = 52, HEADER = 48;
 type Drag = { task: Task; origin: number; days: number; edge: 'move' | 'start' | 'end' };
 export function ProjectGanttView({ data, allTasks, canManage, onOpenTask, onOpenPlan }: { data: ProjectCommandData; allTasks: Task[]; canManage: boolean; onOpenTask: (id: string) => void; onOpenPlan: () => void }) {
+  const compactGantt = useMediaQuery('(max-width: 640px)');
+  const LABEL = compactGantt ? 132 : 240;
   const actions = useProjectViewActions(data.project, canManage);
   const [scale, setScale] = useProjectPresentation(data.project.id, 'gantt-scale', ['day','week','month'] as const, 'week');
   const [highlight, setHighlight] = useState(false);

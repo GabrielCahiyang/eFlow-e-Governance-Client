@@ -48,17 +48,17 @@ if (!channelId) {
           const isNearTop = idx < 2;
 
           const hoverActions = (
-            <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity duration-150 shrink-0 relative z-20">
+            <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 flex items-center gap-1 transition-opacity duration-150 shrink-0 relative z-20">
               <div className="relative">
                 <WorkspaceTooltip content="React"><button type="button" aria-label="React"
                   onClick={() => setActiveReactionMenuFor(activeReactionMenuFor === m.id ? null : m.id)}
-                  className="w-6 h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
+                  className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
 
                 >
-                  <Smile size={12} />
+                  <Smile size={13} />
                 </button></WorkspaceTooltip>
                 {activeReactionMenuFor === m.id && (
-                  <div className={`absolute ${isNearTop ? "top-8" : "bottom-8"} left-1/2 -translate-x-1/2 flex items-center gap-1 bg-white border border-neutral-200 rounded-full shadow-xl p-1.5 z-50`}>
+                  <div className={`absolute ${isNearTop ? "top-8" : "bottom-8"} ${mine ? "right-0" : "left-0"} flex items-center gap-1 bg-white border border-neutral-200 rounded-full shadow-xl p-1.5 z-50 max-w-[calc(100vw-2rem)]`}>
                     {["👍", "❤️", "😂", "😮", "😢", "😡"].map((emoji) => (
                       <button
                         type="button"
@@ -75,19 +75,19 @@ if (!channelId) {
 
               <WorkspaceTooltip content="Reply"><button type="button" aria-label="Reply"
                 onClick={() => setReplyingTo(m)}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
+                className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
 
               >
-                <CornerUpLeft size={12} />
+                <CornerUpLeft size={13} />
               </button></WorkspaceTooltip>
 
               {mine && (
                 <div className="relative">
                   <WorkspaceTooltip content="More"><button type="button" aria-label="More"
                     onClick={() => setActiveMoreMenuFor(activeMoreMenuFor === m.id ? null : m.id)}
-                    className="w-6 h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
+                    className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center rounded-full bg-white shadow hover:bg-neutral-50 text-neutral-500 transition-colors cursor-pointer"
                   >
-                    <MoreVertical size={12} />
+                    <MoreVertical size={13} />
                   </button></WorkspaceTooltip>
                   {activeMoreMenuFor === m.id && (
                     <div className={`absolute z-50 ${isNearTop ? "top-8" : "bottom-8"} bg-white rounded-xl border border-neutral-200 shadow-xl py-1.5 w-28 right-0`}>

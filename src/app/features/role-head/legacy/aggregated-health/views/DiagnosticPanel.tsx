@@ -8,7 +8,7 @@ export function DiagnosticPanel() {
   return <>
 {/* Diagnostic Panel (right slide-out) */}
       {selected && (
-        <div className="fixed right-6 top-6 bottom-6 w-[384px] bg-white border border-neutral-200 rounded-xl shadow-2xl overflow-y-auto z-40">
+        <div className="fixed inset-x-3 top-3 bottom-20 sm:left-auto sm:right-6 sm:top-6 sm:bottom-6 w-auto sm:w-[384px] bg-white border border-neutral-200 rounded-xl shadow-2xl overflow-y-auto z-[200]">
           <div className="sticky top-0 bg-white border-b border-neutral-100 p-4 flex items-start justify-between z-10">
             <div>
               <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400">

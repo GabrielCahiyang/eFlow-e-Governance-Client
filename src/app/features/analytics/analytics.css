@@ -33,17 +33,25 @@
 }
 .ea-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   border-bottom: 1px solid var(--eflow-border, var(--border));
   padding-bottom: 0;
+}
+.ea-tabs::-webkit-scrollbar {
+  display: none;
 }
 .ea-tabs button {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 7px;
   padding: 10px 14px;
+  min-height: 40px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 6px 6px 0 0;
@@ -54,6 +62,12 @@
   color: var(--eflow-text-secondary, var(--muted-foreground));
   cursor: pointer;
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+@media (max-width: 767px) {
+  .ea-tabs button {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
 }
 .ea-tabs button:hover:not([aria-pressed="true"]) {
   background: var(--eflow-subtle, var(--muted));

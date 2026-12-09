@@ -41,7 +41,7 @@ export function InactivityWarningDialog({
         initial={shouldReduceMotion ? false : { opacity: 0, y: 12, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-        className="w-full max-w-[448px] overflow-hidden rounded-[14px] border border-[#d6deed] bg-white text-[#161b35] shadow-[0_24px_64px_rgba(10,16,40,0.28)]"
+        className="w-full max-w-[448px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-[14px] border border-[#d6deed] bg-white text-[#161b35] shadow-[0_24px_64px_rgba(10,16,40,0.28)]"
       >
         {/* Top live countdown progress bar */}
         <div className="h-[3px] w-full bg-[#e8edff]" aria-hidden="true">

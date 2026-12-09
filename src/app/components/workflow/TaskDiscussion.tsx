@@ -153,12 +153,12 @@ export function TaskDiscussion({
                   <span className="text-[10.5px] text-neutral-400">{timeAgo(c.createdAt)}</span>
                   {c.editedAt && <span className="text-[10px] text-neutral-300">· edited</span>}
                   {canModerate && !c.deletedAt && (
-                    <div className="relative ml-auto opacity-0 group-hover:opacity-100 transition">
+                    <div className="relative ml-auto opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition">
                       <WorkspaceTooltip content="Comment actions"><button type="button" aria-label="Comment actions"
                         onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}
-                        className="text-neutral-400 hover:text-neutral-700 p-0.5"
+                        className="inline-flex h-7 w-7 sm:h-6 sm:w-6 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
                       >
-                        <MoreHorizontal size={14} />
+                        <MoreHorizontal size={15} />
                       </button></WorkspaceTooltip>
                       {menuFor === c.id && (
                         <>

@@ -562,50 +562,27 @@
   .pageLayout {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     min-height: 100dvh;
     overflow-x: hidden;
     overflow-y: auto;
+    background: #ffffff;
   }
 
+  /* Hide decorative desktop 3D Kanban panel on phones so sign-in stays focused & scroll-safe */
   .heroColumn {
-    margin: 0;
-    border-radius: 0;
-    padding: 22px 10px 28px;
-    min-height: 0;
-    align-items: stretch;
-    overflow: visible;
-    box-shadow: none;
-  }
-
-  .heroContent {
-    align-items: center;
-    text-align: center;
-  }
-
-  .heroBrandWrapper {
     display: none;
   }
 
-  .kanbanWrapper {
-    display: block;
-    min-width: 0;
-  }
-
-  .boardHint {
-    align-self: flex-start;
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
-    margin: 0 0 8px;
-  }
-
   .authColumn {
-    padding: 24px 20px 28px;
-    align-items: flex-start;
+    flex: 1 0 auto;
+    padding: max(24px, env(safe-area-inset-top, 24px)) 20px max(28px, env(safe-area-inset-bottom, 28px));
+    align-items: center;
+    justify-content: center;
   }
 
   .authContent {
-    max-width: 100%;
+    max-width: 420px;
   }
 
   .mobileBrand {
@@ -615,16 +592,21 @@
     border-radius: 10px;
     color: #ffffff;
     display: flex;
-    gap: 12px;
+    gap: 10px;
     margin-bottom: 12px;
     max-width: 100%;
-    padding: 9px 12px;
+    min-width: 0;
+    overflow: hidden;
+    padding: 8px 12px;
 
     span {
       border-left: 1px solid rgba(148, 186, 255, 0.4);
       font-size: 12px;
       font-weight: 600;
-      padding-left: 12px;
+      min-width: 0;
+      overflow: hidden;
+      padding-left: 10px;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
   }
@@ -633,15 +615,21 @@
     padding-top: 4px;
   }
 
-  .passwordRevealBtn,
-  .submitButton,
-  button {
+  /* Strictly scoped to .pageLayout so bare element selectors NEVER leak outside Login */
+  .pageLayout .passwordRevealBtn,
+  .pageLayout .submitButton,
+  .pageLayout button {
     min-height: 44px;
     min-width: 44px;
   }
 
-  input {
+  .pageLayout input:not([type="checkbox"]):not([type="radio"]) {
     font-size: 16px !important;
+  }
+
+  .scenarioAccount {
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }
 
@@ -653,11 +641,6 @@
   .utilityRow {
     align-items: flex-start;
     flex-direction: column;
-    gap: 8px;
-  }
-
-  .scenarioAccount {
-    flex-wrap: wrap;
     gap: 8px;
   }
 }

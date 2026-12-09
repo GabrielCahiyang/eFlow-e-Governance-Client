@@ -1,4 +1,4 @@
-import { Tooltip } from "@vibe/core";
+import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
 import { SignalBarsIcon } from "../../../components/ui/SignalBarsIcon";
 import type { ConnectivityStatus } from "../../../shared/networkConnectivity";
 
@@ -35,7 +35,7 @@ export function ConnectivitySignal({
       : "Slow internet connection detected. Click to re-check.";
 
   return (
-    <Tooltip content={tooltip}>
+    <WorkspaceTooltip content={tooltip}>
       <button
         type="button"
         role="status"
@@ -48,6 +48,6 @@ export function ConnectivitySignal({
         <SignalBarsIcon status={status} />
         <span className="eflow-topbar__connectivity-label">{label}</span>
       </button>
-    </Tooltip>
+    </WorkspaceTooltip>
   );
 }

@@ -27,5 +27,5 @@
 .eflow-role-list-item[aria-pressed=true] [class*=text-neutral-]{color:inherit}
 .eflow-role-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--eflow-space-3);padding:12px 16px}
 .eflow-role-row:hover{background:var(--eflow-subtle)}
-@media(max-width:1023px){.eflow-roles-workspace{grid-template-columns:1fr}.eflow-permissions-surface button,.eflow-permissions-surface input:not([type=checkbox]),.eflow-permissions-surface select{min-height:var(--eflow-touch-target)}.eflow-access-workspace>aside>div:last-child{max-height:220px}}
-@media(max-width:640px){.eflow-access-row,.eflow-role-row{grid-template-columns:1fr auto;gap:var(--eflow-space-2)}.eflow-access-row>div:first-child,.eflow-role-row>div:first-child{grid-column:1/-1}}
+@media(max-width:1023px){.eflow-roles-workspace{grid-template-columns:1fr}.eflow-permissions-surface button:not([class*="underline"]),.eflow-permissions-surface input:not([type=checkbox]),.eflow-permissions-surface select{min-height:var(--eflow-touch-target)}.eflow-access-workspace>aside>div:last-child{max-height:220px}}
+@media(max-width:768px){.eflow-access-row,.eflow-role-row{grid-template-columns:1fr auto;gap:var(--eflow-space-2)}.eflow-access-row>div:first-child,.eflow-role-row>div:first-child{grid-column:1/-1}}

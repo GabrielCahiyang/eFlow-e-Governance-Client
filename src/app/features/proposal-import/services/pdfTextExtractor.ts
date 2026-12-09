@@ -1,14 +1,11 @@
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { budgetTableText, readingOrderText, workTableText, type PdfTextPiece, type PdfRule } from './pdfLayout';
 
 export async function extractTextFromPdf(file: File, { includeWork = true, includeBudget = true } = {}): Promise<string> {
   // The compatibility build supplies PDF.js's required Map/Set methods in
   // supported browsers that have not implemented the latest built-ins yet.
   const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const workerUrl = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  );
-  pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl.href;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
   const arrayBuffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
   try {

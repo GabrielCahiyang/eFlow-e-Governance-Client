@@ -6,7 +6,20 @@ import { cloneElement, useEffect, useId, useState, type ReactElement } from "rea
 export function WorkspaceTooltip({ content, children, disabled = false }: { content: string; children: ReactElement; disabled?: boolean }) {
   const id = useId();
   const [visible, setVisible] = useState(false);
-  const isDisabled = disabled || !content.trim();
+  const [supportsHover, setSupportsHover] = useState(() =>
+    typeof window === "undefined"
+      ? true
+      : !window.matchMedia?.("(hover: none), (pointer: coarse)").matches,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(hover: none), (pointer: coarse)");
+    const sync = () => setSupportsHover(!mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  const isDisabled = disabled || !supportsHover || !content.trim();
   const childProps = children.props as { 'aria-describedby'?: string };
   const description = [childProps['aria-describedby'], visible && !isDisabled ? id : undefined].filter(Boolean).join(' ') || undefined;
   useEffect(() => {

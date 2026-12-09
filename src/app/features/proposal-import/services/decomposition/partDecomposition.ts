@@ -183,7 +183,7 @@ export async function decomposeProposalByPart(
   const activities: ProposalDecompositionActivity[] = [];
   if (structured) {
     onProgress?.(1, 1, 'Enriching the source work table');
-    const tasks = await enrichPdfSourceTasks(parts.flatMap(part => part.sourceActions!), sourceBudget, onQueueUpdate, undefined, options?.addSubtasks);
+    const tasks = await enrichPdfSourceTasks(parts.flatMap(part => part.sourceActions!), sourceBudget, onQueueUpdate, undefined, options?.addSubtasks, undefined, options?.addBudget !== false);
     let offset = 0;
     for (const part of parts) {
       const count = part.sourceActions!.length;

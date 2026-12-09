@@ -131,11 +131,11 @@ export function UsageScenariosModal({
           aria-label="Development accounts"
           className={styles.scenariosList}
           style={{
-            padding: "16px 24px",
+            padding: "16px 20px",
             display: "flex",
             flexDirection: "column",
             gap: "8px",
-            maxHeight: "360px",
+            maxHeight: "min(60dvh, 400px)",
             overflowY: "auto",
           }}
         >
@@ -181,7 +181,7 @@ export function UsageScenariosModal({
                 e.currentTarget.style.boxShadow = "none";
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: "1 1 180px" }}>
                 <div
                   style={{
                     width: "36px",
@@ -198,11 +198,11 @@ export function UsageScenariosModal({
                 >
                   <Person size={18} />
                 </div>
-                <div style={{ display: "flex", flexDirection: "column" }}>
+                <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
                   <strong style={{ fontSize: "14px", fontWeight: 600, color: "#0f172a" }}>
                     {account.label}
                   </strong>
-                  <span style={{ fontSize: "12px", color: "#64748b" }}>
+                  <span style={{ fontSize: "12px", color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {account.email}
                   </span>
                 </div>

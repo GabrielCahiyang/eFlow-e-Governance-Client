@@ -7,9 +7,14 @@ import {
   type ProposalImportOptions,
 } from '../../proposal-import';
 import type { AiQueueUpdate } from '../../ai';
-import { isCalendarDate } from "../../../shared/calendarDates";
+import { getPhilippineCalendarDate, isCalendarDate } from "../../../shared/calendarDates";
 import { generateProjectDraft } from "./projectImportService";
 import type { ProjectImportDraft } from "../types";
+
+function addCalendarDays(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
 
 /** Month N is an interval relative to the chosen project planning date. */
 export function sourceMonthDates(schedule: string, anchor: string) {
@@ -82,7 +87,7 @@ function drawFromAuthorizedSources(
 }
 
 function buildWeightedFallbackAllocations(
-  canonical: Array<{ title: string; budgetLines?: Array<{ particular?: string; amount: number }> }>,
+  canonical: Array<{ key?: string; title: string; budgetLines?: Array<{ particular?: string; amount: number }> }>,
   authorizedBudget: NonNullable<PdfEnrichmentProjectContext['authorizedBudget']>,
 ): PdfBudgetAllocationProposal[] {
   const totalCapCents = Math.min(
@@ -103,7 +108,7 @@ function buildWeightedFallbackAllocations(
       .filter(Boolean)
       .join('; ');
     return {
-      key: `task-${idx + 1}`,
+      key: task.key || `task-${idx + 1}`,
       weight: pdfTotal,
       particular: joined ? `${joined.slice(0, 155)} (adjusted to authorized funding)` : task.title,
     };
@@ -200,32 +205,6 @@ export async function generatePdfProjectDraft(
   const blockedByEmptyFunding =
     !!authorizedBudget && !authorizedBudget.fundingNotRequired && authorizedBudget.totalAvailable <= 0;
   const effectiveAddBudget = options.addBudget && !blockedByNoFunding && !blockedByEmptyFunding;
-  const parts = extractPartSections(source);
-  if (!parts?.every((part) => part.sourceActions?.length)) {
-    if (effectiveAddBudget && readSourceBudget(source))
-      throw new Error(
-        "The budget was read, but this PDF’s numbered work table could not be read safely. Use a text-based proposal with a clear work table.",
-      );
-    const draft = await generateProjectDraft(
-      projectId,
-      source,
-      name,
-      onQueueUpdate,
-      options.projectContext ? { ...options.projectContext } : undefined,
-    );
-    return {
-      ...draft,
-      groups: draft.groups.map(group => ({ ...group, tasks: group.tasks.map(task => ({
-        ...task,
-        ...(options.addSubtasks ? {} : { subitems: [] }),
-        ...(effectiveAddBudget ? {} : { budgetDecision: "missing" as const, budgetLines: [] }),
-      })) })),
-    };
-  }
-  const actions = parts.flatMap((part) => part.sourceActions!);
-  if (actions.length > 100 || parts.length > 30)
-    throw new Error("Import up to 30 groups and 100 tasks at a time.");
-  const budget = effectiveAddBudget ? readSourceBudget(source) : null;
   const hasAuthorizedSources = Boolean(
     effectiveAddBudget &&
     authorizedBudget &&
@@ -233,18 +212,113 @@ export async function generatePdfProjectDraft(
     authorizedBudget.totalAvailable > 0 &&
     authorizedBudget.sources.length > 0,
   );
+  const parts = extractPartSections(source);
+  if (!parts?.every((part) => part.sourceActions?.length)) {
+    const sourceBudget = effectiveAddBudget ? readSourceBudget(source) : null;
+    if (effectiveAddBudget && sourceBudget && !hasAuthorizedSources)
+      throw new Error(
+        "The budget was read, but this PDF’s numbered work table could not be read safely. Use a text-based proposal with a clear work table.",
+      );
+    const effectiveAnchor = isCalendarDate(anchor) ? anchor : getPhilippineCalendarDate();
+    const decompositionContext: Record<string, unknown> = {
+      ...(options.projectContext?.title ? { title: options.projectContext.title } : {}),
+      ...(options.projectContext?.description ? { description: options.projectContext.description } : {}),
+      ...(options.projectContext?.scope ? { scope: options.projectContext.scope } : {}),
+      scheduleStart: effectiveAnchor,
+      sourceFormat: "pdf",
+      addSubtasks: options.addSubtasks,
+      addBudget: effectiveAddBudget,
+      ...(hasAuthorizedSources && authorizedBudget ? { authorizedBudget } : {}),
+      ...(hasAuthorizedSources && sourceBudget?.lines?.length ? { sourceCosts: sourceBudget.lines } : {}),
+    };
+    const draft = await generateProjectDraft(
+      projectId,
+      source,
+      name,
+      onQueueUpdate,
+      decompositionContext,
+    );
+    const normalizedGroups = draft.groups.map((group) => ({
+      ...group,
+      tasks: group.tasks.map((task) => {
+        const startDate =
+          task.startDate && isCalendarDate(task.startDate) && task.startDate >= effectiveAnchor
+            ? task.startDate
+            : effectiveAnchor;
+        const dueDate =
+          task.dueDate && isCalendarDate(task.dueDate) && task.dueDate >= startDate
+            ? task.dueDate
+            : addCalendarDays(startDate, 7);
+        const subitems = options.addSubtasks ? task.subitems.map((item) => ({
+          ...item,
+          dueDate: item.dueDate && item.dueDate >= startDate && item.dueDate <= dueDate
+            ? item.dueDate
+            : "",
+        })) : [];
+        return {
+          ...task,
+          startDate,
+          dueDate,
+          subitems,
+          ...(effectiveAddBudget ? {} : { budgetDecision: "missing" as const, budgetLines: [] }),
+        };
+      }),
+    }));
+    const flatTasks = normalizedGroups.flatMap((group) => group.tasks);
+    let fittedAllocations = hasAuthorizedSources
+      ? fitTaskBudgetsToAuthorizedSources(draft.budgetAllocations || [], authorizedBudget)
+      : [];
+    if (hasAuthorizedSources && !fittedAllocations.length && authorizedBudget) {
+      fittedAllocations = buildWeightedFallbackAllocations(
+        flatTasks.map((t) => ({ key: t.key, title: t.title })),
+        authorizedBudget,
+      );
+    }
+    const extraWarnings: string[] = [];
+    if (blockedByNoFunding) {
+      extraWarnings.push("This project does not require funding, so AI PDF import skipped task budget amounts.");
+    } else if (blockedByEmptyFunding) {
+      extraWarnings.push("No remaining Head-authorized project funding is available, so AI PDF import skipped task budget amounts.");
+    }
+    return {
+      ...draft,
+      project: {
+        ...draft.project,
+        startDate: draft.project.startDate || effectiveAnchor,
+      },
+      warnings: [...(draft.warnings || []), ...extraWarnings],
+      sourceBudgetTotal: undefined,
+      budgetAllocations: fittedAllocations.length ? fittedAllocations : undefined,
+      groups: normalizedGroups,
+    };
+  }
+  const actions = parts.flatMap((part) => part.sourceActions!);
+  if (actions.length > 100 || parts.length > 30)
+    throw new Error("Import up to 30 groups and 100 tasks at a time.");
+  const budget = effectiveAddBudget ? readSourceBudget(source) : null;
   const pdfExceedsAuthorized = Boolean(
     hasAuthorizedSources &&
     budget &&
     Math.round(budget.total * 100) > Math.round(authorizedBudget!.totalAvailable * 100),
   );
+  const enrichmentContext: PdfEnrichmentProjectContext | undefined = options.projectContext
+    ? {
+        title: options.projectContext.title,
+        description: options.projectContext.description,
+        scope: options.projectContext.scope,
+        ...(effectiveAddBudget && options.projectContext.authorizedBudget
+          ? { authorizedBudget: options.projectContext.authorizedBudget }
+          : {}),
+      }
+    : undefined;
   const { tasks: canonical, budgetAllocations, budgetRebudgeted } = await enrichPdfSourceTasksWithMetadata(
     actions,
     budget,
     onQueueUpdate,
     requestId,
     options.addSubtasks,
-    options.projectContext,
+    enrichmentContext,
+    effectiveAddBudget,
   );
   let fittedAllocations = effectiveAddBudget
     ? fitTaskBudgetsToAuthorizedSources(budgetAllocations, authorizedBudget)
@@ -253,6 +327,8 @@ export async function generatePdfProjectDraft(
     fittedAllocations = buildWeightedFallbackAllocations(canonical, authorizedBudget);
   } else if (hasAuthorizedSources && budget && !pdfExceedsAuthorized && !fittedAllocations.length && authorizedBudget) {
     fittedAllocations = buildExactPdfAuthorizedAllocations(canonical, authorizedBudget);
+  } else if (hasAuthorizedSources && !budget && !fittedAllocations.length && authorizedBudget) {
+    fittedAllocations = buildWeightedFallbackAllocations(canonical, authorizedBudget);
   }
   const rebudgetedToAuthorized = Boolean(
     pdfExceedsAuthorized || (budgetRebudgeted && fittedAllocations.length > 0),
@@ -312,6 +388,7 @@ export async function generatePdfProjectDraft(
           ...sourceMonthDates(action.schedule, anchor),
           officeKey: "",
           dependencies: [],
+          ...(task.requiredSkills?.length ? { requiredSkills: task.requiredSkills } : {}),
           subitems: (task.subtasks || []).map(title => ({ title, dueDate: '' })),
           sourceQuote: action.title,
           included: true,

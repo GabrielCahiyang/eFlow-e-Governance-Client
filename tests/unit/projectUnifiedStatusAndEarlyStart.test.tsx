@@ -221,6 +221,13 @@ describe('ProjectsPortfolioTable & ProjectHeader — Single Badge UI & Head Appr
     expect(screen.queryByText('No scheduled work')).not.toBeInTheDocument();
     expect(screen.getByText('Waiting for activation')).toBeInTheDocument();
     expect(screen.getByText('Maria Lead')).toBeInTheDocument();
+
+    const openBtn = screen.getByRole('button', { name: 'Open project' });
+    const moreBtn = screen.getByRole('button', { name: 'More actions for Approved Streetlights' });
+    expect(openBtn.closest('.eflow-portfolio-actions__primary')).toBe(
+      moreBtn.closest('.eflow-portfolio-actions__primary'),
+    );
+    expect(openBtn.closest('.eflow-portfolio-actions__primary')).not.toBeNull();
   });
 
   it('lets Office Head approve a pending non-Head project from ProjectHeader without auto-activating', async () => {

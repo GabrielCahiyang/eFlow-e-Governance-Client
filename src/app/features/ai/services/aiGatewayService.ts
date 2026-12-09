@@ -24,13 +24,21 @@ export type AiChatRequest = {
   stream?: boolean;
   pdf_office_extraction?: { schemaVersion: 1; document: string; tasks: Array<{key:string;title:string}> };
   workspace_decomposition?: { schemaVersion: 1; projectId: string; sourceText: string; context: Record<string, unknown> };
-  workspace_staffing?: { schemaVersion: 1; taskId: string; autoAssign?: boolean; projectId?: string; draftTask?: {title:string;description:string}; plannedAssignments?: Array<{lead:string}> };
+  workspace_staffing?: {
+    schemaVersion: 1;
+    taskId: string;
+    autoAssign?: boolean;
+    projectId?: string;
+    draftTask?: { title: string; description: string; requiredSkills?: string[]; subitems?: string[] };
+    plannedAssignments?: Array<{ lead: string; contributors?: string[] }>;
+  };
   pdf_table_enrichment?: {
     schemaVersion: 1;
     tasks: Array<{ key: string; title: string; methodology: string[]; schedule: string }>;
     costs: Array<{ sourceId: string }>;
     projectContext?: { title?: string; description?: string; scope?: string };
     addSubtasks?: boolean;
+    addBudget?: boolean;
     authorizedBudget?: {
       fundingNotRequired: boolean;
       totalAvailable: number;

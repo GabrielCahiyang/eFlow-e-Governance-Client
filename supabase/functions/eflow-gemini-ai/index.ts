@@ -181,7 +181,9 @@ Deno.serve(async (request: Request) => {
           taskId: typeof payload.taskId === "string" ? payload.taskId : undefined,
           autoAssign: payload.autoAssign === true,
           projectId: typeof payload.projectId === "string" ? payload.projectId : undefined,
-          draftTask: payload.draftTask as { title?: string; description?: string } | undefined,
+          draftTask: payload.draftTask as
+            | { title?: string; description?: string; requiredSkills?: string[]; subitems?: string[] }
+            | undefined,
           plannedAssignments: payload.plannedAssignments as
             | Array<{ lead?: string; contributors?: string[]; members?: string[] }>
             | undefined,

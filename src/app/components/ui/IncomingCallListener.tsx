@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Phone, PhoneOff } from "lucide-react";
 import { ActiveCall, subscribeToIncomingCalls, declineCall } from "../../services/callService";
 import { CallModal } from "./CallModal";
@@ -31,10 +32,12 @@ export function IncomingCallListener({ userId }: { userId?: string }) {
     }
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <>
       {incoming && (
-        <div className="fixed bottom-4 right-4 z-[9600] bg-white rounded-xl border border-neutral-200 shadow-xl p-4 w-[280px]">
+        <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:w-[280px] z-[9600] bg-white rounded-xl border border-neutral-200 shadow-xl p-4">
           <div className="text-[12px] text-neutral-400 mb-1">
             Incoming {incoming.callType} call
           </div>
@@ -43,14 +46,16 @@ export function IncomingCallListener({ userId }: { userId?: string }) {
           </div>
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleAccept}
-              className="flex-1 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center gap-2 text-[12px] hover:bg-emerald-700"
+              className="flex-1 min-h-[44px] sm:min-h-[36px] rounded-lg bg-emerald-600 text-white flex items-center justify-center gap-2 text-[13px] font-medium hover:bg-emerald-700"
             >
               <Phone size={14} /> Accept
             </button>
             <button
+              type="button"
               onClick={handleDecline}
-              className="flex-1 h-9 rounded-lg bg-red-600 text-white flex items-center justify-center gap-2 text-[12px] hover:bg-red-700"
+              className="flex-1 min-h-[44px] sm:min-h-[36px] rounded-lg bg-red-600 text-white flex items-center justify-center gap-2 text-[13px] font-medium hover:bg-red-700"
             >
               <PhoneOff size={14} /> Decline
             </button>
@@ -61,7 +66,8 @@ export function IncomingCallListener({ userId }: { userId?: string }) {
       {activeCall && (
         <CallModal call={activeCall} isCaller={false} onClose={() => setActiveCall(null)} />
       )}
-    </>
+    </>,
+    document.body,
   );
 }
 

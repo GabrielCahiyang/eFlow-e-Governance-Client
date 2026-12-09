@@ -41,6 +41,9 @@ for (const uncertain of [false, true])
     });
     await page.route('**/rest/v1/rpc/touch_pdf_import_session',route=>route.fulfill({json:null}));
     const ids: string[] = [];
+    const kickoffSteps = [
+      "Prepare technical presentation", "Facilitate stakeholder discussion", "Record agreed project actions",
+    ];
     await page.route("**/controlpanelEflow/api/ai/status", (route) =>
       route.fulfill({
         json: {
@@ -69,6 +72,10 @@ for (const uncertain of [false, true])
                   key: `task-${index + 1}`,
                   priority: "high",
                   estimatedHours: 8,
+                  subtasks: index === 0 ? [
+                    "Kick Off Meeting", kickoffSteps[0], "PREPARE TECHNICAL  PRESENTATION",
+                    ...kickoffSteps.slice(1), "Book venue", "Send reminders", "Order refreshments", "Print attendance sheets",
+                  ] : [],
                 })),
                 allocations: Array.from({ length: 16 }, (_, index) => ({
                   sourceId: `budget-${index + 1}`,
@@ -139,7 +146,7 @@ for (const uncertain of [false, true])
       });
       const result={
           taskCount: 10,
-          subitemCount: 0,
+          subitemCount: captured.groups.flatMap((group: any) => group.tasks).reduce((total: number, task: any) => total + task.subitems.length, 0),
           groupCount: 8,
           taskIds,
           groupIds,
@@ -188,6 +195,8 @@ for (const uncertain of [false, true])
     expect(first.tasks[1].description).toContain(
       "Document Review and Gap Analysis",
     );
+    expect(first.tasks[0].subitems.map((step: { title: string }) => step.title)).toEqual(kickoffSteps);
+    expect(first.tasks[1].subitems).toEqual([]);
     await page.getByRole('button',{name:'Open project table',exact:true}).click();
     const table = page.getByRole("region", { name: "Project main table" });
     await expect(

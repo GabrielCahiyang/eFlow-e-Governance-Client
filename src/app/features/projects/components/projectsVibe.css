@@ -1309,7 +1309,7 @@
   color: var(--primary-text-color, var(--eflow-text));
 }
 
-.eflow-workspace-tabs {
+.eflow-project-command .eflow-workspace-tabs {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -1319,9 +1319,9 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--eflow-border) !important;
 }
-.eflow-workspace-tabs::-webkit-scrollbar { display: none; }
+.eflow-project-command .eflow-workspace-tabs::-webkit-scrollbar { display: none; }
 
-.eflow-workspace-tabs [role="tablist"] {
+.eflow-project-command .eflow-workspace-tabs [role="tablist"] {
   display: flex;
   justify-content: center;
   align-items: flex-end;
@@ -1331,9 +1331,9 @@
   background: transparent !important;
 }
 
-.eflow-workspace-tabs [role="tab"] {
-  min-width: 0 !important;
-  flex-shrink: 1;
+.eflow-project-command .eflow-workspace-tabs [role="tab"] {
+  min-width: fit-content;
+  flex-shrink: 0;
   height: 38px;
   margin: 0 4px -1px 4px !important;
   padding: 0;
@@ -1350,13 +1350,13 @@
   z-index: 1;
 }
 
-.eflow-workspace-tabs [role="tab"]::after,
-.eflow-workspace-tabs [role="tab"]::before {
+.eflow-project-command .eflow-workspace-tabs [role="tab"]::after,
+.eflow-project-command .eflow-workspace-tabs [role="tab"]::before {
   display: none !important;
 }
 
-.eflow-workspace-tabs [role="tab"] > div,
-.eflow-workspace-tabs [role="tab"] [class*="tabInner"] {
+.eflow-project-command .eflow-workspace-tabs [role="tab"] > div,
+.eflow-project-command .eflow-workspace-tabs [role="tab"] [class*="tabInner"] {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1371,19 +1371,19 @@
   font: inherit;
 }
 
-.eflow-workspace-tabs [role="tab"]:hover {
+.eflow-project-command .eflow-workspace-tabs [role="tab"]:hover {
   background: var(--eflow-subtle) !important;
   color: var(--eflow-text) !important;
 }
 
-.eflow-workspace-tabs [role="tab"] > div:hover,
-.eflow-workspace-tabs [role="tab"] [class*="tabInner"]:hover {
+.eflow-project-command .eflow-workspace-tabs [role="tab"] > div:hover,
+.eflow-project-command .eflow-workspace-tabs [role="tab"] [class*="tabInner"]:hover {
   background: transparent !important;
   background-color: transparent !important;
   border-radius: 0 !important;
 }
 
-.eflow-workspace-tabs [role="tab"][aria-selected="true"] {
+.eflow-project-command .eflow-workspace-tabs [role="tab"][aria-selected="true"] {
   border: 1px solid var(--eflow-border) !important;
   border-bottom: 1px solid var(--eflow-selected) !important;
   background: var(--eflow-selected) !important;
@@ -1393,7 +1393,7 @@
   z-index: 3 !important;
 }
 
-.eflow-workspace-tabs [role="tab"][aria-selected="true"]:hover {
+.eflow-project-command .eflow-workspace-tabs [role="tab"][aria-selected="true"]:hover {
   background: var(--eflow-border) !important;
   border-bottom: 1px solid var(--eflow-border) !important;
 }
@@ -2867,7 +2867,7 @@
   overflow: visible;
 }
 
-.eflow-workspace-tabs {
+.eflow-project-command .eflow-workspace-tabs {
   align-items: flex-end;
   justify-content: flex-start;
   gap: 12px;
@@ -2876,26 +2876,27 @@
   overflow: visible;
 }
 
-.eflow-workspace-tabs__scroller {
+.eflow-project-command .eflow-workspace-tabs__scroller {
   flex: 1 1 0%;
   gap: 4px;
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--layout-border-color, #d6d9e0) transparent;
 }
 
-.eflow-workspace-tabs__scroller [role="tablist"] {
+.eflow-project-command .eflow-workspace-tabs__scroller [role="tablist"] {
   flex: 0 0 auto;
   justify-content: flex-start;
   margin-inline: 0;
   white-space: nowrap;
 }
 
-.eflow-workspace-tabs__actions {
+.eflow-project-command .eflow-workspace-tabs__actions {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
@@ -2905,16 +2906,16 @@
   background: var(--primary-background-color, var(--eflow-surface));
 }
 
-.eflow-workspace-tabs > .eflow-project-view-trigger {
+.eflow-project-command .eflow-workspace-tabs > .eflow-project-view-trigger {
   margin-bottom: 8px;
 }
 
-.eflow-workspace-tabs__more {
+.eflow-project-command .eflow-workspace-tabs__more {
   display: flex;
   align-items: center;
 }
 
-.eflow-workspace-tabs__actions > button {
+.eflow-project-command .eflow-workspace-tabs__actions > button {
   white-space: nowrap;
 }
 
@@ -2936,24 +2937,95 @@
   padding-top: 14px;
 }
 
+@media (max-width: 1023px) {
+  .eflow-timeline-layout {
+    flex-direction: column;
+  }
+
+  .eflow-plan-inspector {
+    position: static !important;
+    width: 100% !important;
+    flex: none !important;
+    max-height: none !important;
+  }
+}
+
 @media (max-width: 768px) {
   .eflow-projects-loading {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .eflow-workspace-tabs {
+  .eflow-project-command .eflow-workspace-tabs {
     align-items: stretch;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px 0;
+    border-bottom: 0 !important;
   }
 
-  .eflow-workspace-tabs__scroller {
+  .eflow-project-command .eflow-workspace-tabs__scroller {
+    flex: 1 1 100%;
     max-width: 100%;
+    border-bottom: 1px solid var(--eflow-border);
   }
 
-  .eflow-workspace-tabs__actions {
-    padding-left: 4px;
+  .eflow-project-command .eflow-workspace-tabs__actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding: 4px 0 8px;
+    background: transparent;
   }
 
-  .eflow-workspace-tabs__actions > button {
+  .eflow-project-command .eflow-workspace-tabs__actions > button {
     padding-inline: 8px;
+  }
+
+  .eflow-gantt-split-board {
+    flex-direction: column;
+  }
+
+  .eflow-gantt-hierarchy-panel {
+    width: 100%;
+    flex: none;
+    max-height: 240px;
+    overflow-y: auto;
+    border-right: 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .eflow-project-timeline__scale {
+    overflow-x: auto;
+    grid-template-columns: minmax(160px, 1fr) 110px 110px;
+  }
+
+  .eflow-project-timeline__label {
+    padding-right: 16px;
+  }
+
+  .eflow-figma-board {
+    overflow-x: hidden;
+  }
+
+  .eflow-figma-board__columns {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 8px;
+  }
+
+  .eflow-projects-tabs,
+  .eflow-project-secondary-tools,
+  .eflow-project-group-header,
+  .eflow-work-group-header,
+  .eflow-decision-header {
+    flex-wrap: wrap;
+  }
+
+  .eflow-fullcalendar-surface {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .eflow-fullcalendar-surface .fc-daygrid {
+    min-width: 600px;
   }
 }

@@ -184,12 +184,12 @@ export function CustomRoleModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="custom-role-modal-title"
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0d544f]/10 text-[#0d544f]">

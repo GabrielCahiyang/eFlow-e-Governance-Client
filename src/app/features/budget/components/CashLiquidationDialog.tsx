@@ -1145,7 +1145,7 @@ export function CashLiquidationDialog({
           )}
         </div>
 
-        <DialogFooter className="flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3.5 sm:justify-between">
+        <DialogFooter className="flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-2.5 border-t border-border px-4 sm:px-5 py-3.5 sm:justify-between">
           <div className="text-[11.5px]">
             {!clearanceLoading && !clearanceError && !clearance?.workAccepted && !recovery.value ? (
               <span className="inline-flex items-center gap-1 font-medium text-amber-800">

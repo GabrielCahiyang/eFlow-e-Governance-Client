@@ -1,5 +1,6 @@
 import { WorkspaceTooltip } from "./workspace/WorkspaceTooltip";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, PhoneOff, Mic, MicOff, Video, VideoOff } from "lucide-react";
 import {
   ActiveCall,
@@ -111,7 +112,7 @@ export function CallModal({
 
   const otherPersonName = isCaller ? call.calleeName : call.callerName;
 
-  return (
+  const modal = (
     <div className="fixed inset-0 bg-neutral-900 z-[9500] flex flex-col items-center justify-center">
       {call.callType === "video" ? (
         <>
@@ -196,6 +197,8 @@ export function CallModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }
 
 export default CallModal;

@@ -1,6 +1,7 @@
 import { getPhilippineCalendarDate, scheduleRangeError, scheduledDateError } from '../../../shared/calendarDates';
 import type { ProjectImportDraft } from '../types';
 import {duplicateWorkNameError} from '../../../shared/workNames';
+import { selectPdfImportSubtasks } from '../../../shared/pdfImportSubtasks';
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('AI returned an invalid project draft. Regenerate it.');
@@ -18,7 +19,7 @@ function array(value: unknown, limit: number): unknown[] {
 const compact = (text: string) => text.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 
 /** Build an allowlisted draft; model IDs, assignments, budgets and statuses never become mutations. */
-export function parseProjectImportDraft(raw: string, source: string): ProjectImportDraft {
+export function parseProjectImportDraft(raw: string, source: string, isPdf = false): ProjectImportDraft {
   const root = object(JSON.parse(raw));
   if (root.schemaVersion !== 1) throw new Error('The AI service needs the Phase 5 workspace update.');
   const p = object(root.project);
@@ -27,9 +28,35 @@ export function parseProjectImportDraft(raw: string, source: string): ProjectImp
     if (!name || !evidence || !compact(source).includes(compact(evidence)) || !compact(evidence).includes(compact(name))) throw new Error('An Office has no verified source evidence. Regenerate the draft.');
     return { key: string(o.key, 80), name, evidence, officeId: string(o.officeId, 80), confirmed: false };
   });
+  const rawBudgetAllocations = Array.isArray(root.budgetAllocations)
+    ? root.budgetAllocations
+        .slice(0, 100)
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const item = entry as Record<string, unknown>;
+          const key = string(item.key, 80);
+          if (!key || !Array.isArray(item.lines)) return null;
+          const lines = item.lines
+            .slice(0, 50)
+            .map((rawLine) => {
+              if (!rawLine || typeof rawLine !== 'object') return null;
+              const line = rawLine as Record<string, unknown>;
+              const sourceId = string(line.sourceId, 80);
+              const amount = Math.round(Number(line.amount) * 100) / 100;
+              if (!sourceId || !Number.isFinite(amount) || amount <= 0) return null;
+              const particular = string(line.particular, 200);
+              return { sourceId, amount, ...(particular ? { particular } : {}) };
+            })
+            .filter((l): l is { sourceId: string; amount: number; particular?: string } => Boolean(l));
+          return lines.length ? { key, lines } : null;
+        })
+        .filter((a): a is { key: string; lines: Array<{ sourceId: string; amount: number; particular?: string }> } => Boolean(a))
+    : [];
   const draft: ProjectImportDraft = {
     schemaVersion: 1, project: { title: string(p.title, 300), description: string(p.description), objectives: string(p.objectives), startDate: string(p.startDate, 10), targetDate: string(p.targetDate, 10) },
     offices, warnings: array(root.warnings ?? [], 1000).map(v => string(v, 2000)), pipeline: root.pipeline ? object(root.pipeline) : undefined,
+    ...(rawBudgetAllocations.length ? { budgetAllocations: rawBudgetAllocations } : {}),
+    ...(root.budgetRebudgeted === true ? { budgetRebudgeted: true } : {}),
     groups: array(root.groups, 30).map(value => {
       const g = object(value), color = string(g.color, 20);
       return { key: string(g.key, 80), title: string(g.title, 120), color: /^#[\da-f]{6}$/i.test(color) ? color : '#579bfc', existingGroupId: string(g.existingGroupId, 80),
@@ -37,11 +64,23 @@ export function parseProjectImportDraft(raw: string, source: string): ProjectImp
           const t = object(value);
           if (!['low', 'medium', 'high'].includes(String(t.priority))) throw new Error('Invalid suggested priority.');
           const quote = string(t.sourceQuote, 2000);
-          return { key: string(t.key, 80), title: string(t.title, 300), description: string(t.description), priority: t.priority as 'low' | 'medium' | 'high',
+          const skills = Array.isArray(t.requiredSkills)
+            ? t.requiredSkills.slice(0, 20).map(v => string(v, 200)).filter(Boolean)
+            : [];
+          const title = string(t.title, 300);
+          const subitems = array(t.subitems, 30).map(value => {
+            const s = object(value);
+            if (Object.keys(s).some(key => ['parentSubtaskId', 'parent_subtask_id', 'children', 'subitems'].includes(key))) {
+              throw new Error('Nested imports require a hierarchy format; parent links cannot be flattened.');
+            }
+            return { title: string(s.title, 300), dueDate: string(s.dueDate, 10) };
+          });
+          return { key: string(t.key, 80), title, description: string(t.description), priority: t.priority as 'low' | 'medium' | 'high',
             startDate: string(t.startDate, 10), dueDate: string(t.dueDate, 10), officeKey: string(t.officeKey, 80),
             dependencies: array(t.dependencies, 100).map(v => string(v, 80)), sourceQuote: quote && compact(source).includes(compact(quote)) ? quote : '', included: true,
             advisory: t.advisory ? object(t.advisory) : undefined,
-            subitems: array(t.subitems, 30).map(value => { const s = object(value); if(Object.keys(s).some(key=>["parentSubtaskId","parent_subtask_id","children","subitems"].includes(key)))throw new Error("Nested imports require a hierarchy format; parent links cannot be flattened."); return { title: string(s.title, 300), dueDate: string(s.dueDate, 10) }; }),
+            ...(skills.length ? { requiredSkills: skills } : {}),
+            subitems: isPdf ? selectPdfImportSubtasks(title, subitems) : subitems,
           };
         }),
       };

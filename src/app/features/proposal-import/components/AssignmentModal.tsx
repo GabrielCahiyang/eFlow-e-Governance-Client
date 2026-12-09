@@ -77,8 +77,8 @@ export function AssignmentModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-      style={{ zIndex: 11000 }}
+      className="fixed inset-0 flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-sm"
+      style={{ zIndex: "var(--eflow-layer-modal, 300)" }}
       onClick={onClose}
       onKeyDown={(event) => {
         if (event.key === "Escape") {

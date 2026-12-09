@@ -209,3 +209,11 @@ html {
     max-height: calc(100dvh - 24px);
   }
 }
+
+/* Prevent iOS Safari focus auto-zoom on coarse-pointer mobile devices without altering desktop typography. */
+@media (max-width: 767px) and (pointer: coarse) {
+  :is(.eflow-app-shell, [role="dialog"], .eflow-inspector)
+    :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select) {
+    font-size: 16px;
+  }
+}

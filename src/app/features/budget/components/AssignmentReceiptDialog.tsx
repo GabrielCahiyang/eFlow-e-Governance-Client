@@ -382,7 +382,7 @@ export function AssignmentReceiptDialog({
       }
     >
       <form id="assignment-receipt-form" onSubmit={handleSubmit} className="space-y-3.5">
-        <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-muted/25 p-3 text-[12px]">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-border bg-muted/25 p-3 text-[12px]">
           <div>
             <span className="block text-[11px] text-muted-foreground">Assigned</span>
             <strong className="tabular-nums text-foreground">{peso.format(assignment.amount)}</strong>

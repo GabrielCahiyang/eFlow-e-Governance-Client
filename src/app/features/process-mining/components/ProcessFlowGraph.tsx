@@ -333,6 +333,7 @@ export function ProcessFlowGraph({
             edges={flowEdges}
             onNodesChange={onNodesChange}
             onNodeDragStop={handleNodeDragStop}
+            onNodeClick={handleNodeContextMenu}
             onNodeContextMenu={handleNodeContextMenu}
             nodeTypes={nodeTypes}
             fitView

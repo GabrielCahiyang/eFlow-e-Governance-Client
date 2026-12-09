@@ -152,7 +152,7 @@ export function AcceptInvitationPage() {
                 <p className="eflow-invite-help">
                   {invite.engagement} ·{' '}
                   {invite.access_end
-                    ? `Access ends ${new Date(invite.access_end).toISOString()}`
+                    ? `Access ends ${new Date(invite.access_end).toLocaleDateString('en-US', { timeZone: 'Asia/Manila', month: '2-digit', day: '2-digit', year: 'numeric' })}`
                     : invite.until_close
                       ? 'Until project completion or archive'
                       : 'Permanent project membership'}{' '}

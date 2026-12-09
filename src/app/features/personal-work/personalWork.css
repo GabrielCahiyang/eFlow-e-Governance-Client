@@ -64,10 +64,32 @@
   gap: 8px;
   margin: 16px 0;
 }
+.r10-destinations button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  min-height: 38px;
+  border: 1px solid var(--eflow-border);
+  border-radius: var(--eflow-radius-control, 8px);
+  background: var(--eflow-surface);
+  color: var(--eflow-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.r10-destinations button:hover {
+  background: var(--eflow-subtle);
+  color: var(--eflow-text);
+}
 .r10-destinations [aria-current="page"], .r10-date-filters [aria-pressed="true"] {
   background: var(--eflow-selected);
   color: var(--eflow-on-selected);
   border-color: var(--eflow-primary);
+  font-weight: 600;
 }
 .r10-toolbar {
   display: flex;
@@ -613,15 +635,48 @@
 @media (max-width: 767px) {
   .r10-work-list-view select, .r10-work-list-view input, .r10-filter-popover button, .r10-date-filters button, .r10-scope select, .r10-row-details > summary { min-height: 44px; }
   .r10-workspace .r10-filter-chip { min-height: 44px; }
+  .r10-quick-chip { min-height: 38px; padding: 6px 10px; }
+  .r10-inline-controls { width: 100%; }
+  .r10-quick-filters { width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .r10-quick-filters::-webkit-scrollbar { display: none; }
+  .r10-inline-scope { flex: 1 1 100%; }
+  .r10-inline-scope select { max-width: none; width: 100%; }
   .r10-leading-summary { grid-template-columns: 1fr; }
   .r10-toolbar { flex-wrap: wrap; }
-  .r10-destinations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .r10-destinations button { min-width: 0; }
-  .r10-work-list [data-work-key] {
+  .r10-destinations {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .r10-destinations::-webkit-scrollbar { display: none; }
+  .r10-destinations button { flex: 0 0 auto; min-height: 44px; padding: 8px 14px; }
+  .r10-work-row__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .r10-row-details > summary {
+    margin: 0 12px 10px;
+    justify-content: flex-start;
+  }
+  .r10-work-list [data-work-key],
+  .r10-work-list [data-work-key][data-history="true"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
     padding: 12px;
+  }
+  .r10-work-title,
+  .r10-work-people {
+    flex: 1 1 100%;
+    min-width: 0;
   }
   .r10-work-due {
     font-size: 13px;
+    white-space: nowrap;
   }
   .r10-personal-inspector[data-slot="dialog-content"] {
     padding-top: max(48px, env(safe-area-inset-top));

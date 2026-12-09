@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   animate,
   AnimatePresence,
@@ -219,7 +220,9 @@ export const LandingBoardStage = memo(function LandingBoardStage({
   const [selectedRecord, setSelectedRecord] = useState<ProjectItem | null>(null);
   const [displayedBudget, setDisplayedBudget] = useState<number>(0);
   const [activeActIndex, setActiveActIndex] = useState<number>(0);
-  const [isCompactViewport, setIsCompactViewport] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(max-width: 1024px)").matches),
+  );
   const [cursorTrailsEnabled, setCursorTrailsEnabled] = useState(true);
 
   // Ref mirrors eliminate stale closures & state flip-flopping inside useMotionValueEvent
@@ -644,7 +647,7 @@ export const LandingBoardStage = memo(function LandingBoardStage({
 
   const canDragCards = !staticLayout && isAtTopIdle;
   const activeMapping = staticLayout
-    ? PHASE_COLUMNS[9]
+    ? INITIAL_HERO_MAPPING
     : isAtTopIdle
       ? idleMapping
       : (PHASE_COLUMNS[workflowPhase] ?? PHASE_COLUMNS[0]);
@@ -1310,32 +1313,70 @@ export const LandingBoardStage = memo(function LandingBoardStage({
 
                         {staticLayout && (
                           <div className={styles.taskCardStaticList}>
-                            {staticColCards.map((card) => (
-                              <div
-                                key={card.id}
-                                className={`${styles.taskCard} ${styles.taskCardStatic} ${styles.taskCardDone}`}
-                              >
-                                <div className={styles.taskCardHead}>
-                                  <span className={styles.taskTitle}>{card.title}</span>
-                                  <span className={`${styles.taskBudget} ${styles.tabular}`}>
-                                    {card.budgetLabel}
-                                  </span>
-                                </div>
-                                <div className={styles.progressTrack}>
-                                  <div className={styles.progressBar} style={{ width: "100%" }} />
-                                </div>
-                                <div className={styles.taskFoot}>
-                                  <span className={`${styles.statusBadge} ${styles.badgeDone}`}>
-                                    <Check size={11} aria-hidden="true" />
-                                    <span>Completed</span>
-                                  </span>
-                                  <div className={styles.avatarStack} aria-hidden="true">
-                                    <span className={styles.avatarChip}>{card.avatars[0]}</span>
-                                    <span className={styles.avatarChip}>{card.avatars[1]}</span>
+                            {staticColCards.map((card) => {
+                              const isTodo = col.id === "todo";
+                              const isProgress = col.id === "in_progress";
+                              const isDone = col.id === "done";
+                              const progressPct = isTodo ? 24 : isProgress ? 66 : 100;
+                              const statusText = isTodo
+                                ? "Queued"
+                                : isProgress
+                                  ? "In Progress"
+                                  : "Completed";
+                              return (
+                                <div
+                                  key={card.id}
+                                  className={`${styles.taskCard} ${styles.taskCardStatic} ${
+                                    isTodo
+                                      ? styles.taskCardTodo
+                                      : isProgress
+                                        ? styles.taskCardProgress
+                                        : styles.taskCardDone
+                                  }`}
+                                >
+                                  <div className={styles.taskCardHead}>
+                                    <span className={styles.taskTitle}>{card.title}</span>
+                                    <span className={`${styles.taskBudget} ${styles.tabular}`}>
+                                      {card.budgetLabel}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className={`${styles.progressTrack} ${
+                                      isProgress ? styles.progressTrackAmber : ""
+                                    }`}
+                                  >
+                                    <div
+                                      className={`${styles.progressBar} ${
+                                        isTodo
+                                          ? styles.progressBarMuted
+                                          : isProgress
+                                            ? styles.progressBarAmber
+                                            : ""
+                                      }`}
+                                      style={{ width: `${progressPct}%` }}
+                                    />
+                                  </div>
+                                  <div className={styles.taskFoot}>
+                                    <span
+                                      className={`${styles.statusBadge} ${
+                                        isTodo
+                                          ? styles.badgeTodo
+                                          : isProgress
+                                            ? styles.badgeProgress
+                                            : styles.badgeDone
+                                      }`}
+                                    >
+                                      {isDone && <Check size={11} aria-hidden="true" />}
+                                      <span>{statusText}</span>
+                                    </span>
+                                    <div className={styles.avatarStack} aria-hidden="true">
+                                      <span className={styles.avatarChip}>{card.avatars[0]}</span>
+                                      <span className={styles.avatarChip}>{card.avatars[1]}</span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1499,18 +1540,15 @@ export const LandingBoardStage = memo(function LandingBoardStage({
         </motion.div>
 
         {/* ================================================================
-            SWISS-INDUSTRIAL FROSTED-GLASS & STEEL VAULT LOCK (ZERO TEXT, ZERO CLIPART)
+            SWISS-INDUSTRIAL FROSTED-GLASS & STEEL VAULT LOCK (DESKTOP CINEMA)
            ================================================================ */}
+        {!staticLayout && (
         <motion.div
           className={styles.lockOverlay}
-          style={
-            staticLayout
-              ? undefined
-              : {
-                  opacity: lockOpacity,
-                  scale: lockScale,
-                }
-          }
+          style={{
+            opacity: lockOpacity,
+            scale: lockScale,
+          }}
           aria-hidden="true"
         >
           <div className={styles.lockVisualWrap}>
@@ -1708,6 +1746,7 @@ export const LandingBoardStage = memo(function LandingBoardStage({
             </svg>
           </div>
         </motion.div>
+        )}
 
         {/* ================================================================
             LIVE ANIMATED PUBLIC VIEW TRANSPARENCY TABLE
@@ -1893,113 +1932,117 @@ export const LandingBoardStage = memo(function LandingBoardStage({
               </LayoutGroup>
             </div>
 
-            {/* Interactive Sealed Public Record Inspector (opens cleanly when clicking any row) */}
-            <AnimatePresence>
-              {selectedRecord && (
-                <motion.div
-                  className={styles.recordInspectorBackdrop}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.18 }}
-                  onClick={() => setSelectedRecord(null)}
-                >
-                  <motion.div
-                    className={styles.recordInspectorSheet}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={`Verified record ${selectedRecord.code}`}
-                    initial={{ opacity: 0, y: 14, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 10, scale: 0.98 }}
-                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <div className={styles.recordSheetTop}>
-                      <div className={styles.recordSheetStamp}>
-                        <span className={styles.boardSquare} aria-hidden="true" />
-                        <span>{organizationName} · VERIFIED PUBLIC RECORD</span>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.recordSheetClose}
-                        onClick={() => setSelectedRecord(null)}
-                        aria-label="Close verified record"
+            {/* Interactive Sealed Public Record Inspector (portaled to body so position:fixed never traps inside transformed ancestors) */}
+            {typeof document !== "undefined" &&
+              createPortal(
+                <AnimatePresence>
+                  {selectedRecord && (
+                    <motion.div
+                      className={styles.recordInspectorBackdrop}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      onClick={() => setSelectedRecord(null)}
+                    >
+                      <motion.div
+                        className={styles.recordInspectorSheet}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={`Verified record ${selectedRecord.code}`}
+                        initial={{ opacity: 0, y: 14, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 10, scale: 0.98 }}
+                        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        <X size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-
-                    <div className={styles.recordSheetHeading}>
-                      <h3 className={styles.recordSheetTitle}>{selectedRecord.title}</h3>
-                      <span className={`${styles.recordSheetCode} ${styles.tabular}`}>
-                        {selectedRecord.code} · Sealed {selectedRecord.sealedDate}
-                      </span>
-                    </div>
-
-                    <div className={styles.recordLedgerGrid}>
-                      <div className={styles.recordLedgerCell}>
-                        <span className={styles.recordLedgerLabel}>Approved Budget</span>
-                        <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
-                          {selectedRecord.budgetLabel}
-                        </strong>
-                      </div>
-                      <div className={styles.recordLedgerCell}>
-                        <span className={styles.recordLedgerLabel}>Liquidated Receipts</span>
-                        <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
-                          {selectedRecord.budgetLabel}
-                        </strong>
-                      </div>
-                      <div className={styles.recordLedgerCell}>
-                        <span className={styles.recordLedgerLabel}>Unaccounted</span>
-                        <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
-                          ₱0.00
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className={styles.recordGatesRow}>
-                      {[
-                        { step: "01", role: "Project Lead", actor: selectedRecord.leadName },
-                        { step: "02", role: "Office Head", actor: "Certified" },
-                        { step: "03", role: "Accounting", actor: "Settled" },
-                      ].map((gate, i) => (
-                        <motion.div
-                          key={gate.step}
-                          className={styles.recordGateStep}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{
-                            duration: 0.26,
-                            delay: 0.06 + i * 0.065,
-                            ease: [0.22, 1, 0.36, 1],
-                          }}
-                        >
-                          <div className={styles.recordGateHead}>
-                            <span className={`${styles.recordGateIdx} ${styles.tabular}`}>
-                              {gate.step}
-                            </span>
-                            <span className={styles.recordGateCheck} aria-hidden="true">
-                              <Check size={11} />
-                            </span>
+                        <div className={styles.recordSheetTop}>
+                          <div className={styles.recordSheetStamp}>
+                            <span className={styles.boardSquare} aria-hidden="true" />
+                            <span>{organizationName} · VERIFIED PUBLIC RECORD</span>
                           </div>
-                          <span className={styles.recordGateRole}>{gate.role}</span>
-                          <span className={styles.recordGateActor}>{gate.actor}</span>
-                        </motion.div>
-                      ))}
-                    </div>
+                          <button
+                            type="button"
+                            className={styles.recordSheetClose}
+                            onClick={() => setSelectedRecord(null)}
+                            aria-label="Close verified record"
+                          >
+                            <X size={15} aria-hidden="true" />
+                          </button>
+                        </div>
 
-                    <div className={styles.recordHashBar}>
-                      <span className={styles.recordHashLabel}>
-                        <Lock size={11} aria-hidden="true" />
-                        <span>SHA-256 SEAL</span>
-                      </span>
-                      <code className={styles.recordHashFull}>{selectedRecord.hashFull}</code>
-                    </div>
-                  </motion.div>
-                </motion.div>
+                        <div className={styles.recordSheetHeading}>
+                          <h3 className={styles.recordSheetTitle}>{selectedRecord.title}</h3>
+                          <span className={`${styles.recordSheetCode} ${styles.tabular}`}>
+                            {selectedRecord.code} · Sealed {selectedRecord.sealedDate}
+                          </span>
+                        </div>
+
+                        <div className={styles.recordLedgerGrid}>
+                          <div className={styles.recordLedgerCell}>
+                            <span className={styles.recordLedgerLabel}>Approved Budget</span>
+                            <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
+                              {selectedRecord.budgetLabel}
+                            </strong>
+                          </div>
+                          <div className={styles.recordLedgerCell}>
+                            <span className={styles.recordLedgerLabel}>Liquidated Receipts</span>
+                            <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
+                              {selectedRecord.budgetLabel}
+                            </strong>
+                          </div>
+                          <div className={styles.recordLedgerCell}>
+                            <span className={styles.recordLedgerLabel}>Unaccounted</span>
+                            <strong className={`${styles.recordLedgerVal} ${styles.tabular}`}>
+                              ₱0.00
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className={styles.recordGatesRow}>
+                          {[
+                            { step: "01", role: "Project Lead", actor: selectedRecord.leadName },
+                            { step: "02", role: "Office Head", actor: "Certified" },
+                            { step: "03", role: "Accounting", actor: "Settled" },
+                          ].map((gate, i) => (
+                            <motion.div
+                              key={gate.step}
+                              className={styles.recordGateStep}
+                              initial={{ opacity: 0, y: 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{
+                                duration: 0.26,
+                                delay: 0.06 + i * 0.065,
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                            >
+                              <div className={styles.recordGateHead}>
+                                <span className={`${styles.recordGateIdx} ${styles.tabular}`}>
+                                  {gate.step}
+                                </span>
+                                <span className={styles.recordGateCheck} aria-hidden="true">
+                                  <Check size={11} />
+                                </span>
+                              </div>
+                              <span className={styles.recordGateRole}>{gate.role}</span>
+                              <span className={styles.recordGateActor}>{gate.actor}</span>
+                            </motion.div>
+                          ))}
+                        </div>
+
+                        <div className={styles.recordHashBar}>
+                          <span className={styles.recordHashLabel}>
+                            <Lock size={11} aria-hidden="true" />
+                            <span>SHA-256 SEAL</span>
+                          </span>
+                          <code className={styles.recordHashFull}>{selectedRecord.hashFull}</code>
+                        </div>
+                      </motion.div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>,
+                document.body,
               )}
-            </AnimatePresence>
             </div>
           </div>
         </motion.div>

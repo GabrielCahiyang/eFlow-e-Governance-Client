@@ -74,7 +74,11 @@ export function ProjectCalendarView({
   const calendarContainerRef = useRef<HTMLDivElement>(null);
   const calendarInstanceRef = useRef<Calendar | null>(null);
   const [currentTitle, setCurrentTitle] = useState("");
-  const [viewType, setViewType] = useProjectPresentation(data.project.id, 'calendar-mode', ['dayGridMonth','listMonth'] as const, 'dayGridMonth');
+  const defaultCalendarMode =
+    typeof window !== "undefined" && window.matchMedia?.("(max-width: 640px)").matches
+      ? "listMonth"
+      : "dayGridMonth";
+  const [viewType, setViewType] = useProjectPresentation(data.project.id, 'calendar-mode', ['dayGridMonth','listMonth'] as const, defaultCalendarMode);
   const [editing, setEditing] = useState<Task | null>(null);
   const actions = useProjectViewActions(data.project, canManage);
   const reviews = useProjectReviewDates(data.project.sourceCollaborationDraftId);

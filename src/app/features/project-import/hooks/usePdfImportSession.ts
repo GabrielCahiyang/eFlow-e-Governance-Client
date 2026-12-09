@@ -9,7 +9,7 @@ import { prepareImportAssignment } from '../../staffing';
 import { reviewedImportPayload } from '../selectors/draftValidation';
 import { cacheImportFile,readImportFile,clearImportFile,pendingPdfImport,checkpointPdfImport,touchPdfImport,publishPdfImport,type PdfImportSession,type PdfSessionState } from '../services/pdfImportSession';
 import type { ProjectImportResult } from '../types';
-import type { AiQueueUpdate } from '../../ai';
+import { isAiRateLimitError, type AiQueueUpdate } from '../../ai';
 import type { PdfEnrichmentProjectContext } from '../../proposal-import';
 
 export function usePdfImportSession(
@@ -72,7 +72,9 @@ export function usePdfImportSession(
     if(liveContext)draftOptions.projectContext=liveContext;
     let draft=await generatePdfProjectDraft(projectId,state.sourceText!,state.sourceName,state.anchor,queue,`${current.current.id}:decompose:${current.current.revision}`,draftOptions);
     if(!state.addOffices)draft={...draft,offices:[],groups:draft.groups.map(group=>({...group,tasks:group.tasks.map(task=>({...task,officeKey:''}))}))};
-    await event('offices',`Found ${draft.groups.length} groups and ${draft.groups.flatMap(group=>group.tasks).length} tasks`,{
+    const foundTasks=draft.groups.flatMap(group=>group.tasks);
+    const foundSubtasks=foundTasks.reduce((sum,task)=>sum+task.subitems.length,0);
+    await event('offices',foundSubtasks>0?`Found ${draft.groups.length} groups, ${foundTasks.length} tasks, and ${foundSubtasks} subtasks`:`Found ${draft.groups.length} groups and ${foundTasks.length} tasks`,{
      draft,
      ...(liveContext?{projectContext:liveContext}:{}),
      ...(draft.budgetAllocations?.length?{budgetAllocations:draft.budgetAllocations}:{}),
@@ -98,7 +100,24 @@ export function usePdfImportSession(
     const external=office&&!office.officeId;
     if(state.autoAssign&&!external){
      await event('staffing',`Choosing people for task ${index+1} of ${tasks.length} · ${task.title}`);
-     const chosen=await prepareImportAssignment(projectId,task,state.assignments.map(item=>({lead:item.lead})),`${current.current.id}:staff:${index}:${current.current.revision}`,queue);
+     const planned=state.assignments.map(item=>{
+      const contributors=(item.people||[]).filter(id=>id!==item.lead);
+      return contributors.length?{lead:item.lead,contributors}:{lead:item.lead};
+     });
+     const staffRequestId=`${current.current.id}:staff:${index}:${current.current.revision}`;
+     let chosen:Awaited<ReturnType<typeof prepareImportAssignment>>;
+     try{
+      chosen=await prepareImportAssignment(projectId,task,planned,staffRequestId,queue);
+     }catch(staffErr){
+      if(isAiRateLimitError(staffErr)){
+       const waitSec=Math.min(35,Math.max(5,staffErr.retryAfterSec||15));
+       if(alive.current)setMessage(`Waiting ${waitSec}s for Gemini rate limit before staffing ${task.title}…`);
+       await new Promise(resolve=>globalThis.setTimeout(resolve,waitSec*1000));
+       chosen=await prepareImportAssignment(projectId,task,planned,`${staffRequestId}:retry`,queue);
+      }else{
+       throw staffErr;
+      }
+     }
      await event('staffing',chosen?`People selected for ${task.title}`:`${task.title} needs people`,{staffingIndex:index+1,assignments:chosen?[...state.assignments,{key:task.key,...chosen}]:state.assignments});
     }else await event('staffing',external?`${task.title} · waiting for office invitations`:`${task.title} · assign people later`,{staffingIndex:index+1});
    }

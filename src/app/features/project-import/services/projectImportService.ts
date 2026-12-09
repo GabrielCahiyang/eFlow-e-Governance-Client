@@ -17,11 +17,15 @@ export async function generateProjectDraft(
   onQueueUpdate: (update: AiQueueUpdate) => void,
   context: Record<string, unknown> = {},
 ) {
-  if(readSourceBudget(sourceText))throw new Error('Use Import PDF in this project to include its source budget.');
+  if (context.addBudget !== false && !context.authorizedBudget && readSourceBudget(sourceText)) {
+    throw new Error('Use Import PDF in this project to include its source budget.');
+  }
   const gate = await validateProposalDocument(sourceText, sourceName, 'workspace');
   if (!gate.is_proposal) throw new Error(gate.message || 'Document validation failed.');
-  const response = await requestAiChat({ messages: [{ role: 'user', content: 'Prepare a project workspace draft for human review.' }], workspace_decomposition: { schemaVersion: 1, projectId, sourceText, context } }, { onQueueUpdate });
-  return parseProjectImportDraft(readAiText(response), sourceText);
+  const isPdf = context.sourceFormat === 'pdf' || /\.pdf$/i.test(sourceName);
+  const requestContext = isPdf ? { ...context, sourceFormat: 'pdf' } : context;
+  const response = await requestAiChat({ messages: [{ role: 'user', content: 'Prepare a project workspace draft for human review.' }], workspace_decomposition: { schemaVersion: 1, projectId, sourceText, context: requestContext } }, { onQueueUpdate });
+  return parseProjectImportDraft(readAiText(response), sourceText, isPdf);
 }
 
 export async function importReviewedProject(projectId: string, requestId: string, review: unknown): Promise<ProjectImportResult> {

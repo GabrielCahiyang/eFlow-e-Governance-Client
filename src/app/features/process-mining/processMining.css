@@ -32,11 +32,15 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
-  min-width: 155px;
+  min-width: 0;
+  flex: 1 1 160px;
 }
 
 .pm-field select {
   height: 36px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   border: 1px solid var(--eflow-border, var(--border));
   border-radius: 8px;
   padding: 0 10px;
@@ -429,17 +433,26 @@
 /* Sub-tabs inside Detailed breakdown */
 .pm-subtabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   gap: 6px;
   border-bottom: 1px solid var(--eflow-border, var(--border));
   padding-bottom: 10px;
+}
+.pm-subtabs::-webkit-scrollbar {
+  display: none;
 }
 
 .pm-subtab {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 6px;
   padding: 6px 12px;
+  min-height: 38px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
@@ -506,6 +519,7 @@
 
 .pm-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
   font-size: 12.5px;
 }
@@ -533,4 +547,25 @@
 
 .pm-table tbody tr:last-child td {
   border-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .pm-toolbar {
+    padding: 12px;
+    gap: 10px;
+  }
+  .pm-filters {
+    flex: 1 1 100%;
+    gap: 10px;
+  }
+  .pm-field {
+    flex: 1 1 100%;
+  }
+  .pm-subtab {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+  .pm-graph-hint {
+    display: none;
+  }
 }

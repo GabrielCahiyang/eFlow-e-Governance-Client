@@ -1,6 +1,6 @@
-import { Avatar, IconButton } from "@vibe/core";
-import { LogOut, Menu as MenuIcon, Person } from "@vibe/icons";
-import { ChevronDown } from "lucide-react";
+import { Avatar } from "@vibe/core";
+import { LogOut, Person } from "@vibe/icons";
+import { ChevronDown, Menu } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useUserPreferences } from "../../../contexts/UserPreferencesContext";
@@ -70,14 +70,16 @@ function AccountMenu({
               className="eflow-topbar__account-trigger"
               variant="ghost"
             >
-              <Avatar
-                aria-hidden={true}
-                size="small"
-                customBackgroundColor="var(--eflow-primary)"
-                src={avatarUrl}
-                text={getInitials(fullName)}
-                type={avatarUrl ? "img" : "text"}
-              />
+              <span className="eflow-topbar__avatar-wrap" aria-hidden="true">
+                <Avatar
+                  aria-hidden={true}
+                  size="small"
+                  customBackgroundColor="var(--eflow-primary)"
+                  src={avatarUrl}
+                  text={getInitials(fullName)}
+                  type={avatarUrl ? "img" : "text"}
+                />
+              </span>
               <span className="eflow-topbar__account-name">{fullName}</span>
               <ChevronDown size={14} aria-hidden="true" className="eflow-topbar__account-chevron" />
             </MenuTriggerButton>
@@ -130,14 +132,14 @@ export function EflowTopBar({
   return (
     <header className={topbarClass} aria-label="Workspace utilities">
       <div className="eflow-topbar__leading">
-          <IconButton
+          <button
+            type="button"
             aria-label="Open navigation"
             className="eflow-topbar__mobile-menu"
-            icon={MenuIcon}
-            kind="tertiary"
             onClick={onOpenMobileNavigation}
-            size="small"
-          />
+          >
+            <Menu size={20} strokeWidth={2.2} aria-hidden="true" />
+          </button>
         <div
           className="eflow-topbar__brand-lockup"
           data-tour-id="brand"

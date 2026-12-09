@@ -51,10 +51,14 @@ class Phase5GatewayTests(unittest.TestCase):
             result.execute.return_value = SimpleNamespace(data=data)
             return result
         with patch.object(routes.supabase_admin, 'table', side_effect=table):
-            out = routes.checked_chat_payload(request(), user())
+            payload = request()
+            payload.workspace_decomposition.context.update(sourceFormat='pdf', addSubtasks=False)
+            out = routes.checked_chat_payload(payload, user())
         ctx = out['workspace_decomposition']['context']
         self.assertEqual(ctx['title'], 'Actual project')
         self.assertEqual(ctx['knownOffices'][0]['id'], 'real-office')
+        self.assertEqual(ctx['sourceFormat'], 'pdf')
+        self.assertIs(ctx['addSubtasks'], False)
         self.assertNotIn('employees', ctx)
     def test_cross_office_and_closed_project_generation_rejected(self):
         for org, status in [('other-office', 'planning'), ('own-office', 'completed'), ('own-office', 'archived')]:

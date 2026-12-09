@@ -348,7 +348,7 @@ export function HeadReportsWorkspace({ embedded = false }: { embedded?: boolean 
                 subtitle={definition.description}
                 bodyClassName="p-0"
               >
-                <div className="eflow-analytics-filters sticky top-3 z-10 space-y-2 border-b border-border bg-card/95 p-3">
+                <div className="eflow-analytics-filters lg:sticky lg:top-3 z-10 space-y-2 border-b border-border bg-card/95 p-3">
                   <div className="flex flex-wrap gap-2">
                     <SearchInput
                       value={search}

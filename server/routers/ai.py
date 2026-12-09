@@ -114,6 +114,8 @@ def checked_chat_payload(payload: ChatRequest, user: AuthenticatedUser) -> dict:
         "scope": project.get("scope", ""),
         "fundingNotRequired": bool(project.get("funding_not_required")),
         **({"scheduleStart": caller_ctx["scheduleStart"]} if isinstance(caller_ctx.get("scheduleStart"), str) else {}),
+        **({"sourceFormat": "pdf", "addSubtasks": caller_ctx.get("addSubtasks") is not False}
+           if caller_ctx.get("sourceFormat") == "pdf" else {}),
         "startDate": project.get("start_date"), "targetDate": project.get("target_date"),
         "groups": groups, "existingTasks": tasks, "knownOffices": offices, "officeResponsibilities": responsibilities,
     }

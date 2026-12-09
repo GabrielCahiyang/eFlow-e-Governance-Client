@@ -27,6 +27,8 @@
 .eflow-analytics-filters label {
   display: grid;
   gap: 6px;
+  min-width: 0;
+  flex: 1 1 160px;
   font-size: 12px;
   color: var(--muted-foreground);
 }
@@ -38,7 +40,14 @@
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 6px;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .eflow-analytics-filters label {
+    flex: 1 1 100%;
+  }
 }
 .eflow-analytics-caption {
   color: var(--muted-foreground);

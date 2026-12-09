@@ -83,6 +83,8 @@ export default defineConfig(({ mode }) => {
     // local graph output. Only the application HTML is a dependency entry.
     optimizeDeps: {
       entries: ["index.html"],
+      // PDF.js already ships browser-ready ESM. Keep lazy imports independent of Vite's optimizer cache.
+      exclude: ["pdfjs-dist/legacy/build/pdf.mjs"],
     },
     build: {
       rollupOptions: {

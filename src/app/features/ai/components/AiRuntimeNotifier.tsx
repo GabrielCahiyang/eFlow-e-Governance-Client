@@ -116,9 +116,9 @@ export function AiRuntimeNotifier() {
         type="button"
         onClick={() => setDismissedKey(bannerSignature)}
         aria-label="Dismiss AI status notice"
-        className="mt-0.5 rounded p-0.5 text-amber-700 hover:bg-amber-100 hover:text-amber-950"
+        className="-m-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-amber-700 hover:bg-amber-100 hover:text-amber-950"
       >
-        <X size={14} />
+        <X size={15} />
       </button>
     </div>
   );

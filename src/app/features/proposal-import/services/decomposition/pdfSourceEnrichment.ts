@@ -1,8 +1,9 @@
 import { readAiText, requestAiChat, type AiQueueUpdate } from '../../../ai';
 import { applySourceBudgetAssignments, type SourceBudget } from '../sourceBudget';
+import { selectPdfImportSubtasks } from '../../../../shared/pdfImportSubtasks';
 import type { ProposalDecompositionTask } from '../../types';
 import type { SourceAction } from './sourceActions';
-import { extractExplicitSubtasks, generateTemplateSubtasks, inferSkillsFromText, mergeSuggestedSubtasks } from './textAnalysis';
+import { inferSkillsFromText } from './textAnalysis';
 
 interface Suggestion {
   key: string;
@@ -39,6 +40,7 @@ export async function enrichPdfSourceTasksWithMetadata(
   requestId?: string,
   addSubtasks = true,
   projectContext?: PdfEnrichmentProjectContext,
+  addBudget = true,
 ): Promise<{
   tasks: EnrichedSourceTask[];
   budgetAllocations: PdfBudgetAllocationProposal[];
@@ -48,19 +50,26 @@ export async function enrichPdfSourceTasksWithMetadata(
 
   const sourceTasks = actions.map((action, index) => ({ key: `task-${index + 1}`, ...action }));
   const hasProjectContext = !!(projectContext && (projectContext.title || projectContext.description || projectContext.scope));
+  const includeAuthorizedBudget = Boolean(
+    addBudget &&
+    projectContext?.authorizedBudget &&
+    !projectContext.authorizedBudget.fundingNotRequired &&
+    projectContext.authorizedBudget.totalAvailable > 0,
+  );
   const enrichmentRequest = {
     schemaVersion: 1 as const,
     tasks: sourceTasks,
-    costs: budget?.lines || [],
+    costs: addBudget ? (budget?.lines || []) : [],
+    addSubtasks: Boolean(addSubtasks),
+    addBudget: Boolean(addBudget),
     ...(hasProjectContext ? {
       projectContext: {
         title: projectContext?.title || '',
         description: projectContext?.description || '',
         scope: projectContext?.scope || '',
       },
-      ...(addSubtasks ? { addSubtasks: true } : {}),
     } : {}),
-    ...(projectContext?.authorizedBudget ? { authorizedBudget: projectContext.authorizedBudget } : {}),
+    ...(includeAuthorizedBudget ? { authorizedBudget: projectContext!.authorizedBudget } : {}),
   };
   const response = await requestAiChat({
     model: 'deepseek-r1:8b',
@@ -87,27 +96,27 @@ export async function enrichPdfSourceTasksWithMetadata(
   const tasks = sourceTasks.map((action): EnrichedSourceTask => {
     const { priority, subtasks: aiSubtasks } = suggestions.get(action.key)!;
     const shared = action.methodologyScope === 'phase';
-    const sourceSteps = shared ? [] : extractExplicitSubtasks(action.methodology);
-    const cleanedAiSubtasks = Array.isArray(aiSubtasks)
-      ? aiSubtasks.filter((step): step is string => typeof step === 'string' && step.trim().length > 0)
-      : [];
-    const fallbackSubtasks = cleanedAiSubtasks.length
-      ? cleanedAiSubtasks
-      : generateTemplateSubtasks(action.title, '', !sourceSteps.length);
+    const subtasks = addSubtasks ? selectPdfImportSubtasks(
+      action.title,
+      Array.isArray(aiSubtasks)
+        ? aiSubtasks.filter((step) => typeof step === 'string').map((step) => step.trim().slice(0, 160))
+        : [],
+    ) : undefined;
     return {
       title: action.title,
       description: `${action.title}\n\nMethodology${shared ? ' (shared group methods)' : ''}:\n${action.methodology.map(method => `• ${method}`).join('\n')}\n\nSchedule: ${action.schedule}`,
       priority,
       requiredSkills: inferSkillsFromText([action.title, ...(!shared ? action.methodology : [])].join(' ')),
-      subtasks: addSubtasks ? mergeSuggestedSubtasks(sourceSteps, fallbackSubtasks) : undefined,
+      subtasks,
       budgetDecision: 'missing',
     };
   });
-  if (budget) applySourceBudgetAssignments(budget, tasks, JSON.stringify({ allocations: payload.allocations }));
-  const budgetAllocations: PdfBudgetAllocationProposal[] = Array.isArray(payload.budgetAllocations)
-    ? payload.budgetAllocations
-    : [];
-  const budgetRebudgeted = payload.budgetRebudgeted === true;
+  if (addBudget && budget) applySourceBudgetAssignments(budget, tasks, JSON.stringify({ allocations: payload.allocations }));
+  const budgetAllocations: PdfBudgetAllocationProposal[] =
+    addBudget && Array.isArray(payload.budgetAllocations)
+      ? payload.budgetAllocations
+      : [];
+  const budgetRebudgeted = addBudget && payload.budgetRebudgeted === true;
   return { tasks, budgetAllocations, budgetRebudgeted };
 }
 
@@ -118,6 +127,7 @@ export async function enrichPdfSourceTasks(
   requestId?: string,
   addSubtasks = true,
   projectContext?: PdfEnrichmentProjectContext,
+  addBudget = true,
 ): Promise<EnrichedSourceTask[]> {
   const { tasks } = await enrichPdfSourceTasksWithMetadata(
     actions,
@@ -126,6 +136,7 @@ export async function enrichPdfSourceTasks(
     requestId,
     addSubtasks,
     projectContext,
+    addBudget,
   );
   return tasks;
 }

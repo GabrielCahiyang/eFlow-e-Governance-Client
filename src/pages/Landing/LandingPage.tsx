@@ -139,8 +139,9 @@ export function LandingPage({ onSignIn }: LandingPageProps) {
     if (isResettingTop) return;
     if (window.scrollY <= 8) return;
 
-    if (shouldReduceMotion) {
-      window.scrollTo({ top: 0, behavior: "auto" });
+    const isCompact = window.matchMedia?.("(max-width: 1024px)").matches;
+    if (shouldReduceMotion || isCompact) {
+      window.scrollTo({ top: 0, behavior: shouldReduceMotion ? "auto" : "smooth" });
       setResetSignal((n) => n + 1);
       return;
     }

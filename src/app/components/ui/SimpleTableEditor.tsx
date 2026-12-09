@@ -55,7 +55,8 @@ export function SimpleTableEditor({ onChange }: { onChange: (html: string) => vo
 
   return (
     <div className="rounded-xl border border-neutral-200 bg-white p-2">
-      <table aria-label="Completion note table" className="w-full border-collapse">
+      <div className="overflow-x-auto">
+      <table aria-label="Completion note table" className="w-full min-w-[320px] border-collapse">
         <tbody>
           {rows.map((row, r) => (
             <tr key={r}>
@@ -66,19 +67,20 @@ export function SimpleTableEditor({ onChange }: { onChange: (html: string) => vo
                     value={cell}
                     maxLength={INPUT_LIMITS.TITLE}
                     onChange={(e) => updateCell(r, c, e.target.value)}
-                    className="w-full px-2 py-1.5 text-[12px] outline-none"
+                    className="w-full min-w-[90px] px-2 py-1.5 text-[12px] outline-none"
                   />
                 </td>
               ))}
-              <td className="w-6 text-center">
-                <WorkspaceTooltip content={`Remove row ${r + 1}`}><button aria-label={`Remove row ${r + 1}`} type="button" onClick={() => removeRow(r)} className="text-neutral-300 hover:text-red-500">
-                  <Trash2 size={12} />
+              <td className="w-8 text-center">
+                <WorkspaceTooltip content={`Remove row ${r + 1}`}><button aria-label={`Remove row ${r + 1}`} type="button" onClick={() => removeRow(r)} className="inline-flex h-7 w-7 items-center justify-center text-neutral-400 hover:text-red-500">
+                  <Trash2 size={13} />
                 </button></WorkspaceTooltip>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
       <div className="flex gap-3 mt-2">
         <button type="button" onClick={addRow} className="text-[11px] flex items-center gap-1 text-neutral-500 hover:text-neutral-800">
           <Plus size={11} /> Row

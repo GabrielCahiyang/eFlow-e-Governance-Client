@@ -113,15 +113,15 @@ export function ProjectBudgetTab({ data, detailsOnly = false }: { data: ProjectC
           </div>
           <div className="divide-y divide-neutral-100">
             {requests.map((req) => (
-              <div key={req.id} className="py-3 flex items-center justify-between gap-4 text-xs">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-neutral-900">{req.purpose || req.taskTitle || "Petty Cash"}</div>
+              <div key={req.id} className="py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold text-neutral-900 break-words">{req.purpose || req.taskTitle || "Petty Cash"}</div>
                   <div className="text-neutral-500 text-[11px]">
                     Status: <strong className="capitalize">{req.status.replace(/_/g, " ")}</strong> · {formatDate(req.createdAt)}
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="font-bold text-neutral-900">{peso.format(req.requestedAmount)}</div>
+                <div className="shrink-0 text-right">
+                  <div className="font-bold text-neutral-900 tabular-nums">{peso.format(req.requestedAmount)}</div>
                 </div>
               </div>
             ))}
@@ -190,7 +190,7 @@ export function ProjectBudgetTab({ data, detailsOnly = false }: { data: ProjectC
             </h3>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[540px] text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-neutral-200 text-neutral-400 font-bold uppercase text-[10.5px]">
                   <th className="py-2.5 px-3">Item / Particular</th>
@@ -230,15 +230,15 @@ export function ProjectBudgetTab({ data, detailsOnly = false }: { data: ProjectC
           </div>
           <div className="divide-y divide-neutral-100">
             {requests.map((req) => (
-              <div key={req.id} className="py-3 flex items-center justify-between gap-4 text-xs">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-neutral-900">{req.purpose || req.taskTitle || "Petty Cash"}</div>
+              <div key={req.id} className="py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold text-neutral-900 break-words">{req.purpose || req.taskTitle || "Petty Cash"}</div>
                   <div className="text-neutral-500 text-[11px]">
                     Status: <strong className="capitalize">{req.status.replace(/_/g, " ")}</strong> · {formatDate(req.createdAt)}
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="font-bold text-neutral-900">{peso.format(req.requestedAmount)}</div>
+                <div className="shrink-0 text-right">
+                  <div className="font-bold text-neutral-900 tabular-nums">{peso.format(req.requestedAmount)}</div>
                 </div>
               </div>
             ))}

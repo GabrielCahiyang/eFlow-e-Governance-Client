@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import './fieldValidation.css';
@@ -30,6 +30,20 @@ export function FieldValidationTooltip({
 }: FieldValidationTooltipProps) {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<TooltipCoords | null>(null);
+  const [dismissedOnTouch, setDismissedOnTouch] = useState(false);
+
+  useEffect(() => {
+    setDismissedOnTouch(false);
+    if (!open || !message) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') return;
+      const target = event.target as Node | null;
+      if (anchorRef.current?.contains(target) || tooltipRef.current?.contains(target)) return;
+      setDismissedOnTouch(true);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open, message, anchorRef]);
 
   useLayoutEffect(() => {
     if (!open || !message) {
@@ -79,7 +93,7 @@ export function FieldValidationTooltip({
     };
   }, [open, message, anchorRef]);
 
-  if (!open || !message) return null;
+  if (!open || !message || dismissedOnTouch) return null;
 
   const Icon = tone === 'warning' ? AlertTriangle : AlertCircle;
   const node = (

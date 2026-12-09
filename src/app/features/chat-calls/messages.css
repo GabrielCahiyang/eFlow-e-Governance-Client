@@ -154,9 +154,14 @@
  .messages-workspace-placeholder,.messages-workspace[data-selected] .messages-list{display:none}
  .messages-list{border:0}
  .messages-list-header{padding:14px 12px 10px}
- .messages-thread-header{padding:6px;gap:6px}
- .messages-thread-header .messages-avatar{width:35px;height:35px}
- .messages-thread-tools .messages-icon-button{width:32px}
- .messages-bubble-stack{max-width:calc(100% - 104px)}
+ .messages-thread-header{padding:6px 8px;gap:6px;min-height:56px}
+ .messages-back{padding:6px 8px;min-width:36px;min-height:36px;flex-shrink:0}
+ .messages-back__label{display:none}
+ .messages-thread-header .messages-avatar{width:34px;height:34px;flex-shrink:0}
+ .messages-thread-tools{flex-shrink:0;gap:2px}
+ .messages-thread-tools .messages-icon-button{width:34px;height:34px}
+ .messages-bubble-stack{max-width:calc(100% - 76px)}
+ .messages-action-menu{max-width:min(260px,calc(100vw - 32px));flex-wrap:wrap}
+ .messages-reaction-people{max-width:min(180px,calc(100vw - 40px))}
 }
 @media(hover:none){.messages-message-actions{opacity:1}}

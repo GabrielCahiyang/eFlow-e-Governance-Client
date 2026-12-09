@@ -23,6 +23,7 @@ const { call, chat } = vi.hoisted(() => ({ call: vi.fn(), chat: vi.fn() }));
 vi.mock("../../src/app/features/ai", () => ({
   requestAiChat: chat,
   readAiText: (value: { message: { content: string } }) => value.message.content,
+  isNonRetryableAiError: () => false,
 }));
 vi.mock(
   "../../src/app/features/proposal-import/services/decomposition/llmClient",
@@ -303,8 +304,8 @@ describe("OCEDSIPP actual PDF layout and source budget", () => {
     expect(t).toHaveLength(10);
     expect(t[0].title).toBe("Kick Off Meeting");
     expect(t[0]).not.toHaveProperty('estimatedHours');
-    expect(t[0].subtasks).toEqual(expect.arrayContaining(["Technical Presentations", "Prepare presentation"]));
-    expect(t[0].subtasks).not.toContain("Document Review and Gap Analysis");
+    expect(t[0].subtasks).toEqual([]);
+    expect(t[0].description).toContain("• Technical Presentations");
     expect(t[0].description).toContain("• Open Forums");
     expect(t[0].description).not.toContain("Document Review and Gap Analysis");
     expect(t[1].description).toContain("• Document Review and Gap Analysis");

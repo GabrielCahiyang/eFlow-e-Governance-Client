@@ -4,7 +4,7 @@ import { Upload } from '@vibe/icons';
 import type { ProposalImportOptions } from '../types';
 
 const taskOptions = [
-  { key: 'addSubtasks', label: 'Add subtasks', hint: 'Include source steps and practical preparation, such as preparing a presentation for a meeting.' },
+  { key: 'addSubtasks', label: 'Add subtasks', hint: 'Suggest up to three essential steps per task.' },
   { key: 'addBudget', label: 'Add task budgets', hint: 'Use amounts from the PDF as task estimates for review.' },
   { key: 'assignPeople', label: 'Suggest people', hint: 'Match eligible staff to tasks using skills and workload.' },
 ] as const;

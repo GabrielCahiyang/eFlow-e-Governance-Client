@@ -114,10 +114,11 @@
 
   .eflow-team-toolbar label {
     max-width: 100%;
+    flex: 1 1 100%;
   }
 
   .eflow-team-toolbar input {
-    width: min(180px, 100%);
+    width: 100%;
   }
 
   .eflow-team-toolbar {

@@ -75,11 +75,12 @@
 .eflow-budget-funding-task+.eflow-budget-funding-task{border-top:1px solid var(--eflow-border)}
 .eflow-budget-funding-task summary:hover,.eflow-budget-funding-commitment summary:hover{background:var(--eflow-subtle)}
 @container (max-width: 900px){
-  .eflow-budget-funding-commitment>summary{grid-template-columns:minmax(0,1fr) auto}
+  .eflow-budget-funding-commitment>summary{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}
+  .eflow-budget-funding-commitment>summary>:first-child{grid-column:1/-1}
   .eflow-budget-funding-task-head{display:none}
-  .eflow-budget-funding-task-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .eflow-budget-funding-task-row{grid-template-columns:minmax(0,1fr);gap:6px}
   .eflow-budget-funding-task-row>div:first-child{grid-column:1/-1}
-  .eflow-budget-funding-cell{text-align:left;display:flex;justify-content:space-between}
+  .eflow-budget-funding-cell{text-align:left;display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
   .eflow-budget-funding-cell-label{display:inline}
 }
 .eflow-budget-queue-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--eflow-space-3);padding:var(--eflow-space-4)}

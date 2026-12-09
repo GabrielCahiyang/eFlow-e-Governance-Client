@@ -1,5 +1,6 @@
-.guest-directory-tabs{display:flex;gap:8px;border-bottom:1px solid var(--eflow-border);margin-bottom:24px}
-.guest-directory-tabs button{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:3px solid transparent;color:var(--eflow-text-secondary);font-weight:600}
+.guest-directory-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;gap:8px;border-bottom:1px solid var(--eflow-border);margin-bottom:24px}
+.guest-directory-tabs::-webkit-scrollbar{display:none}
+.guest-directory-tabs button{display:flex;align-items:center;flex-shrink:0;white-space:nowrap;gap:8px;padding:12px 18px;border-bottom:3px solid transparent;color:var(--eflow-text-secondary);font-weight:600}
 .guest-directory-tabs button[aria-selected=true]{color:var(--eflow-primary);border-color:var(--eflow-primary);background:var(--eflow-primary-light,var(--eflow-subtle))}
 .guest-accounts{display:grid;gap:20px}.guest-accounts h2{font-size:20px;font-weight:650}.guest-accounts header p,.guest-filter small{color:var(--eflow-text-muted);font-size:13px;line-height:1.6}
 .guest-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.guest-stats button{display:flex;align-items:flex-start;gap:14px;text-align:left;padding:18px;border:1px solid var(--eflow-border);border-radius:12px;background:var(--eflow-surface);color:var(--eflow-primary)}

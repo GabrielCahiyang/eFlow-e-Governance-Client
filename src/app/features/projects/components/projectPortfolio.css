@@ -13,7 +13,7 @@
 .eflow-project-index__results { display: flex; justify-content: space-between; align-items: center; min-height: 32px; gap: 12px; }
 .eflow-project-index__results p { margin: 0; font-size: 12px; }
 .eflow-project-index .eflow-portfolio-table, .eflow-portfolio-table { margin: 12px 0 0; max-width: 100%; border-radius: 12px; overflow: auto; border: 1px solid var(--eflow-border); box-shadow: none; }
-.eflow-portfolio-table .eflow-portfolio-grid { min-width: 926px; width: 100%; overflow: visible; }
+.eflow-portfolio-table .eflow-portfolio-grid { min-width: 1016px; width: 100%; overflow: visible; }
 .eflow-portfolio-table [role="columnheader"] { padding: 12px; background: var(--eflow-subtle); font-size: 12px; font-weight: 600; color: var(--eflow-text-secondary); }
 .eflow-portfolio-table .eflow-project-row { height: auto; min-height: 84px; }
 .eflow-portfolio-table .eflow-project-row > [role="cell"] { padding: 14px 12px; min-width: 0; font-size: 13px; line-height: 1.5; }
@@ -36,20 +36,35 @@
 .eflow-portfolio-progress-value { font-size: 13px; font-weight: 600; }
 .eflow-portfolio-table .eflow-progress-track > span { background: var(--eflow-primary); }
 .eflow-portfolio-table .eflow-progress-cell small { font-size: 12px; }
-.eflow-portfolio-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.eflow-portfolio-actions > * { flex-shrink: 0; }
-.eflow-portfolio-more { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; background: transparent; border-radius: 6px; color: var(--eflow-text-secondary); cursor: pointer; }
-.eflow-portfolio-more:hover, .eflow-portfolio-more[data-state="open"] { background: var(--eflow-subtle); color: var(--eflow-primary); }
+.eflow-portfolio-actions { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; width: 100%; }
+.eflow-portfolio-actions__primary { display: inline-flex; align-items: center; gap: 8px; flex-wrap: nowrap; white-space: nowrap; }
+.eflow-portfolio-actions__primary > * { display: inline-flex; align-items: center; flex-shrink: 0; }
+.eflow-portfolio-more { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0; border: 1px solid transparent; background: transparent; border-radius: 6px; color: var(--eflow-text-secondary); cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+.eflow-portfolio-more:hover, .eflow-portfolio-more[data-state="open"] { background: var(--eflow-subtle); border-color: var(--eflow-border); color: var(--eflow-primary); }
 .eflow-portfolio-table .eflow-project-row button:focus-visible { outline: 2px solid var(--eflow-primary); outline-offset: 2px; }
 @media (max-width: 1000px) {
   .eflow-project-index__filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .eflow-project-index__filters label:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) {
-  .eflow-project-index { padding: 16px; }
-  .eflow-project-index > header { gap: 16px; margin-bottom: 20px; }
-  .eflow-project-index > header h1 { font-size: 24px; }
-  .eflow-project-index__filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eflow-project-index { padding: 14px; }
+  .eflow-project-index > header { gap: 14px; margin-bottom: 18px; }
+  .eflow-project-index > header h1 { font-size: 22px; }
+  .eflow-project-index__filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .eflow-project-index__filters label { min-width: 0; }
   .eflow-project-index__filters label:last-child { grid-column: 1 / -1; }
+  .eflow-project-index .eflow-portfolio-table, .eflow-portfolio-table {
+    -webkit-overflow-scrolling: touch;
+    background:
+      linear-gradient(to right, var(--eflow-surface) 30%, transparent),
+      linear-gradient(to left, var(--eflow-surface) 30%, transparent) 100% 0,
+      radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.14), transparent),
+      radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.14), transparent) 100% 0;
+    background-repeat: no-repeat;
+    background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+}
+@media (max-width: 440px) {
+  .eflow-project-index__filters { grid-template-columns: 1fr; }
 }

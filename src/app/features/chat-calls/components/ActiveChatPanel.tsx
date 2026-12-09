@@ -178,7 +178,7 @@ export function ActiveChatPanel({ conversation, userId, userName, targetMessageI
   return <div className="messages-active-layout" data-show-info={showInfo || undefined}>
     <section className="messages-thread" aria-label={'Conversation with ' + conversation.name}>
       <header className="messages-thread-header">
-        <button type="button" className="messages-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />{backLabel}</button>
+        <button type="button" className="messages-back" aria-label={backLabel} onClick={onBack}><ArrowLeft size={16} aria-hidden="true" /><span className="messages-back__label">{backLabel}</span></button>
         <ConversationAvatar conversation={conversation} />
         <div className="messages-thread-identity">
           <h2>{conversation.name}</h2>

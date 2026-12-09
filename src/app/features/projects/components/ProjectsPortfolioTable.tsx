@@ -53,7 +53,7 @@ export function ProjectsPortfolioTable({
     { id: "status", title: "Status", width: { min: 168, max: "1.2fr" as const } },
     { id: "progress", title: "Progress", width: { min: 110, max: "0.9fr" as const } },
     { id: "target", title: "Target date", width: { min: 112, max: "0.85fr" as const } },
-    { id: "actions", title: "Actions", width: 154 },
+    { id: "actions", title: "Actions", width: 208 },
   ];
 
   if (!projects.length)
@@ -195,18 +195,20 @@ export function ProjectsPortfolioTable({
 
                 <TableCell className="eflow-project-actions-cell">
                   <div className="eflow-portfolio-actions">
-                    <Button kind="secondary" size="small" rightIcon={Open} onClick={() => onOpen(project.id)}>Open project</Button>
+                    <div className="eflow-portfolio-actions__primary">
+                      <Button kind="secondary" size="small" rightIcon={Open} onClick={() => onOpen(project.id)}>Open project</Button>
+                      <ActionMenu tooltip="Project actions"
+                        trigger={<button type="button" className="eflow-portfolio-more" aria-label={`More actions for ${project.title}`}><Ellipsis size={18} aria-hidden="true"/></button>}
+                        actions={[
+                          { id: "open", label: "Open project workspace", icon: <Folder size={16}/>, onSelect: () => onOpen(project.id) },
+                          ...(project.sourceCollaborationDraftId && onOpenProposal ? [{ id: "proposal", label: "View proposal context", icon: <Description size={16}/>, onSelect: () => onOpenProposal(project.sourceCollaborationDraftId!) }] : []),
+                          { id: "copy", label: "Copy project title", icon: <TextCopy size={16}/>, onSelect: () => {
+                            void navigator.clipboard.writeText(project.title).then(() => toast("Project title copied to clipboard.", "success"), () => toast("Could not copy the project title.", "error"));
+                          } },
+                        ]}
+                      />
+                    </div>
                     <ProjectPublicationAction projectId={project.id} title={project.title} status={project.status} officeId={project.orgId}/>
-                    <ActionMenu tooltip="Project actions"
-                      trigger={<button type="button" className="eflow-portfolio-more" aria-label={`More actions for ${project.title}`}><Ellipsis size={18} aria-hidden="true"/></button>}
-                      actions={[
-                        { id: "open", label: "Open project workspace", icon: <Folder size={16}/>, onSelect: () => onOpen(project.id) },
-                        ...(project.sourceCollaborationDraftId && onOpenProposal ? [{ id: "proposal", label: "View proposal context", icon: <Description size={16}/>, onSelect: () => onOpenProposal(project.sourceCollaborationDraftId!) }] : []),
-                        { id: "copy", label: "Copy project title", icon: <TextCopy size={16}/>, onSelect: () => {
-                          void navigator.clipboard.writeText(project.title).then(() => toast("Project title copied to clipboard.", "success"), () => toast("Could not copy the project title.", "error"));
-                        } },
-                      ]}
-                    />
                   </div>
                 </TableCell>
               </TableRow>

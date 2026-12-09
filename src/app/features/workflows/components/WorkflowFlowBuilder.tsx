@@ -5031,7 +5031,7 @@ export function WorkflowFlowBuilder() {
           aria-modal="true"
           aria-labelledby="wf-publish-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4">
+          <div className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 id="wf-publish-title" className="text-[15px] font-semibold">
                 Publish Approval Flow
@@ -5047,7 +5047,7 @@ export function WorkflowFlowBuilder() {
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div className="rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-2.5">
                 <div className="text-[10.5px] text-[var(--eflow-text-muted)]">Version</div>
                 <div className="mt-0.5 text-[13px] font-semibold tabular-nums">
@@ -5162,7 +5162,7 @@ export function WorkflowFlowBuilder() {
         >
           <form
             onSubmit={(e) => void handleCreateFlow(e)}
-            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 id="wf-new-flow-title" className="text-[15px] font-semibold">
@@ -5250,7 +5250,7 @@ export function WorkflowFlowBuilder() {
         >
           <form
             onSubmit={(e) => void handleRenameFlow(e)}
-            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 id="wf-rename-title" className="text-[15px] font-semibold">
@@ -5321,7 +5321,7 @@ export function WorkflowFlowBuilder() {
         >
           <form
             onSubmit={(e) => void handleDuplicateFlow(e)}
-            className="w-full max-w-md rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
+            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 id="wf-dup-title" className="text-[15px] font-semibold">

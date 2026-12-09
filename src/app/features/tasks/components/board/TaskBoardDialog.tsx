@@ -37,7 +37,7 @@ export function TaskBoardDialog({
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent
-        className={`flex max-h-[calc(100dvh-2rem)] min-h-0 ${maxWidthClassName} flex-col gap-0 overflow-hidden p-0 max-sm:max-h-none`}
+        className={`eflow-feature-dialog flex max-h-[calc(100dvh-2rem)] min-h-0 ${maxWidthClassName} flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:top-0 max-sm:left-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-screen max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none`}
         onOpenAutoFocus={onOpenAutoFocus}
       >
         <header className="shrink-0 border-b border-border px-5 py-4 pr-12">

@@ -57,8 +57,8 @@ export function SettingsContent({ activePage, onNavigate }: { activePage?: strin
           subtitle={SECTION_DESCRIPTIONS[selectedPage]}
         />
 
-        {/* Compact mobile section switcher (desktop uses the Context Rail) */}
-        <div className="flex border-b border-[var(--eflow-border)] overflow-x-auto md:hidden" aria-label="Account sections">
+        {/* Compact mobile & tablet section switcher (desktop >=1024px uses the Context Rail) */}
+        <div className="flex border-b border-[var(--eflow-border)] overflow-x-auto lg:hidden" aria-label="Account sections">
           {sections.map((tab) => {
             const active = selectedPage === tab.id;
             return (

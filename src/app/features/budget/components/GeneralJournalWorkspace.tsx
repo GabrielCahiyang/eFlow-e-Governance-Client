@@ -10,7 +10,6 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import {
   BookOpenCheck,
-  CalendarDays,
   CheckCircle2,
   Plus,
   Scale,
@@ -480,11 +479,6 @@ function JournalDateInput({
 }) {
   return (
     <label className="relative block min-w-[150px] flex-1 sm:flex-none">
-      <CalendarDays
-        aria-hidden="true"
-        size={13}
-        className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-neutral-500"
-      />
       <DateInput
         aria-label={ariaLabel}
         value={value}

@@ -32,7 +32,7 @@ export function PersonalActionRows({ items, onOpen }: { items: ActionItem[]; onO
             <button
               data-action-key={item.key}
               onClick={() => onOpen(item)}
-              className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-[var(--eflow-subtle)]"
+              className="flex w-full flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-3.5 px-3.5 sm:px-4 py-3.5 text-left transition-colors hover:bg-[var(--eflow-subtle)]"
             >
               <span
                 aria-hidden="true"

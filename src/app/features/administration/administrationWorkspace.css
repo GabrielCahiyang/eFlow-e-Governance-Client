@@ -368,6 +368,6 @@
 .eflow-directory table th:nth-child(4),.eflow-directory table td:nth-child(4){min-width:130px}
 .eflow-directory table th:nth-child(5),.eflow-directory table td:nth-child(5){min-width:100px}
 .eflow-admin-workspace .eflow-table-toolbar select{font-size:var(--eflow-text-xs)}
-@media(max-width:1023px){.eflow-admin-workspace{padding:var(--eflow-space-4)}.eflow-admin-workspace button,.eflow-admin-workspace input:not([type=checkbox]),.eflow-admin-workspace select{min-height:var(--eflow-touch-target)}}
+@media(max-width:1023px){.eflow-admin-workspace{padding:var(--eflow-space-4)}.eflow-admin-office-map{min-height:min(62dvh,460px);height:min(62dvh,460px)}.eflow-admin-workspace button:not(.h-8):not([class*="inline"]),.eflow-admin-workspace input:not([type=checkbox]),.eflow-admin-workspace select{min-height:var(--eflow-touch-target)}}
 @media(max-width:640px){.eflow-directory table{table-layout:fixed}.eflow-directory table th:first-child,.eflow-directory table td:first-child{width:240px}.eflow-directory [data-action]{position:static!important;width:140px!important;min-width:140px}.eflow-directory td[data-action]>div{flex-wrap:wrap;justify-content:flex-start}}
 @media(max-width:1023px){.eflow-admin-office-map button[aria-label]{min-width:var(--eflow-touch-target)}}

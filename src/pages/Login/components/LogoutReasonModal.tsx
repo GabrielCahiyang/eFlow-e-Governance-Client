@@ -289,7 +289,7 @@ export function LogoutReasonModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.98 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-[488px] overflow-hidden rounded-[14px] border border-[#d6deed] bg-white text-[#161b35] shadow-[0_24px_64px_rgba(10,16,40,0.28)]"
+            className="w-full max-w-[488px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-[14px] border border-[#d6deed] bg-white text-[#161b35] shadow-[0_24px_64px_rgba(10,16,40,0.28)]"
           >
             {/* Top semantic accent bar */}
             <div
@@ -328,7 +328,7 @@ export function LogoutReasonModal({
                         type="button"
                         onClick={onDismiss}
                         aria-label="Close sign-out notice"
-                        className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
                       >
                         <X size={16} aria-hidden="true" />
                       </button>
@@ -423,7 +423,7 @@ export function LogoutReasonModal({
                         type="button"
                         onClick={onDismiss}
                         aria-label="Close sign-out notice"
-                        className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-[8px] border border-transparent text-[#5e6b85] transition-colors hover:border-[#d6deed] hover:bg-[#f5f7fc] hover:text-[#161b35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00006b]"
                       >
                         <X size={16} aria-hidden="true" />
                       </button>

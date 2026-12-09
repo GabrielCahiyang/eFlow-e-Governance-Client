@@ -170,6 +170,7 @@
 
 .eflow-live-banner__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
@@ -276,9 +277,20 @@
 
 @media (max-width: 640px) {
   .eflow-live-banner-stack {
-    top: 56px;
+    top: calc(56px + env(safe-area-inset-top, 0px));
     right: 12px;
     left: 12px;
     width: auto;
+  }
+  .eflow-live-banner__actions {
+    padding-left: 12px;
+  }
+  .eflow-live-banner__btn {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+  .eflow-live-banner__dismiss {
+    width: 34px;
+    height: 34px;
   }
 }

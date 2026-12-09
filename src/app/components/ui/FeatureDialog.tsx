@@ -44,7 +44,7 @@ export function FeatureDialog({
       <DialogContent
         aria-label={title}
         overlayClassName={overlayClassName}
-        className={`flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 ${contentClassName}`}
+        className={`eflow-feature-dialog flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 ${contentClassName}`}
         showCloseButton={showCloseButton && !preventClose}
         aria-busy={preventClose || undefined}
         onOpenAutoFocus={() => { if (!returnFocus.current?.isConnected) returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}

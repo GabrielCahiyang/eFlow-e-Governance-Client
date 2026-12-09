@@ -228,13 +228,13 @@ export function DateInput({
             type="button"
             disabled={disabled}
             aria-label={props['aria-label'] ? `Open calendar for ${props['aria-label']}` : 'Open calendar'}
-            className="eflow-date-input-trigger absolute right-2 inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className="eflow-date-input-trigger absolute right-1 inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
             style={{
               border: 0,
               background: 'transparent',
               padding: 0,
-              width: '24px',
-              height: '24px',
+              width: '32px',
+              height: '32px',
             }}
           >
             <CalendarIcon size={15} />

@@ -61,10 +61,10 @@ export function TaskBudgetDialog({
       title={`Budget for ${taskTitle}`}
       description="Build the exact categories and particulars this task will consume."
       showCloseButton={false}
-      overlayClassName="!z-[11000] !bg-[#152020]/65 !backdrop-blur-sm"
-      contentClassName="!z-[11001] !fixed !top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2 !w-full !max-w-2xl !max-h-[85vh] !rounded-2xl !border !border-neutral-200 !shadow-2xl !overflow-hidden !bg-white"
+      overlayClassName="!bg-[#152020]/65 !backdrop-blur-sm"
+      contentClassName="!w-[calc(100vw-1.5rem)] !max-w-2xl !max-h-[90dvh] !rounded-2xl !border !border-neutral-200 !shadow-2xl !overflow-hidden !bg-white"
     >
-      <section className="flex h-full max-h-[85vh] w-full flex-col bg-neutral-50 overflow-hidden">
+      <section className="flex h-full max-h-[90dvh] w-full flex-col bg-neutral-50 overflow-hidden">
         <header className="flex items-start justify-between gap-4 border-b border-neutral-200 bg-white px-5 py-4 shrink-0">
           <div>
             <div className="text-[9px] uppercase tracking-[.18em] text-neutral-400">Task funding</div>

@@ -23,7 +23,7 @@ import {
   generatePdfProjectDraft,
   sourceMonthDates,
 } from "../../src/app/features/project-import/services/pdfProjectDraft";
-import { reviewedImportPayload } from "../../src/app/features/project-import/selectors/draftValidation";
+import { parseProjectImportDraft, reviewedImportPayload } from "../../src/app/features/project-import/selectors/draftValidation";
 const pages = JSON.parse(
   readFileSync(
     new URL("../fixtures/proposals/ocedsipp-pdf-layout.json", import.meta.url),
@@ -84,8 +84,17 @@ describe("PDF directly into the current project table", () => {
     expect(() => sourceMonthDates("3 years", "2099-01-01")).toThrow();
   });
   it("uses one enrichment call and preserves 8 groups, 10 exact tasks and the complete source budget", async () => {
+    const metadata = enrichment();
     api.chat.mockResolvedValue({
-      message: { content: JSON.stringify(enrichment()) },
+      message: { content: JSON.stringify({
+        ...metadata,
+        tasks: metadata.tasks.map((task, index) => index === 0 ? {
+          ...task,
+          subtasks: ["Kick Off Meeting", "Prepare technical presentation", " prepare TECHNICAL  presentation ",
+            "Facilitate stakeholder discussion", "Record agreed project actions", "Book venue",
+            "Send reminders", "Order refreshments", "Print attendance sheets"],
+        } : task),
+      }) },
     });
     const draft = await generatePdfProjectDraft(
       "existing-project",
@@ -112,13 +121,14 @@ describe("PDF directly into the current project table", () => {
       "Document Review and Gap Analysis",
     );
     expect(tasks[1].description).toContain("Document Review and Gap Analysis");
-    expect(tasks.every(task => task.subitems.length > 0)).toBe(true);
-    expect(tasks[0].subitems).toContainEqual({ title: "Prepare presentation", dueDate: "" });
-    expect(tasks[1].subitems.map(item => item.title)).toContain("Document Review and Gap Analysis");
+    expect(tasks[0].subitems.map(item => item.title)).toEqual([
+      "Prepare technical presentation", "Facilitate stakeholder discussion", "Record agreed project actions",
+    ]);
+    expect(tasks.slice(1).every(task => task.subitems.length === 0)).toBe(true);
     expect(tasks[9].dueDate).toBe("2100-04-19");
     const payload = reviewedImportPayload(draft, "proposal.pdf", false);
     expect(payload.applyProjectDetails).toBe(false);
-    expect(payload.groups[0].tasks[1].subitems).toEqual(tasks[1].subitems);
+    expect(payload.groups[0].tasks[0].subitems).toEqual(tasks[0].subitems);
     expect(payload.taskBudgets?.flatMap((t) => t.lines)).toHaveLength(16);
     expect(
       payload.taskBudgets
@@ -128,7 +138,8 @@ describe("PDF directly into the current project table", () => {
     expect(payload.groups[0].tasks[0]).not.toHaveProperty("budgetLines");
   });
   it("keeps numbered tasks while omitting disabled subtasks and budget", async () => {
-    api.chat.mockResolvedValue({ message: { content: JSON.stringify({ tasks: enrichment().tasks }) } });
+    const tasks = enrichment().tasks.map(task => ({ ...task, subtasks: ["Suggested action"] }));
+    api.chat.mockResolvedValue({ message: { content: JSON.stringify({ tasks }) } });
     const draft = await generatePdfProjectDraft("project", source, "proposal.pdf", "2099-10-20", vi.fn(), undefined, {
       addSubtasks: false, addBudget: false,
     });
@@ -343,5 +354,183 @@ describe("PDF directly into the current project table", () => {
       .flatMap((a) => a.lines)
       .reduce((sum, line) => sum + line.amount, 0);
     expect(totalAllocated).toBe(2156500);
+  });
+
+  it("sends addSubtasks=true on ruled tables even without projectContext and omits authorizedBudget when addBudget=false", async () => {
+    api.chat.mockResolvedValue({
+      message: {
+        content: JSON.stringify({
+          tasks: enrichment().tasks.map((t) => ({
+            ...t,
+            subtasks: ["Prepare agenda", "Prepare presentation"],
+          })),
+        }),
+      },
+    });
+    const draft = await generatePdfProjectDraft(
+      "existing-project",
+      source,
+      "proposal.pdf",
+      "2099-10-20",
+      vi.fn(),
+      undefined,
+      {
+        addSubtasks: true,
+        addBudget: false,
+        projectContext: {
+          authorizedBudget: {
+            fundingNotRequired: false,
+            totalAvailable: 50000,
+            sources: [{ id: "fund-1", name: "MOOE", fiscalYear: 2026, available: 50000 }],
+          },
+        },
+      },
+    );
+    const sent = api.chat.mock.calls[0][0].pdf_table_enrichment;
+    expect(sent.addSubtasks).toBe(true);
+    expect(sent.addBudget).toBe(false);
+    expect(sent.authorizedBudget).toBeUndefined();
+    expect(draft.budgetAllocations).toBeUndefined();
+    expect(draft.groups.flatMap((g) => g.tasks).every((t) => t.subitems.length === 2)).toBe(true);
+  });
+
+  it("passes the PDF options to freeform workspace decomposition and keeps an empty subtask list", async () => {
+    const prosePdf =
+      "Project Proposal: Ormoc Investment Summit. This project organizes a kickoff meeting and stakeholder consultation workshop to support local economic development.";
+    api.fallback.mockResolvedValueOnce({
+      schemaVersion: 1,
+      project: { title: "Ormoc Investment Summit", description: "", objectives: "", startDate: "", targetDate: "" },
+      offices: [],
+      warnings: [],
+      groups: [
+        {
+          key: "s1-group-1",
+          title: "Preparation",
+          color: "#579bfc",
+          existingGroupId: "",
+          tasks: [
+            {
+              key: "s1-task-1",
+              title: "Kickoff Meeting",
+              description: "Align office stakeholders on summit goals.",
+              priority: "high",
+              startDate: "",
+              dueDate: "",
+              officeKey: "",
+              dependencies: [],
+              subitems: [],
+              sourceQuote: "",
+              included: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    const draft = await generatePdfProjectDraft(
+      "proj-prose",
+      prosePdf,
+      "summit.pdf",
+      "2099-10-20",
+      vi.fn(),
+      undefined,
+      {
+        addSubtasks: true,
+        addBudget: true,
+        projectContext: {
+          title: "Ormoc Investment Summit",
+          description: "Annual summit",
+          scope: "Meetings and workshops",
+          authorizedBudget: {
+            fundingNotRequired: true,
+            totalAvailable: 0,
+            sources: [],
+          },
+        },
+      },
+    );
+
+    expect(api.fallback).toHaveBeenCalledWith(
+      "proj-prose",
+      prosePdf,
+      "summit.pdf",
+      expect.any(Function),
+      expect.objectContaining({
+        scheduleStart: "2099-10-20",
+        sourceFormat: "pdf",
+        addSubtasks: true,
+        addBudget: false,
+      }),
+    );
+    const task = draft.groups[0].tasks[0];
+    expect(task.startDate).toBe("2099-10-20");
+    expect(task.dueDate >= "2099-10-20").toBe(true);
+    expect(task.subitems).toEqual([]);
+    expect(draft.budgetAllocations).toBeUndefined();
+    const review = reviewedImportPayload(draft, "summit.pdf", false);
+    expect(review.groups[0].tasks[0].subitems).toEqual([]);
+
+    // When addSubtasks=false, freeform decomposition returns zero subitems
+    api.fallback.mockResolvedValueOnce({
+      schemaVersion: 1,
+      project: { title: "Ormoc Investment Summit", description: "", objectives: "", startDate: "", targetDate: "" },
+      offices: [],
+      warnings: [],
+      groups: [
+        {
+          key: "s1-group-1",
+          title: "Preparation",
+          color: "#579bfc",
+          existingGroupId: "",
+          tasks: [
+            {
+              key: "s1-task-1",
+              title: "Kickoff Meeting",
+              description: "Align stakeholders.",
+              priority: "medium",
+              startDate: "2099-10-20",
+              dueDate: "2099-10-25",
+              officeKey: "",
+              dependencies: [],
+              subitems: [{ title: "Should be removed", dueDate: "" }],
+              sourceQuote: "",
+              included: true,
+            },
+          ],
+        },
+      ],
+    });
+    const noSubtasksDraft = await generatePdfProjectDraft(
+      "proj-prose",
+      prosePdf,
+      "summit.pdf",
+      "2099-10-20",
+      vi.fn(),
+      undefined,
+      { addSubtasks: false, addBudget: false },
+    );
+    expect(noSubtasksDraft.groups[0].tasks[0].subitems).toEqual([]);
+  });
+
+  it("filters the freeform PDF response before validating the draft", () => {
+    const draft = parseProjectImportDraft(JSON.stringify({
+      schemaVersion: 1, project: {}, offices: [],
+      groups: [{ title: "Inception", tasks: [{
+        key: "task-1", title: "Kickoff Meeting", priority: "high", dependencies: [],
+        subitems: [
+          { title: " kickoff meeting " },
+          { title: "Prepare technical presentation", dueDate: "2099-11-02" },
+          { title: "PREPARE TECHNICAL  PRESENTATION" },
+          { title: "Facilitate stakeholder discussion" },
+          { title: "Record agreed project actions" },
+          { title: "Book venue" },
+        ],
+      }] }],
+    }), "Kickoff Meeting", true);
+    expect(draft.groups[0].tasks[0].subitems).toEqual([
+      { title: "Prepare technical presentation", dueDate: "2099-11-02" },
+      { title: "Facilitate stakeholder discussion", dueDate: "" },
+      { title: "Record agreed project actions", dueDate: "" },
+    ]);
   });
 });

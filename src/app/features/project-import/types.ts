@@ -8,6 +8,7 @@ export interface ImportTask {
   startDate: string; dueDate: string; officeKey: string;
   dependencies: string[]; subitems: ImportSubitem[]; sourceQuote: string;
   included: boolean; advisory?: Record<string, unknown>;
+  requiredSkills?: string[];
   budgetDecision?: 'funded'|'missing'|'no_cost'; budgetLines?: ProposalDecompositionBudgetLine[];
 }
 export interface ImportGroup {
@@ -23,5 +24,6 @@ export interface ProjectImportDraft {
   warnings: string[]; pipeline?: Record<string, unknown>;
   sourceBudgetTotal?: number;
   budgetAllocations?: ProjectImportBudgetAllocation[];
+  budgetRebudgeted?: boolean;
 }
 export interface ProjectImportResult { taskCount: number; subitemCount: number; groupCount: number; taskIds: Record<string, string>; groupIds: string[]; alreadyImported?: boolean; existingTaskCount?: number; reusedGroupCount?: number;assignedTaskCount?:number;officeCount?:number;needsPeopleCount?:number }

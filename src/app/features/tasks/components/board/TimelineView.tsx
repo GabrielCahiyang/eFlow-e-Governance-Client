@@ -83,10 +83,11 @@ export function TimelineView({
   const tasksWithDates = parsedItems;
 
   return (
-    <div className="w-full bg-white border border-neutral-200 rounded-2xl overflow-hidden shadow-sm">
+    <div className="w-full bg-white border border-neutral-200 rounded-2xl overflow-x-auto shadow-sm">
+      <div className="min-w-[780px]">
       {/* Header */}
       <div className="flex border-b border-neutral-200 sticky top-0 bg-white z-10">
-        <div className="w-[220px] shrink-0 px-4 py-2.5 border-r border-neutral-100">
+        <div className="w-[150px] sm:w-[220px] shrink-0 px-3 sm:px-4 py-2.5 border-r border-neutral-100 sticky left-0 bg-white z-10">
           <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-400">
             Task
           </div>
@@ -95,7 +96,7 @@ export function TimelineView({
           {weeks.map((w, i) => (
             <div
               key={i}
-              className="flex-1 px-1 py-2.5 border-r border-neutral-100 last:border-0 text-center"
+              className="flex-1 min-w-[76px] px-1 py-2.5 border-r border-neutral-100 last:border-0 text-center"
             >
               <div className="text-[10px] font-semibold text-neutral-400">
                 {formatManilaDate(w, "")}
@@ -148,7 +149,7 @@ export function TimelineView({
               className="flex border-b border-neutral-100 last:border-0 hover:bg-neutral-50/50 group transition"
             >
               {/* Label */}
-              <div className="w-[220px] shrink-0 px-4 py-3 border-r border-neutral-100">
+              <div className="w-[150px] sm:w-[220px] shrink-0 px-3 sm:px-4 py-3 border-r border-neutral-100 sticky left-0 bg-white z-[1]">
                 <div className="flex items-start gap-2">
                   <div className={`w-1 h-8 rounded-full shrink-0 ${pm.bar}`} />
                   <div className="min-w-0">
@@ -264,7 +265,7 @@ export function TimelineView({
       )}
 
       {/* Legend */}
-      <div className="flex items-center gap-4 px-4 py-2.5 border-t border-neutral-100 bg-neutral-50">
+      <div className="flex flex-wrap items-center gap-4 px-4 py-2.5 border-t border-neutral-100 bg-neutral-50">
         <div className="flex items-center gap-1.5">
           <div className="w-px h-4 bg-blue-400/60" />
           <span className="text-[10px] text-neutral-400">Today</span>
@@ -280,6 +281,7 @@ export function TimelineView({
             <span className="text-[10px] text-neutral-400">{label}</span>
           </div>
         ))}
+      </div>
       </div>
     </div>
   );

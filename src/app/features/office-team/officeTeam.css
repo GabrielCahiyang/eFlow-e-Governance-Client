@@ -337,11 +337,6 @@
     font-size: var(--eflow-text-sm);
   }
 
-  .eflow-team-table th:nth-child(2),
-  .eflow-team-table td:nth-child(2) {
-    display: none;
-  }
-
   .eflow-team-toolbar label {
     flex: 1 1 100%;
   }

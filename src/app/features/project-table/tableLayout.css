@@ -42,14 +42,18 @@
 @media(max-width:767px) {
  .pt-add-column-button { width:44px; height:44px; }
  .pt-column-options button { min-height:44px; }
- .pt-table-scroll { --pt-action-width:56px; --pt-effective-title-width:min(var(--pt-title-width,320px),clamp(140px,calc(100vw - 210px),180px)); }
- .pt-main-grid .pt-row-actions-button { min-width:40px; width:40px; }
+ .pt-table-scroll { --pt-action-width:46px; --pt-effective-title-width:min(var(--pt-title-width,320px),clamp(124px,calc(100vw - 215px),170px)); }
+ .pt-main-grid .pt-row-actions-button { min-width:38px; width:38px; }
  .pt-main-grid .pt-task-name>div { gap:2px; }
  .pt-main-grid .pt-task-name>div>button { min-width:24px; padding:2px; }
  .pt-main-grid .pt-task-name .eflow-inline-text { white-space:normal; font-size:12px; line-height:1.4; }
  .pt-main-grid .pt-date,.pt-main-grid .pt-dependencies { max-width:160px; white-space:normal; line-height:1.4; }
  .pt-main-grid .pt-subitems-row>td { padding-left:12px; }
  .pt-main-grid .pt-subitems { left:12px; }
+}
+@media(max-width:480px) {
+ .pt-main-grid .pt-title-col,.pt-main-grid .pt-task-name,.pt-main-grid .pt-summary-title { position:static; left:auto; }
+ .pt-table-scroll { --pt-action-width:42px; --pt-effective-title-width:160px; }
 }
 
 /* Fit checked nested work to the scroll viewport without resizing its legacy fallback. */
