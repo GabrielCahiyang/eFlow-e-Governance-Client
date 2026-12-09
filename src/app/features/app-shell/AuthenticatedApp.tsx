@@ -16,6 +16,7 @@ import {
   readSkipLandingPreference,
 } from "../../shared/landingPreference";
 import { hasPendingLogoutNotice } from "../session-security/services/logoutNotice";
+import { useMediaQuery } from "../../shared/useMediaQuery";
 
 const loadLandingPage = () =>
   import("../../../pages/Landing").then((module) => ({ default: module.LandingPage }));
@@ -52,6 +53,7 @@ const ShareManagementPage = lazyFeature(() =>
 export function AuthenticatedApp() {
   const { user, userProfile, loading, permissionsLoading, passwordRecovery, clearPasswordRecovery, accessRevision } = useAuth();
   const { loading: preferencesLoading } = useUserPreferences();
+  const mobileView = useMediaQuery("(max-width: 767px)");
   const [, setLocationTick] = useState(0);
   const pathname = window.location.pathname;
   const userId = user?.id;
@@ -82,10 +84,10 @@ export function AuthenticatedApp() {
   }, [user, userProfile, loading, pathname]);
 
   useEffect(() => {
-    if (!user && (pathname === "/" || pathname === "")) {
+    if (!user && !mobileView && (pathname === "/" || pathname === "")) {
       void loadLandingPage();
     }
-  }, [user, pathname]);
+  }, [user, pathname, mobileView]);
 
   useEffect(() => {
     if (!userId || isRecoveryFlow || ['/activate-account','/accept-invite','/accept-project-invite','/project-share','/manage-project-share','/reset-password'].includes(pathname)) return;
@@ -114,6 +116,7 @@ export function AuthenticatedApp() {
     const isRootPath = pathname === '/' || pathname === '';
     const shouldShowLanding =
       isRootPath &&
+      !mobileView &&
       !hasPendingLogoutNotice() &&
       (!readSkipLandingPreference() || isExplicitLandingVisitActive());
 

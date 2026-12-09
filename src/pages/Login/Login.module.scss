@@ -46,6 +46,15 @@
   display: none;
 }
 
+@media (max-width: 767px) {
+  .backToHomeLink {
+    display: none !important;
+  }
+  .preferenceRow {
+    display: none !important;
+  }
+}
+
 .backToHomeLink {
   display: inline-flex;
   align-items: center;
