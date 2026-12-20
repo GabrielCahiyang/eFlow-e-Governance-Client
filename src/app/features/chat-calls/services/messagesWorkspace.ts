@@ -135,13 +135,38 @@ export async function toggleMessageReaction(messageId: string, emoji: string) {
 
 export function subscribeToMessagesWorkspace(onChange: () => void, conversationId?: string) {
   const channel = supabase.channel('messages-workspace-' + crypto.randomUUID());
+  let connected = false, active = true, missed = false;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    if (!active) return;
+    if (document.hidden) { missed = true; return; }
+    if (pending !== undefined) return;
+    pending = setTimeout(() => {
+      pending = undefined;
+      if (document.hidden) { missed = true; return; }
+      if (active) onChange();
+    }, 180);
+  };
+  const resume = () => {
+    if (missed && !document.hidden) { missed = false; schedule(); }
+  };
   if (conversationId) {
-    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: 'channel_id=eq.' + conversationId }, onChange);
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: 'channel_id=eq.' + conversationId }, schedule);
   } else {
     for (const table of ['chat_messages', 'chat_channels', 'projects', 'tasks']) {
-      channel.on('postgres_changes', { event: '*', schema: 'public', table }, onChange);
+      channel.on('postgres_changes', { event: '*', schema: 'public', table }, schedule);
     }
   }
-  channel.subscribe(status => { if (status === 'SUBSCRIBED') onChange(); });
-  return () => { void supabase.removeChannel(channel); };
+  document.addEventListener('visibilitychange', resume);
+  channel.subscribe(status => {
+    if (status !== 'SUBSCRIBED') return;
+    if (connected) schedule();
+    connected = true;
+  });
+  return () => {
+    active = false;
+    clearTimeout(pending);
+    document.removeEventListener('visibilitychange', resume);
+    void supabase.removeChannel(channel);
+  };
 }

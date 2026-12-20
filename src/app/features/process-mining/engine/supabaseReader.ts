@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import { boundedReads } from "../../../shared/boundedReads";
 
 export type RawRow = Record<string, unknown>;
 
@@ -191,14 +192,15 @@ async function readAllRows(
       throw new Error(`Could not load workflow records (${status || error.code || "error"}).`);
     }
 
-    const batch = Array.isArray(data) ? (data as unknown as RawRow[]) : [];
+    if (!Array.isArray(data)) throw new Error("Could not verify workflow record coverage.");
+    const batch = data as unknown as RawRow[];
     rows.push(...batch);
     if (batch.length < PAGE_SIZE) {
-      break;
+      return rows;
     }
   }
 
-  return rows;
+  throw new Error("Too many workflow records to verify complete coverage. Narrow the report scope.");
 }
 
 async function readRowsIn(
@@ -319,26 +321,26 @@ export async function fetchProcessMiningSources(options: {
     ),
   );
 
-  const [tasks, fieldHistory, projectSeals, proposalRevs, proposalCrs] = await Promise.all([
-    readRowsIn("tasks", "*", "linked_project_id", projectIds, {
+  const [tasks, fieldHistory, projectSeals, proposalRevs, proposalCrs] = await boundedReads<RawRow[]>([
+    () => readRowsIn("tasks", "*", "linked_project_id", projectIds, {
       isNullColumn: "deleted_at",
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("project_field_history", "*", "project_id", projectIds, {
+    () => readRowsIn("project_field_history", "*", "project_id", projectIds, {
       orderColumn: "id",
       ascending: true,
       optional: true,
       signal,
     }),
-    readRowsIn("project_seal_certificates", "*", "project_id", projectIds, {
+    () => readRowsIn("project_seal_certificates", "*", "project_id", projectIds, {
       orderColumn: "id",
       ascending: true,
       optional: true,
       signal,
     }),
-    draftIds.length
+    () => draftIds.length
       ? readRowsIn("proposal_collaboration_revisions", "*", "draft_id", draftIds, {
           orderColumn: "id",
           ascending: true,
@@ -346,7 +348,7 @@ export async function fetchProcessMiningSources(options: {
           signal,
         })
       : Promise.resolve([]),
-    draftIds.length
+    () => draftIds.length
       ? readRowsIn("proposal_collaboration_change_requests", "*", "draft_id", draftIds, {
           orderColumn: "id",
           ascending: true,
@@ -373,45 +375,45 @@ export async function fetchProcessMiningSources(options: {
     allocations,
     pettyCashRequests,
     auditEvents,
-  ] = await Promise.all([
-    readRowsIn("task_status_history", "*", "task_id", taskIds, {
+  ] = await boundedReads<RawRow[]>([
+    () => readRowsIn("task_status_history", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("task_submissions", "*", "task_id", taskIds, {
+    () => readRowsIn("task_submissions", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("subtask_submissions", "*", "task_id", taskIds, {
+    () => readRowsIn("subtask_submissions", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("task_progress_updates", "*", "task_id", taskIds, {
+    () => readRowsIn("task_progress_updates", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("subtask_progress_updates", "*", "task_id", taskIds, {
+    () => readRowsIn("subtask_progress_updates", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       signal,
     }),
-    readRowsIn("work_budget_allocations", "*", "task_id", taskIds, {
-      orderColumn: "id",
-      ascending: true,
-      optional: true,
-      signal,
-    }),
-    readRowsIn("petty_cash_requests", "*", "task_id", taskIds, {
+    () => readRowsIn("work_budget_allocations", "*", "task_id", taskIds, {
       orderColumn: "id",
       ascending: true,
       optional: true,
       signal,
     }),
-    readRowsIn("audit_events", "*", "entity_id", [...projectIds, ...taskIds], {
+    () => readRowsIn("petty_cash_requests", "*", "task_id", taskIds, {
+      orderColumn: "id",
+      ascending: true,
+      optional: true,
+      signal,
+    }),
+    () => readRowsIn("audit_events", "*", "entity_id", [...projectIds, ...taskIds], {
       orderColumn: "id",
       ascending: true,
       optional: true,

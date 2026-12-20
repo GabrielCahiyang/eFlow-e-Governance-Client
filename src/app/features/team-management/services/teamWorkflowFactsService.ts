@@ -7,6 +7,8 @@ import {
   readCachedQuery,
 } from "../../../shared/queryCache";
 import {readAllRows} from '../../../shared/readAllRows';
+import {boundedReads} from '../../../shared/boundedReads';
+import {registerAuthCacheReset} from '../../../shared/authCacheReset';
 import {subscribeWorkChanges} from '../../../shared/workChanges';
 import { rowToSubtask } from "../../subtasks";
 import {buildSubtaskDisplayMetadata,mergeWorkDisplayMetadata,deduplicateWorkPersonIds,type WorkPerson} from '../../nested-work';
@@ -97,6 +99,7 @@ function toEvidence(row: Record<string, unknown>, kind: "task" | "subtask"): Wor
 }
 
 const inFlightWorkflowFacts = new Map<string, Promise<TeamWorkflowFacts>>();
+registerAuthCacheReset(() => inFlightWorkflowFacts.clear());
 
 export function fetchTeamWorkflowFacts(taskIds: string[]): Promise<TeamWorkflowFacts> {
   const uniqueTaskIds = Array.from(new Set(taskIds.filter(Boolean)));
@@ -108,7 +111,7 @@ export function fetchTeamWorkflowFacts(taskIds: string[]): Promise<TeamWorkflowF
   const request = (async (): Promise<TeamWorkflowFacts> => {
     const tables=['subtasks','task_progress_updates','subtask_progress_updates','task_submissions','subtask_submissions','task_status_history','task_attachments','subtask_submission_attachments'];
     // Chunk identifiers as well as result pages to keep PostgREST URLs bounded.
-    const sources=await Promise.all(tables.map(async table=>{
+    const sources=await boundedReads(tables.map(table=>async ()=>{
      const rows:Record<string,unknown>[]=[];
      for(let offset=0;offset<uniqueTaskIds.length;offset+=100)rows.push(...await readAllRows<Record<string,unknown>>((from,to)=>supabase.from(table).select('*',{count:'exact'}).in('task_id',uniqueTaskIds.slice(offset,offset+100)).order('id',{ascending:true}).range(from,to)));
      return {data:rows};
@@ -116,7 +119,8 @@ export function fetchTeamWorkflowFacts(taskIds: string[]): Promise<TeamWorkflowF
     const [subtasksResult,taskProgressResult,subtaskProgressResult,taskSubmissionResult,subtaskSubmissionResult,historyResult,taskEvidenceResult,subtaskEvidenceResult]=sources;
 
     const subtasks=subtasksResult.data.map(row=>rowToSubtask(row));
-    const scoped=subtasks.filter(item=>uniqueTaskIds.includes(item.taskId));
+    const roots = new Set(uniqueTaskIds);
+    const scoped=subtasks.filter(item=>roots.has(item.taskId));
     const personIds=deduplicateWorkPersonIds(scoped.flatMap(item=>[...(item.leadId?[item.leadId]:[]),...item.assignedToIds]));
     // Resolve only staffing IDs in authorized facts, through current profile RLS.
     // Missing permitted names use the shared display fallback; read errors remain errors.
@@ -126,7 +130,13 @@ export function fetchTeamWorkflowFacts(taskIds: string[]): Promise<TeamWorkflowF
       const profiles=await readAllRows<{id:string;full_name:string|null}>((from,to)=>supabase.from('profiles').select('id,full_name',{count:'exact'}).in('id',selected).order('id',{ascending:true}).range(from,to));
       for(const profile of profiles)if(selected.includes(profile.id)&&profile.full_name)people.push({id:profile.id,name:profile.full_name});
     }
-    const metadata=new Map(uniqueTaskIds.flatMap(rootId=>[...buildSubtaskDisplayMetadata(scoped,{rootId,people})]));
+    const grouped = new Map<string, typeof scoped>();
+    for (const item of scoped) {
+      const items = grouped.get(item.taskId) ?? [];
+      items.push(item);
+      grouped.set(item.taskId, items);
+    }
+    const metadata=new Map([...grouped].flatMap(([rootId, items])=>[...buildSubtaskDisplayMetadata(items,{rootId,people})]));
 
     return {
       subtasks: subtasks.map(item=>mergeWorkDisplayMetadata(item,metadata.get(item.id))),

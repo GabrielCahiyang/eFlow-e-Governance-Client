@@ -1,4 +1,5 @@
 import { supabase } from '../../../../lib/supabase';
+import { registerAuthCacheReset } from '../../../shared/authCacheReset';
 import { userFacingError } from '../../../shared/userFacingError';
 import type { PersonalCommand, PersonalProject, PersonalSnapshot, Workspace, WorkspaceSnapshot } from '../types';
 
@@ -13,6 +14,10 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
 }
 let inFlightWorkspaces: Promise<Workspace[]> | null = null;
 const inFlightSelections = new Map<string, Promise<WorkspaceSnapshot>>();
+registerAuthCacheReset(() => {
+  inFlightWorkspaces = null;
+  inFlightSelections.clear();
+});
 
 export function listWorkspaces(): Promise<Workspace[]> {
   if (inFlightWorkspaces) return inFlightWorkspaces;

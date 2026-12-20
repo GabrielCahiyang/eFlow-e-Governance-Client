@@ -93,9 +93,9 @@ export function useWorkFeed(userId: string, scope?: WorkScope) {
         });
         if (current()) {
           setState({ key, data, loading: false, refreshing: false });
-          if (data.retrying && autoRetryCount.current < 3) {
+          if (data.retrying && autoRetryCount.current < 1) {
             autoRetryCount.current += 1;
-            const delay = autoRetryCount.current * 2000;
+            const delay = 2000 + Math.floor(Math.random() * 500);
             autoRetryTimer.current = window.setTimeout(() => {
               if (!inFlight.current && isDocumentVisible()) {
                 void executeLoad(true, true);
@@ -114,9 +114,9 @@ export function useWorkFeed(userId: string, scope?: WorkScope) {
             !denied &&
             ((error as { code?: string })?.code === "57014" ||
               /canceling statement due to statement timeout|statement timeout|upstream request timeout/i.test(rawMessage));
-          if (isTimeout && autoRetryCount.current < 3) {
+          if (isTimeout && autoRetryCount.current < 1) {
             autoRetryCount.current += 1;
-            const delay = autoRetryCount.current * 2000;
+            const delay = 2000 + Math.floor(Math.random() * 500);
             setState((previous) => ({
               key,
               data: previous.key === key ? previous.data : undefined,

@@ -62,8 +62,14 @@ export function useWorkspaceState(userId: string, officeId: string, enabled: boo
     return ()=>{ window.removeEventListener(NAVIGATION_LOCATION_EVENT,sync); window.removeEventListener('popstate',sync); };
   },[userId,officeId]);
   useEffect(()=>{
-    void refresh(); const interval=window.setInterval(()=>{if(isDocumentVisible())void refresh();},15_000);
-    const focus=()=>void refresh(); window.addEventListener('focus',focus);window.addEventListener('online',focus);window.addEventListener(ACCESS_CHANGED_EVENT,focus);
+    if (!enabled || !userId) return;
+    void refresh();
+    const focus=()=>{if(isDocumentVisible()) void refresh();};
+    const interval=window.setInterval(focus,60_000);
+    const access=()=>void refresh();
+    window.addEventListener('focus',focus);window.addEventListener('online',focus);
+    document.addEventListener('visibilitychange',focus);
+    window.addEventListener(ACCESS_CHANGED_EVENT,access);
     const syncBroadcast=(event:Event)=>{
       const projects=(event as CustomEvent<Project[]>).detail;
       if(!Array.isArray(projects))return;
@@ -81,8 +87,8 @@ export function useWorkspaceState(userId: string, officeId: string, enabled: boo
       });
     };
     window.addEventListener(PROJECTS_BROADCAST_EVENT,syncBroadcast);
-    return ()=>{ ++generation.current; window.clearInterval(interval); window.removeEventListener('focus',focus);window.removeEventListener('online',focus);window.removeEventListener(ACCESS_CHANGED_EVENT,focus);window.removeEventListener(PROJECTS_BROADCAST_EVENT,syncBroadcast); };
-  },[refresh,scopeKey]);
+    return ()=>{ ++generation.current; window.clearInterval(interval); window.removeEventListener('focus',focus);window.removeEventListener('online',focus);document.removeEventListener('visibilitychange',focus);window.removeEventListener(ACCESS_CHANGED_EVENT,access);window.removeEventListener(PROJECTS_BROADCAST_EVENT,syncBroadcast); };
+  },[refresh,scopeKey,enabled,userId]);
   const select=useCallback(async(id:string,destination?:WorkspaceDestination)=>{let moved=false;const accepted=await requestNavigation(()=>{if(destination?.isCurrent?.()===false)return;moved=true;writeWorkspaceLocation(id,true,'push',destination);});return accepted&&moved;},[]);
   const includeCreatedOfficeProject=useCallback((project:{id:string;title:string;status:string;orgId?:string})=>{
     // Only a committed legacy create receipt in the current canonical Office may bridge refresh latency.

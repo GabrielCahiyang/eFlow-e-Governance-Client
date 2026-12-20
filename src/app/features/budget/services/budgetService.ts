@@ -661,20 +661,33 @@ export async function fetchAccountingAccounts(): Promise<AccountingAccount[]> {
 export async function fetchGeneralJournal(orgId: string, fiscalYear: number): Promise<GeneralJournalEntry[]> {
   const start = `${fiscalYear}-01-01`;
   const end = `${fiscalYear + 1}-01-01`;
-  const entriesResult = await supabase.from("general_journal_entries").select("*")
+  const entriesResult = await budgetReportRead(() => supabase.from("general_journal_entries").select(
+    "id,entry_number,fiscal_budget_id,org_id,entry_date,reference_number,source_type,source_id,memo,posted_by,posted_at",
+    { count: "exact" },
+  )
     .eq("org_id", orgId).gte("entry_date", start).lt("entry_date", end)
-    .order("entry_date", { ascending: false }).order("entry_number", { ascending: false });
+    .order("entry_date", { ascending: false }).order("entry_number", { ascending: false }).order("id"));
   throwIf(entriesResult.error);
   const entryRows = (entriesResult.data || []) as Array<Record<string, unknown>>;
   const entryIds = entryRows.map((row) => String(row.id));
   const posterIds = uniqueIds(entryRows.map((row) => row.posted_by));
   const [linesResult, profilesResult] = await Promise.all([
-    entryIds.length ? supabase.from("general_journal_lines").select("*").in("journal_entry_id", entryIds).order("line_number") : Promise.resolve({ data: [], error: null }),
-    posterIds.length ? supabase.from("profiles").select("id,full_name").in("id", posterIds) : Promise.resolve({ data: [], error: null }),
+    budgetReportRead(ids => supabase.from("general_journal_lines")
+      .select("id,journal_entry_id,line_number,account_code,account_title,debit,credit", { count: "exact" })
+      .in("journal_entry_id", ids).order("journal_entry_id").order("line_number").order("id"), entryIds),
+    budgetReportRead(ids => supabase.from("profiles").select("id,full_name", { count: "exact" })
+      .in("id", ids).order("id"), posterIds),
   ]);
   throwIf(linesResult.error); throwIf(profilesResult.error);
   const profileById = rowMap((profilesResult.data || []) as Array<Record<string, unknown>>);
   const lineRows = (linesResult.data || []) as Array<Record<string, unknown>>;
+  const linesByEntry = new Map<string, typeof lineRows>();
+  for (const line of lineRows) {
+    const key = String(line.journal_entry_id);
+    const lines = linesByEntry.get(key) ?? [];
+    lines.push(line);
+    linesByEntry.set(key, lines);
+  }
   return entryRows.map((row) => ({
     id: String(row.id),
     entryNumber: Number(row.entry_number || 0),
@@ -688,7 +701,7 @@ export async function fetchGeneralJournal(orgId: string, fiscalYear: number): Pr
     postedBy: row.posted_by ? String(row.posted_by) : undefined,
     postedByName: (profileById.get(String(row.posted_by || "")) as { full_name?: string } | undefined)?.full_name,
     postedAt: row.posted_at ? new Date(String(row.posted_at)).getTime() : 0,
-    lines: lineRows.filter((line) => String(line.journal_entry_id) === String(row.id)).map((line) => ({
+    lines: (linesByEntry.get(String(row.id)) ?? []).map((line) => ({
       id: String(line.id),
       lineNumber: Number(line.line_number || 0),
       accountCode: String(line.account_code || ""),

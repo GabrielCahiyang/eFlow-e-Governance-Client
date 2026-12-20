@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../../../../../components/ui/Toast';
 import { readableUiError } from '../../../../../shared/userFacingError';
-import { getChannelForTask, markChannelRead, sendMessageWithMentions, subscribeToChannelMessages, updateMessageContent, type ChatMessage } from '../../../../../services/chatService';
+import { getChannelForTask, markChannelRead, readTaskMessages, sendMessageWithMentions, subscribeToChannelMessages, updateMessageContent, type ChatMessage } from '../../../../../services/chatService';
 import { parseMessage } from './messageCodec';
 
 export function useTaskChat(taskId: string, currentUserId?: string, currentUserName?: string) {
   const { toast } = useToast();
   const [channelId, setChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const version = useRef(0);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -23,20 +27,58 @@ export function useTaskChat(taskId: string, currentUserId?: string, currentUserN
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    getChannelForTask(taskId).then(setChannelId);
-  }, [taskId]);
+    let active = true;
+    setChannelId(null);
+    setMessages([]);
+    setLoadingOlder(false);
+    setReplyingTo(null);
+    setDraft("");
+    setHasOlder(false);
+    setHistoryError("");
+    getChannelForTask(taskId).then(id => { if (active) setChannelId(id); });
+    return () => { active = false; ++version.current; };
+  }, [taskId, currentUserId]);
 
   useEffect(() => {
     if (!channelId) return;
-    const unsub = subscribeToChannelMessages(channelId, setMessages);
+    const unsub = subscribeToChannelMessages(channelId, (rows, more) => {
+      ++version.current;
+      setMessages(rows);
+      setHasOlder(more);
+      setHistoryError("");
+      setLoadingOlder(false);
+    }, () => {
+      ++version.current;
+      setMessages([]);
+      setHasOlder(false);
+      setLoadingOlder(false);
+      setHistoryError("Could not refresh task messages.");
+    });
     if (currentUserId) markChannelRead(channelId, currentUserId);
     return unsub;
   }, [channelId, currentUserId]);
 
+  const loadOlder = async () => {
+    if (!channelId || !messages[0] || loadingOlder) return;
+    const request = version.current;
+    setLoadingOlder(true);
+    try {
+      const page = await readTaskMessages(channelId, messages[0]);
+      if (request !== version.current) return;
+      setMessages(current => [...page.items, ...current]);
+      setHasOlder(page.more);
+      setHistoryError("");
+    } catch {
+      if (request === version.current) setHistoryError("Could not load older messages.");
+    } finally {
+      if (request === version.current) setLoadingOlder(false);
+    }
+  };
+
   // Auto-scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages[messages.length - 1]?.id]);
 
   const handleSend = async () => {
     if (sending || sendingRef.current || !channelId || !draft.trim() || !currentUserId) return;
@@ -108,5 +150,5 @@ export function useTaskChat(taskId: string, currentUserId?: string, currentUserN
     setActiveReactionMenuFor(null);
   };
 
-  return { activeMoreMenuFor, activeReactionMenuFor, activeReactionTab, channelId, draft, handleSend, handleToggleReaction, messages, messagesEndRef, reactionsModalContent, replyingTo, sending, sendError, setSendError, setActiveMoreMenuFor, setActiveReactionMenuFor, setActiveReactionTab, setDraft, setReactionsModalContent, setReplyingTo };
+  return { loadOlder, loadingOlder, hasOlder, historyError, activeMoreMenuFor, activeReactionMenuFor, activeReactionTab, channelId, draft, handleSend, handleToggleReaction, messages, messagesEndRef, reactionsModalContent, replyingTo, sending, sendError, setSendError, setActiveMoreMenuFor, setActiveReactionMenuFor, setActiveReactionTab, setDraft, setReactionsModalContent, setReplyingTo };
 }

@@ -1,5 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
-import {readAllRows} from '../../../shared/readAllRows';
+import {readActiveTasks} from './readActiveTasks';
 import type { Task } from "../taskTypes";
 import { rowToTask } from "./taskMapper";
 import { registerAuthCacheReset } from '../../../shared/authCacheReset';
@@ -16,8 +16,10 @@ const ACCESS_EVENT='eflow-project-access-changed';
 if(typeof window!=='undefined') {
   const refreshActive = () => { if(taskListeners.size)void notifyTaskListeners(); };
   window.addEventListener(ACCESS_EVENT,refreshActive);
-  window.addEventListener('focus',refreshActive);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshActive();});
+  const resume = () => { if (isDocumentVisible() && !taskLoadPromise) refreshActive(); };
+  window.addEventListener('focus',resume);
+  window.addEventListener('online',resume);
+  document.addEventListener('visibilitychange',resume);
 }
 let accessRefreshTimer:ReturnType<typeof setInterval>|null=null;
 let cacheGeneration = 0;
@@ -41,11 +43,7 @@ export async function notifyTaskListeners() {
   taskLoadPromise = (async () => {
     do {
     reloadQueued=false;
-    const data = await readAllRows<Record<string,unknown>>((from,to)=>supabase
-      .from('tasks')
-      .select('*',{count:'exact'})
-      .is('deleted_at', null)
-      .order('created_at', { ascending: false }).order('id',{ascending:true}).range(from,to));
+    const data = await readActiveTasks(() => generation === cacheGeneration);
     if (data && generation===cacheGeneration) {
       broadcastTasks(data.map(rowToTask));
     }
@@ -111,10 +109,10 @@ export const seedTasksIfEmpty = async () => {
 export const subscribeToTasks = (callback: (tasks: Task[]) => void, onError?: (error: Error) => void) => {
   taskListeners.add(callback);
   stopWorkChanges??=subscribeWorkChanges(()=>void notifyTaskListeners());
-  if(!accessRefreshTimer)accessRefreshTimer=setInterval(()=>{if(isDocumentVisible())void notifyTaskListeners();},45_000);
+  if(!accessRefreshTimer)accessRefreshTimer=setInterval(()=>{if(isDocumentVisible() && !taskLoadPromise)void notifyTaskListeners();},45_000);
   if (onError) taskErrorListeners.add(onError);
   if (taskCache) callback(taskCache);
-  else void notifyTaskListeners();
+  else if (!taskLoadPromise) void notifyTaskListeners();
 
   // Protected task updates use authorized reads; grants can expire without a row event.
 

@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import { visibleRecheck } from "../../../shared/visibleRecheck";
 import type {
   CollaborationApproval,
   CollaborationChangeRequest,
@@ -115,9 +116,8 @@ export async function decideCollaborationReview(input: {
 
 export function subscribeToCollaborationReview(draftId: string, callback: () => void) {
   const channel = supabase.channel(`collaboration-review-${draftId}-${Math.random().toString(36).slice(2)}`)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_collaboration_messages", filter: `draft_id=eq.${draftId}` }, callback)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_collaboration_change_requests", filter: `draft_id=eq.${draftId}` }, callback)
     .on("postgres_changes", { event: "*", schema: "public", table: "proposal_collaboration_approvals", filter: `draft_id=eq.${draftId}` }, callback)
     .subscribe();
-  return () => { void supabase.removeChannel(channel); };
+  const stop = visibleRecheck(callback);
+  return () => { stop(); void supabase.removeChannel(channel); };
 }

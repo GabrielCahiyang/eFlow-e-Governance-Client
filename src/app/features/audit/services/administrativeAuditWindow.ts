@@ -1,16 +1,22 @@
 import { supabase } from "../../../../lib/supabase";
 import type { AuditEvent } from "../../../services/auditService";
 export const ADMIN_AUDIT_WINDOW = 500;
+async function readAuditWindow() {
+  if (typeof supabase.rpc === "function") {
+    const { data, error } = await supabase.rpc("eflow_audit_window");
+    if (error?.code !== "PGRST202") {
+      return { data: data?.events as Record<string, any>[] | undefined, error, count: data?.total as number | undefined };
+    }
+  }
+  return supabase.from("audit_events").select("*", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false }).limit(ADMIN_AUDIT_WINDOW);
+}
 export async function fetchAdministrativeAuditWindow(): Promise<{
   events: AuditEvent[];
   total: number;
 }> {
-  const { data, error, count } = await supabase
-    .from("audit_events")
-    .select("*", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(ADMIN_AUDIT_WINDOW);
+  const { data, error, count } = await readAuditWindow();
   if (error)
     throw new Error(
       "Administrative audit could not be read. Retry to verify its coverage.",
@@ -43,19 +49,14 @@ export async function fetchAdministrativeAuditWindow(): Promise<{
   };
 }
 export function subscribeAdministrativeAuditInvalidation(onChange: () => void) {
-  let live = true;
-  const channel = supabase
-    .channel(`r12-audit-${Math.random().toString(36).slice(2)}`)
-    .on(
-      "postgres_changes",
-      { event: "INSERT", schema: "public", table: "audit_events" },
-      () => {
-        if (live) onChange();
-      },
-    )
-    .subscribe();
+  // Audit payloads intentionally stay outside the Realtime publication.
+  const visible = () => { if (!document.hidden) onChange(); };
+  const timer = window.setInterval(visible, 60_000);
+  window.addEventListener("focus", visible);
+  window.addEventListener("online", visible);
   return () => {
-    live = false;
-    void supabase.removeChannel(channel);
+    window.clearInterval(timer);
+    window.removeEventListener("focus", visible);
+    window.removeEventListener("online", visible);
   };
 }

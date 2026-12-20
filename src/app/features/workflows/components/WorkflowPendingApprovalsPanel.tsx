@@ -1,7 +1,7 @@
 import "../workflows.css";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Clock3, Plus, Users, X } from "lucide-react";
-import { supabase } from "../../../../lib/supabase";
+import { visibleRecheck } from "../../../shared/visibleRecheck";
 import { Button } from "../../../components/ui/button";
 import { BoundedTextInput } from "../../../components/ui/BoundedInput";
 import { MoneyInput } from "../../../components/ui/MoneyInput";
@@ -125,28 +125,11 @@ export function WorkflowPendingApprovalsPanel({
     const onChanged = () => void refresh();
     window.addEventListener(WORKFLOWS_CHANGED_EVENT, onChanged);
 
-    const channel =
-      typeof (supabase as any)?.channel === "function"
-        ? (supabase as any)
-            .channel(`wf-inbox:${userId}:${crypto.randomUUID()}`)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "workflow_active_tokens" },
-              onChanged,
-            )
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "workflow_instances" },
-              onChanged,
-            )
-            .subscribe()
-        : null;
+    const stop = visibleRecheck(onChanged, 60_000);
 
     return () => {
       window.removeEventListener(WORKFLOWS_CHANGED_EVENT, onChanged);
-      if (channel && typeof (supabase as any)?.removeChannel === "function") {
-        void (supabase as any).removeChannel(channel);
-      }
+      stop();
     };
   }, [userId, isAdmin, refresh]);
 

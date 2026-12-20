@@ -15,6 +15,7 @@
     senderName: string;
     content: string;
     createdAt: number;
+    sentAt?: string;
     deleted?: boolean;
   }
 
@@ -40,6 +41,7 @@
       senderName: (row.sender_name as string) || "",
       content: row.content as string,
       createdAt: new Date(row.created_at as string).getTime(),
+      sentAt: row.created_at as string,
       deleted: Boolean(row.deleted_at),
     };
   }
@@ -56,31 +58,71 @@
   }
 
   // ─── subscribeToChannelMessages ─────────────────────────────────────
+  export async function readTaskMessages(channelId: string, before?: ChatMessage) {
+    let query = supabase.from("chat_messages")
+      .select("id,channel_id,sender_id,sender_name,content,created_at,deleted_at")
+      .eq("channel_id", channelId)
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(101);
+    if (before) {
+      if (!before.sentAt || !/^[0-9T:+.Z-]+$/.test(before.sentAt) || !/^[a-f0-9-]{36}$/i.test(before.id))
+        throw new Error("Reload messages before reading older history.");
+      query = query.or(`created_at.lt.${before.sentAt},and(created_at.eq.${before.sentAt},id.lt.${before.id})`);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return { items: (data ?? []).slice(0, 100).reverse().map(rowToMessage), more: (data?.length ?? 0) > 100 };
+  }
+
   export function subscribeToChannelMessages(
     channelId: string,
-    callback: (messages: ChatMessage[]) => void,
+    callback: (messages: ChatMessage[], more: boolean) => void,
+    onError?: () => void,
   ): () => void {
+    let active = true, loading = false, dirty = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
-      const { data } = await supabase
-        .from("chat_messages")
-        .select("*")
-        .eq("channel_id", channelId)
-        .order("created_at", { ascending: true });
-      if (data) callback(data.map(rowToMessage));
+      if (!active) return;
+      if (loading) { dirty = true; return; }
+      loading = true;
+      try {
+        const page = await readTaskMessages(channelId);
+        if (active) callback(page.items, page.more);
+      } catch {
+        if (active) onError?.();
+      } finally {
+        loading = false;
+        if (active && dirty) { dirty = false; void load(); }
+      }
     };
-    load();
+    const refresh = () => {
+      if (!active || document.hidden || timer !== undefined) return;
+      timer = setTimeout(() => { timer = undefined; void load(); }, 180);
+    };
+    void load();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
 
     const channelIdUnique = `chat-${channelId}-${Math.random().toString(36).substring(2, 9)}`;
+    let connected = false;
     const channel = supabase
       .channel(channelIdUnique)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "chat_messages", filter: `channel_id=eq.${channelId}` },
-        () => load(),
+        refresh,
       )
-      .subscribe();
+      .subscribe(status => {
+        if (status !== "SUBSCRIBED") return;
+        if (connected) refresh();
+        connected = true;
+      });
 
     return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
       supabase.removeChannel(channel);
     };
   }

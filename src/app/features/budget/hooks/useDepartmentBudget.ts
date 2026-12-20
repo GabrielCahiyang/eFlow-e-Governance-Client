@@ -38,10 +38,9 @@ function budgetCacheKey(orgId: string | undefined, fiscalYear: number, actorId?:
 
 export function warmDepartmentBudget(orgId: string, fiscalYear: number, actorId?: string, forceRefresh = false) {
   const scope = budgetCacheKey(orgId, fiscalYear, actorId);
-  if (!forceRefresh) {
-    const pending = readCachedQuery<DepartmentBudgetBundle>(BUDGET_DOMAIN, scope).inFlight;
-    if (pending) return pending;
-  }
+  // Force bypasses settled data. Concurrent views still join the same read.
+  const pending = readCachedQuery<DepartmentBudgetBundle>(BUDGET_DOMAIN, scope).inFlight;
+  if (pending) return pending;
   return loadWithQueryCache({
     domain: BUDGET_DOMAIN,
     scope,
@@ -183,7 +182,7 @@ export function useDepartmentBudget(
       },
     });
     const recheck = () => {
-      if (isDocumentVisible()) void executeLoad(false);
+      if (isDocumentVisible() && !readCachedQuery(BUDGET_DOMAIN, cacheScope).inFlight) void executeLoad(false);
     };
     let pollTick = 0;
     const fallback = window.setInterval(() => {

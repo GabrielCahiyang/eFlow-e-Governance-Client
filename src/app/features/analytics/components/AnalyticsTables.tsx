@@ -1,7 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { DeadlineBadge } from "../../../components/ui/DeadlineBadge";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
-import type { ProjectFlow } from "../../project-setup";
+import type { FundingSummary } from "../hooks/useAnalyticsFunding";
 import type { Task } from "../../tasks";
 import { resolveStatus, useWorkStatuses } from "../../work-status";
 import { peopleDelivery } from "../selectors/deliveryAnalytics";
@@ -33,7 +33,7 @@ interface Props {
   shown: TaskAnalytic[];
   limit: number;
   input: AnalyticsInput;
-  funding: { data: Map<string, ProjectFlow>; errors: Set<string> };
+  funding: { data: Map<string, FundingSummary>; errors: Set<string> };
   trendIds: string[] | null;
   onOpenProject: (id: string) => void;
   onSelectPerson?: (id: string) => void;
@@ -354,7 +354,7 @@ function ProjectFinance({
   data,
   error,
 }: {
-  data?: ProjectFlow;
+  data?: FundingSummary;
   error: boolean;
 }) {
   if (error) return <small>Funding unavailable</small>;

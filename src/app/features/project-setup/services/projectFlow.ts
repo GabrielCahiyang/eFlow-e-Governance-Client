@@ -1,4 +1,6 @@
 import {supabase} from '../../../../lib/supabase';
+import {shareInvalidations} from '../../../shared/shareInvalidations';
+import {registerAuthCacheReset} from '../../../shared/authCacheReset';
 import {isQueryAccessDenied,isQueryConnectionFailure} from '../../../shared/queryAccess';
 import type {OfficeFundingSourcesPreview,ProjectFlow} from '../types';
 
@@ -7,6 +9,7 @@ export class ProjectFlowError extends Error {
 }
 
 const inFlightSnapshots=new Map<string,Promise<unknown>>();
+registerAuthCacheReset(() => inFlightSnapshots.clear());
 const SNAPSHOT_RETRY_DELAY_MS=350;
 const REALTIME_COALESCE_MS=250;
 
@@ -60,7 +63,7 @@ export const refreshProjectFlow=(id:string)=>projectFlowCall<ProjectFlow>('proje
 export const readOfficeFundingSourcesPreview=()=>projectFlowCall<OfficeFundingSourcesPreview>('office_funding_sources_preview',{});
 
 /** Subscribe to Realtime updates that can affect a project's setup or funding snapshot. */
-export function subscribeProjectFlowChanges(projectId:string,onChanged:()=>void):()=>void{
+export const subscribeProjectFlowChanges=shareInvalidations((projectId,onChanged)=>{
  if(!projectId||typeof supabase.channel!=='function')return()=>{};
  let active=true;
  let connectedOnce=false;
@@ -102,4 +105,4 @@ export function subscribeProjectFlowChanges(projectId:string,onChanged:()=>void)
    if(timer!==undefined)clearTimeout(timer);
   };
  }
-}
+});

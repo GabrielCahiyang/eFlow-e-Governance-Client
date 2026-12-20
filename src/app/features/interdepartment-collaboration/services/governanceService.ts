@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import { visibleRecheck } from "../../../shared/visibleRecheck";
 import { loadWithQueryCache } from "../../../shared/queryCache";
 import type {
   CollaborationOrganizationSelection,
@@ -169,13 +170,10 @@ export async function runGovernanceEscalations() {
 
 export function subscribeToProposalGovernance(draftId: string, callback: () => void) {
   const channel = supabase.channel(`proposal-governance-${draftId}-${Math.random().toString(36).slice(2)}`)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_governance_assignments", filter: `draft_id=eq.${draftId}` }, callback)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_governance_signoffs", filter: `draft_id=eq.${draftId}` }, callback)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_governance_records", filter: `draft_id=eq.${draftId}` }, callback)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_delivery_closeouts", filter: `draft_id=eq.${draftId}` }, callback)
-    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_delivery_closeout_decisions", filter: `draft_id=eq.${draftId}` }, callback)
+    .on("postgres_changes", { event: "*", schema: "public", table: "proposal_collaboration_drafts", filter: `id=eq.${draftId}` }, callback)
     .subscribe();
-  return () => { void supabase.removeChannel(channel); };
+  const stop = visibleRecheck(callback);
+  return () => { stop(); void supabase.removeChannel(channel); };
 }
 
 function mapAssignment(row: Record<string, unknown>): GovernanceAssignment {

@@ -12,17 +12,16 @@ import { rowToTask, type Task } from "../../tasks";
 import { rowToSubtask } from "../../subtasks";
 import {
   fetchOfficeWorkRoots,
-  fetchWorkTree,
   WorkTreeUnavailable,
-  type WorkTreeSnapshot,
 } from "../../nested-work";
+import { readFeedTrees } from "./readFeedTrees";
 import {
   listWorkspaces,
   selectWorkspace,
   WorkspaceApiUnavailable,
   type Workspace,
 } from "../../workspaces";
-import type { WorkSnapshot, WorkScope } from "../types";
+import type { FeedTree, WorkSnapshot, WorkScope } from "../types";
 import { isQueryAccessDenied, isQueryConnectionFailure } from "../../../shared/queryAccess";
 
 function rejectUnavailableFeed(reads: PromiseSettledResult<unknown>[]) {
@@ -49,8 +48,8 @@ export async function loadWorkFeed(
   if (!userId) return out;
   const personalOnly = scope?.workspace.kind === "personal";
   const initial = await Promise.allSettled([
-    personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => readWorkTable("tasks")),
-    personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => readWorkTable("projects")),
+    personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => readWorkTable("tasks", scope)),
+    personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => readWorkTable("projects", scope)),
     scope ? Promise.resolve([scope.workspace]) : retryTransientWorkRead(() => listWorkspaces()),
     personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => readWorkTable("subtasks")),
     personalOnly ? Promise.resolve([]) : retryTransientWorkRead(() => fetchOfficeWorkRoots()),
@@ -159,17 +158,11 @@ export async function loadWorkFeed(
       !t.sourceCollaborationDraftId &&
       !t.proposedOfficeIdentityId,
   );
-  const trees = await settledMap(
-    treeTasks,
-    async (task) => ({
-      id: task.id,
-      tree: await retryTransientWorkRead(() => fetchWorkTree(task.id)),
-    }),
-  );
-  const treeMap = new Map<string, WorkTreeSnapshot>();
+  const trees = await readFeedTrees(treeTasks.map(task => task.id));
+  const treeMap = new Map<string, FeedTree>();
   const denied = new Set<string>();
   trees.forEach((r, i) => {
-    if (r.status === "fulfilled") treeMap.set(r.value.id, r.value.tree);
+    if (r.status === "fulfilled") treeMap.set(treeTasks[i].id, r.value);
     else if (!(r.reason instanceof WorkTreeUnavailable)) {
       denied.add(treeTasks[i].id);
       if (isTransientWorkSourceError(r.reason)) {

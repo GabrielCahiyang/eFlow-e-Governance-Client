@@ -35,26 +35,34 @@ describe('readiness subscription ownership', () => {
     const stopSecond = subscribeProjectChecks('project', second);
     stopFirst();
     const stopReplacement = subscribeProjectChecks('project', replacement);
-    expect(new Set(api.channel.mock.calls.map(([name]) => name)).size).toBe(3);
+    expect(api.channel).toHaveBeenCalledTimes(1);
+    expect(api.removeChannel).not.toHaveBeenCalled();
     callbacks.forEach(callback => callback());
     vi.advanceTimersByTime(150);
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledOnce();
     expect(replacement).toHaveBeenCalledOnce();
-    const channel = api.channel.mock.results[2].value;
+    const channel = api.channel.mock.results[0].value;
     expect(channel.bindings.postgres_changes.map((binding: any) => binding.filter.table)).toEqual(expect.arrayContaining([
       'projects', 'tasks', 'project_readiness_reviews', 'project_offices', 'project_office_members',
       'subtasks', 'petty_cash_requests', 'petty_cash_liquidations', 'work_budget_allocations',
     ]));
     expect(channel.bindings.postgres_changes.find((binding: any) => binding.filter.table === 'tasks').filter.filter).toBe('linked_project_id=eq.project');
+    channel.subscribe.mock.calls[0][0]('SUBSCRIBED');
     vi.advanceTimersByTime(15_000);
+    expect(second).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(45_000);
     expect(second).toHaveBeenCalledTimes(2);
     expect(replacement).toHaveBeenCalledTimes(2);
     channel.subscribe.mock.calls[0][0]('SUBSCRIBED');
     vi.advanceTimersByTime(150);
     expect(replacement).toHaveBeenCalledTimes(3);
     stopSecond(); stopReplacement();
-    expect(api.removeChannel).toHaveBeenCalledTimes(3);
+    expect(api.removeChannel).toHaveBeenCalledTimes(1);
+    const stopLater = subscribeProjectChecks('project', first);
+    expect(api.channel.mock.calls[1][0]).not.toBe(api.channel.mock.calls[0][0]);
+    stopLater();
+    expect(api.removeChannel).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(60_000);
     expect(replacement).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);

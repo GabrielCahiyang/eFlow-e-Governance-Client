@@ -14,7 +14,6 @@ export function subscribeFinancialReviewChanges(officeId: string, userId: string
     ['petty_cash_requests', `org_id=eq.${officeId}`],
     ['profiles', `org_id=eq.${officeId}`],
     ['organizations', `id=eq.${officeId}`],
-    ['liquidation_independent_reviews', `org_id=eq.${officeId}`],
     ['petty_cash_liquidations', undefined],
   ]) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table, filter }, invalidate);

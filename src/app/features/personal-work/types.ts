@@ -22,6 +22,15 @@ export const dateFilters = [
   "Overdue",
 ] as const;
 export type WorkDateFilter = (typeof dateFilters)[number];
+// Summary responses can never serve as command snapshots. Opening an inspector
+// obtains the authoritative tree, including revision and write capabilities.
+export type FeedNode = Pick<WorkNode,
+  "id" | "task_id" | "parent_subtask_id" | "lead_id" | "title" | "assigned_to_ids" |
+  "sibling_order" | "due_date" | "is_standalone" | "status" | "percent_complete" |
+  "custom_status_id" | "blocker" | "current_reviewer" | "can_review"
+> & Partial<Pick<WorkNode, "can_work">>;
+export type FeedTree = Pick<WorkTreeSnapshot, "root" | "people"> & { nodes: FeedNode[] };
+
 export interface WorkRow {
   /** Optional authorized item context, populated by downstream feed integration. */
   workContext?: WorkNodeDisplayMetadata;
@@ -49,8 +58,8 @@ export interface WorkRow {
   relation: string;
   task?: Task;
   subtask?: Subtask;
-  node?: WorkNode;
-  tree?: WorkTreeSnapshot;
+  node?: FeedNode;
+  tree?: FeedTree;
   personalTask?: PersonalTask;
   personal?: PersonalSnapshot;
 }

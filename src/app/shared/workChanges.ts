@@ -6,7 +6,7 @@ const listeners=new Set<Listener>();
 let channel:ReturnType<typeof supabase.channel>|undefined;
 let queued:ReturnType<typeof setTimeout>|undefined;
 const roots=new Set<string>();let all=false;
-function changed(rootId?:string){
+function changed(rootId?:string, delay=300){
   if(rootId)roots.add(rootId);else all=true;
   if(queued!==undefined)return;
   queued=setTimeout(()=>{
@@ -14,9 +14,9 @@ function changed(rootId?:string){
     if(every)evictQueryDomain('work-tree');
     else for(const id of changedRoots)evictQueryDomain('work-tree',id);
     for(const listener of listeners)if(every||!listener.rootId||changedRoots.has(listener.rootId))listener.refresh();
-  },300);
+  },delay);
 }
-const localChange=(event:Event)=>changed((event as CustomEvent<{taskId?:string}>).detail?.taskId);
+const localChange=(event:Event)=>changed((event as CustomEvent<{taskId?:string}>).detail?.taskId,30);
 /** Realtime invalidates authorized reads; its payload never becomes UI/cache data.
  * Share one channel across tables, My Work lists and open work inspectors. */
 export function subscribeWorkChanges(refresh:()=>void,rootId?:string){

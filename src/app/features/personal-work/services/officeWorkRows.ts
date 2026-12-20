@@ -1,7 +1,7 @@
 import { isTaskLead, type Task } from "../../tasks";
 import type { Subtask } from "../../subtasks";
-import {buildWorkNodeDisplayMetadata,mergeWorkDisplayMetadata,type WorkTreeSnapshot} from "../../nested-work";
-import type { WorkRow, WorkSnapshot } from "../types";
+import {buildWorkNodeDisplayMetadata,mergeWorkDisplayMetadata} from "../../nested-work";
+import type { FeedTree, WorkRow, WorkSnapshot } from "../types";
 type OfficeContext = Pick<
   WorkRow,
   | "projectId"
@@ -17,7 +17,7 @@ export function appendOfficeRows(
   userId: string,
   offices: Task[],
   officeContext: (task: Task) => OfficeContext,
-  treeMap: Map<string, WorkTreeSnapshot>,
+  treeMap: Map<string, FeedTree>,
   subtaskMap: Map<string, Subtask>,
   projectMap: Map<string, Record<string, unknown>>,
   denied: Set<string>,

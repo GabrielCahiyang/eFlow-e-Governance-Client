@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import type { WorkScope } from "../types";
 import { isNetworkError, readableUiError } from "../../../shared/userFacingError";
 const PAGE = 500;
 
@@ -32,29 +33,50 @@ export async function retryTransientWorkRead<T>(
       if (attempt >= delaysMs.length || !isTransientWorkSourceError(reason)) {
         throw reason;
       }
-      const delay = delaysMs[attempt++];
+      const delay = delaysMs[attempt++] + Math.floor(Math.random() * 150);
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 }
 
-/** Stable ID order and explicit coverage failure, rather than silently keeping the REST row ceiling. */
-export async function readWorkTable(table: string) {
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/** Keep the in-memory scope check for legacy and large selections. A selected
+ * cross-office project can contribute tasks outside the workspace's office. */
+export async function readWorkTable(table: string, scope?: WorkScope) {
+  const office = scope?.workspace.kind === "office" ? scope.workspace.office_id : null;
+  const selected = scope?.projectIds;
+  const bounded = selected && selected.length <= 100 && selected.every(id => uuid.test(id));
+  if (table === "projects" && bounded && !selected.length) return [];
+  const columns: string = table === "projects" ? "id,org_id,title,status" : "*";
   const rows: Record<string, unknown>[] = [];
   for (let page = 0; page < 40; page++) {
     let query = supabase
       .from(table)
-      .select("*")
+      .select(columns)
       .order("id", { ascending: true });
-    if (table === "tasks") query = query.is("deleted_at", null);
+    if (table === "projects" && bounded) query = query.in("id", selected);
+    if (table === "tasks") {
+      query = query.is("deleted_at", null);
+      if (office && uuid.test(office)) {
+        if (!selected) query = query.eq("org_id", office);
+        else if (bounded && !selected.length) query = query.eq("org_id", office).is("linked_project_id", null);
+        else if (bounded) query = query.or(
+          `linked_project_id.in.(${selected.join(",")}),and(linked_project_id.is.null,org_id.eq.${office})`,
+        );
+      }
+    }
     const { data, error, status } = await query.range(
       page * PAGE,
       (page + 1) * PAGE - 1,
     );
     if (error) throw Object.assign(new Error(error.message), { code: error.code, status });
-    if (!Array.isArray(data)) throw new Error(`Invalid ${table} response`);
-    rows.push(...data);
-    if (data.length < PAGE) return rows;
+    // The projection is dynamic. Validate the rows before letting the mappers use them.
+    const pageRows: unknown = data;
+    if (!Array.isArray(pageRows) || pageRows.some(row => !row || typeof row !== "object" || Array.isArray(row)))
+      throw new Error(`Invalid ${table} response`);
+    rows.push(...pageRows);
+    if (pageRows.length < PAGE) return rows;
   }
   throw new Error(
     `${table} exceeds 20,000 rows. This summary is unavailable; open its source workspace.`,

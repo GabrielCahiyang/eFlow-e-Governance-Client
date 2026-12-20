@@ -7,6 +7,7 @@
 // history. Reads are scoped by RLS (admin, own actions, or own subtree).
 
 import { supabase } from '../../lib/supabase';
+import { visibleRecheck } from '../shared/visibleRecheck';
 
 export interface AuditEvent {
   id: string;
@@ -129,16 +130,18 @@ export function subscribeToAuditEvents(
   callback: (events: AuditEvent[]) => void,
   filter: AuditFilter = {},
 ): () => void {
-  const load = () => fetchAuditEvents(filter).then(callback);
-  load();
-
-  const channelId = `audit-${Math.random().toString(36).slice(2)}`;
-  const channel = supabase
-    .channel(channelId)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'audit_events' }, () => load())
-    .subscribe();
-
-  return () => { supabase.removeChannel(channel); };
+  let active = true, pending = false;
+  const load = async () => {
+    if (pending) return;
+    pending = true;
+    try {
+      const events = await fetchAuditEvents(filter);
+      if (active) callback(events);
+    } finally { pending = false; }
+  };
+  void load();
+  const stop = visibleRecheck(load);
+  return () => { active = false; stop(); };
 }
 
 // ─── Redaction ───────────────────────────────────────────────────

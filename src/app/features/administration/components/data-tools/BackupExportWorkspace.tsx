@@ -136,7 +136,10 @@ export function BackupExportWorkspace() {
     resetDraft,
   );
 
+  const readingOverview = useRef(false);
   const load = useCallback(async (quiet = false) => {
+    if (readingOverview.current) return;
+    readingOverview.current = true;
     if (quiet) setRefreshing(true);
     else setLoading(true);
     try {
@@ -152,6 +155,7 @@ export function BackupExportWorkspace() {
       );
       setGatewayUnavailable(isBackupGatewayUnavailableError(loadError));
     } finally {
+      readingOverview.current = false;
       setLoading(false);
       setRefreshing(false);
     }
@@ -167,8 +171,8 @@ export function BackupExportWorkspace() {
   useEffect(() => {
     if (!activeJob) return;
     const timer = window.setInterval(() => {
-      void load(true);
-    }, 1_500);
+      if (!document.hidden) void load(true);
+    }, 5_000);
     return () => window.clearInterval(timer);
   }, [activeJob?.id, load]);
 

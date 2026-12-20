@@ -23,7 +23,7 @@ interface SharedChannelEntry {
   triggerRefresh: () => void;
 }
 
-const COALESCE_WINDOW_MS = 1_000;
+const COALESCE_WINDOW_MS = 500;
 const activeEntries = new Map<string, SharedChannelEntry>();
 
 function buildChannel(
@@ -104,16 +104,6 @@ function buildChannel(
         {
           event: "*",
           schema: "public",
-          table: "department_budget_adjustments",
-          filter: `fiscal_budget_id=eq.${budgetId}`,
-        },
-        onChange,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
           table: "budget_commitments",
           filter: `fiscal_budget_id=eq.${budgetId}`,
         },
@@ -122,16 +112,6 @@ function buildChannel(
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "work_budget_allocations" },
-        onChange,
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "work_budget_allocation_lines" },
-        onChange,
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "petty_cash_releases" },
         onChange,
       )
       .on(
@@ -216,9 +196,11 @@ export function subscribeBudgetRealtime(options: BudgetRealtimeSubscriptionOptio
     );
     created.channel = channel;
 
+    let connectedOnce = false;
     channel.subscribe((status) => {
-      if (status !== "SUBSCRIBED") return;
-      if (created.subscribed) created.triggerRefresh();
+      if (status !== "SUBSCRIBED") { created.subscribed = false; return; }
+      if (connectedOnce) created.triggerRefresh();
+      connectedOnce = true;
       created.subscribed = true;
     });
 

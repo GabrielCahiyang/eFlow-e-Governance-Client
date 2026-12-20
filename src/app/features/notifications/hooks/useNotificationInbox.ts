@@ -79,7 +79,7 @@ export function useNotificationInbox(userId: string | undefined, filters: Notifi
     const unsubscribe = subscribeNotificationChanges(userId, refresh);
     const invalidate = subscribeQueryDomain('notifications', event => { if (event.type === 'invalidated') refresh(); });
     const visible = () => { if (isDocumentVisible()) refresh(); };
-    const timer = window.setInterval(visible, 15000);
+    const timer = window.setInterval(visible, 60_000);
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', visible);

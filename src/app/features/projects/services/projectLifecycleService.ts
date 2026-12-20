@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import { registerAuthCacheReset } from "../../../shared/authCacheReset";
 import { notifyProjectListeners } from "./projectQueryService";
 import type { ProjectCompletionReviewStatus, ProjectStatus } from "./types";
 import type { ProjectFinancialCloseoutSummary, UnusedProjectFunding } from "../../project-setup";
@@ -92,6 +93,7 @@ function lifecycleError(error: { code?: string; message: string; details?: strin
 }
 
 const inFlightCompletionReadiness = new Map<string, Promise<ProjectCompletionReadiness>>();
+registerAuthCacheReset(() => inFlightCompletionReadiness.clear());
 
 export function fetchProjectCompletionReadiness(projectId: string): Promise<ProjectCompletionReadiness> {
   const existing = inFlightCompletionReadiness.get(projectId);

@@ -1,7 +1,8 @@
 import { supabase } from '../../../../lib/supabase';
 
-/** Authoritative checks refresh on their inputs; each consumer owns its channel. */
-export function subscribeProjectChecks(projectId: string, onChanged: () => void): () => void {
+import { shareInvalidations } from '../../../shared/shareInvalidations';
+
+export const subscribeProjectChecks = shareInvalidations((projectId, onChanged) => {
   let active = true;
   let queued: ReturnType<typeof setTimeout> | undefined;
   const invalidate = () => {
@@ -20,9 +21,14 @@ export function subscribeProjectChecks(projectId: string, onChanged: () => void)
   // Realtime RLS scopes their events; only the authorized project RPC is reread.
   for (const table of ['project_office_members', 'subtasks', 'petty_cash_requests', 'petty_cash_liquidations', 'work_budget_allocations'])
     channel.on('postgres_changes', { event: '*', schema: 'public', table }, invalidate);
-  channel.subscribe(status => { if (status === 'SUBSCRIBED') invalidate(); });
+  let connected = false;
+  channel.subscribe(status => {
+    if (status !== 'SUBSCRIBED') return;
+    if (connected) invalidate();
+    connected = true;
+  });
   // Recover missed/unpublished changes and temporary socket outages automatically.
-  const fallback = setInterval(invalidate, 15_000);
+  const fallback = setInterval(invalidate, 60_000);
   if (typeof window !== 'undefined') {
     window.addEventListener('focus', invalidate);
     window.addEventListener('online', invalidate);
@@ -41,4 +47,4 @@ export function subscribeProjectChecks(projectId: string, onChanged: () => void)
     }
     void supabase.removeChannel(channel);
   };
-}
+});

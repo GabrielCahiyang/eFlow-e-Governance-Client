@@ -185,12 +185,12 @@ export function subscribeToSubtasks(
   void load();
   const stop=subscribeWorkChanges(()=>void load(),taskId);
   if(typeof window==='undefined')return()=>{active=false;stop();};
-  const visible=()=>{if(document.visibilityState==='visible')void load();};
-  window.addEventListener('focus',load);document.addEventListener('visibilitychange',visible);
-  const timer=window.setInterval(()=>{if(isDocumentVisible())void load();},15000);
+  const visible=()=>{if(isDocumentVisible() && !reading)void load();};
+  window.addEventListener('focus',visible);document.addEventListener('visibilitychange',visible);
+  const timer=window.setInterval(visible,60_000);
   return()=>{
     active=false;stop();window.clearInterval(timer);
-    window.removeEventListener('focus',load);document.removeEventListener('visibilitychange',visible);
+    window.removeEventListener('focus',visible);document.removeEventListener('visibilitychange',visible);
   };
 }
 

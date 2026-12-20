@@ -1,5 +1,6 @@
 import type {Task} from '../../tasks';
 import {supabase} from '../../../../lib/supabase';
+import {registerAuthCacheReset} from '../../../shared/authCacheReset';
 import type {WorkImpact,WorkRequest,WorkTreeSnapshot} from '../types';
 import {rememberWorkCapabilityContext} from '../selectors/capabilities';
 import {workRpcFailure} from './workRequestOutcome';
@@ -9,6 +10,7 @@ import {integerError} from '../../../shared/numericValidation';
 import {loadWithQueryCache,writeCachedQuery} from '../../../shared/queryCache';
 export class WorkTreeUnavailable extends Error {}
 const inFlightTrees=new Map<string,Promise<WorkTreeSnapshot>>();
+registerAuthCacheReset(() => inFlightTrees.clear());
 // Identity is only for rejecting stale client presentation. The RPC remains the
 // authority. Context failures must not change existing reads/receipt contracts.
 async function clientSession(){

@@ -1,4 +1,5 @@
 import { readableUiError } from '../../shared/userFacingError';
+import { visibleRecheck } from '../../shared/visibleRecheck';
 import { formatManilaDate } from '../../shared/calendarDisplay';
 import { EmptyState } from '../ui/EmptyState';
 // ─── TaskActivityTimeline ────────────────────────────────────────
@@ -125,20 +126,13 @@ export function TaskActivityTimeline({ taskId,projectId }: { taskId: string;proj
       if(active&&data)setTaskActivity(data.map((row)=>({id:row.id,taskId:row.task_id,action:row.type||'',details:row.content||'',userId:row.actor_id||undefined,userName:row.actor_name||undefined,timestamp:new Date(row.created_at).getTime(),metadata:row.metadata})));
     });
 
-    const channel = supabase
-      .channel(`history-${taskId}-${Math.random().toString(36).slice(2)}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "task_status_history", filter: `task_id=eq.${taskId}` },
-        () => loadHistory(),
-      )
-      .subscribe();
+    const stopHistory = visibleRecheck(() => void loadHistory());
 
     const unsubProgress = subscribeToProgressUpdates(taskId, (p) => { if (active) {setProgress(p);setProgressError('');} }, message => {if(active){setProgress([]);setProgressError(message);}});
 
     return () => {
       active = false;
-      supabase.removeChannel(channel);
+      stopHistory();
       supabase.removeChannel(taskActivityChannel);
       unsubProgress();
     };

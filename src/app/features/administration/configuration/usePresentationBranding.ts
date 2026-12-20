@@ -100,7 +100,7 @@ export function usePresentationBranding(actor?: string): BrandingSnapshot {
       ? subscribeBrandingChannel(() => void refresh())
       : null;
     const timer = window.setInterval(() => {
-      if (actor) void refresh();
+      if (actor && !document.hidden) void refresh();
     }, 60_000);
 
     return () => {

@@ -66,6 +66,10 @@ function rpc(r: SampleRecords, operation: string, payload: Row): unknown {
   const members = r.profiles.map(p => ({ id: p.id, name: p.full_name, eligible: true, user_id: p.id, can_read: true, office: ids.office, engagement: "Permanent", access_end: null, access_ended_at: null }));
   const cap = { allowed: true, reason_code: null };
   switch (operation) {
+    case "eflow_work_feed": return Array.isArray(payload.p_roots) && payload.p_roots.includes(ids.task) ? [rpc(r, "r7_work_tree", {})] : [];
+    case "eflow_notification_window": return { items: [], unread: 0 };
+    case "eflow_audit_window": return { events: [], total: 0 };
+    case "eflow_analytics_funding": return [{ ...rpc(r, "project_flow_snapshot", {}) as Row, id: ids.project }];
     case "r3_list_workspaces": return [{ id: ids.office, name: r.office.name, kind: "office", office_id: ids.office, owner_id: null, state: "active", timezone: "Asia/Manila" }];
     case "r3_select_workspace": return { workspace: { id: ids.office, name: r.office.name, kind: "office", office_id: ids.office, owner_id: null, state: "active", timezone: "Asia/Manila" }, projects: [{ ...r.project, kind: "office", home_workspace_id: ids.office }] };
     case "organization_approver_ids": return [ids.head];

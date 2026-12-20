@@ -6,6 +6,7 @@ import { normalizeUserRole } from "../app/shared/roles";
 import { supabase } from './supabase';
 import type { Organization, UserProfile, SystemConfig, OrgType } from '../app/types';
 import { registerAuthCacheReset } from '../app/shared/authCacheReset';
+import { readAllRows } from '../app/shared/readAllRows';
 import {
   getQueryCacheGeneration,
   invalidateQueryDomain,
@@ -307,13 +308,11 @@ export async function fetchAllProfiles(options?: { forceRefresh?: boolean }): Pr
     ttlMs: 30_000,
     forceRefresh: options?.forceRefresh,
     fetcher: async () => {
-      const { data, error } = await supabase
+      const data = await readAllRows<Record<string, unknown>>((from, to) => supabase
         .from('profiles')
-        .select('*')
-        .order('full_name');
-
-      if (error) throw error;
-      return (data || []).map(profile => ({ ...profile, role: normalizeDirectoryRole(profile.role) })) as UserProfile[];
+        .select('id,full_name,email,employee_id,org_id,role,skills,workload,burnout_level,is_active,created_at,updated_at,email_notifications_enabled,avatar_path,custom_role_key')
+        .order('full_name').order('id').range(from, to));
+      return data.map(profile => ({ ...profile, role: normalizeDirectoryRole(profile.role) })) as UserProfile[];
     },
   });
 }

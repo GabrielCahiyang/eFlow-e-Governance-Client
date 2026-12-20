@@ -3,6 +3,7 @@
 
 import { supabase } from '../../lib/supabase';
 import { registerAuthCacheReset } from '../shared/authCacheReset';
+import { visibleRecheck } from '../shared/visibleRecheck';
 import {
   invalidateQueryDomain,
   loadWithQueryCache,
@@ -22,7 +23,7 @@ export interface EmployeeNote {
 export type EmployeeNotesMap = Record<string, EmployeeNote>;
 
 const noteListeners = new Set<(notes: EmployeeNotesMap) => void>();
-let sharedNotesChannel: ReturnType<typeof supabase.channel> | null = null;
+let stopNotes: (() => void) | undefined;
 
 export function getCachedEmployeeNotes(): EmployeeNotesMap | undefined {
   return readCachedQuery<EmployeeNotesMap>('employee-notes', 'all').data;
@@ -79,36 +80,20 @@ export const subscribeToEmployeeNotes = (
     if (noteListeners.has(callback)) callback(map);
   });
 
-  if (!sharedNotesChannel) {
-    sharedNotesChannel = supabase
-      .channel('member-notes-changes-shared')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'employee_notes' },
-        () => {
-          invalidateQueryDomain('employee-notes');
-          void refreshEmployeeNotes(true);
-        },
-      )
-      .subscribe();
-  }
+  stopNotes ??= visibleRecheck(() => void refreshEmployeeNotes(false));
 
   return () => {
     noteListeners.delete(callback);
-    if (noteListeners.size === 0 && sharedNotesChannel) {
-      const ch = sharedNotesChannel;
-      sharedNotesChannel = null;
-      void supabase.removeChannel(ch);
+    if (noteListeners.size === 0) {
+      stopNotes?.();
+      stopNotes = undefined;
     }
   };
 };
 
 registerAuthCacheReset(() => {
-  if (sharedNotesChannel) {
-    const ch = sharedNotesChannel;
-    sharedNotesChannel = null;
-    void supabase.removeChannel(ch);
-  }
+  stopNotes?.();
+  stopNotes = undefined;
 });
 
 export const updateEmployeeNotes = async (

@@ -13,7 +13,7 @@ import { useTaskChat } from './useTaskChat';
 
 export function TaskChatSection({ taskId, currentUserId, currentUserName }: { taskId: string; currentUserId?: string; currentUserName?: string }) {
   const { toast } = useToast();
-  const { activeMoreMenuFor, activeReactionMenuFor, activeReactionTab, channelId, draft, handleSend, handleToggleReaction, messages, messagesEndRef, reactionsModalContent, replyingTo, sending, sendError, setSendError, setActiveMoreMenuFor, setActiveReactionMenuFor, setActiveReactionTab, setDraft, setReactionsModalContent, setReplyingTo } = useTaskChat(taskId, currentUserId, currentUserName);
+  const { hasOlder, loadingOlder, loadOlder, historyError, activeMoreMenuFor, activeReactionMenuFor, activeReactionTab, channelId, draft, handleSend, handleToggleReaction, messages, messagesEndRef, reactionsModalContent, replyingTo, sending, sendError, setSendError, setActiveMoreMenuFor, setActiveReactionMenuFor, setActiveReactionTab, setDraft, setReactionsModalContent, setReplyingTo } = useTaskChat(taskId, currentUserId, currentUserName);
   const confirmation = useConfirmation();
 
 if (!channelId) {
@@ -34,6 +34,10 @@ if (!channelId) {
         </label>
       </div>
       <div className="max-h-[220px] min-h-[120px] overflow-y-auto space-y-3 mb-3 bg-[#f0f2f5] rounded-xl p-3 font-normal">
+        {hasOlder && <button type="button" className="block mx-auto text-xs font-medium text-emerald-800 hover:underline" disabled={loadingOlder} onClick={() => void loadOlder()}>
+          {loadingOlder ? "Loading…" : "Load earlier messages"}
+        </button>}
+        {historyError && <p className="text-xs text-red-700" role="alert">{historyError}</p>}
         {messages.map((m, idx) => {
           const mine = m.senderId === currentUserId;
           if (m.deleted) return <div key={m.id} className={mine ? 'flex justify-end' : 'flex'}>

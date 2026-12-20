@@ -16,6 +16,7 @@ import {
   subscribeQueryDomain,
 } from '../shared/queryCache';
 import { isQueryAccessDenied } from '../shared/queryAccess';
+import { shareInvalidations } from '../shared/shareInvalidations';
 
 export type NotificationType =
   | 'assignment'
@@ -130,13 +131,36 @@ export function rowToNotif(row: Record<string, unknown>): Notification {
   );
 }
 
-export function subscribeNotificationChanges(userId: string, onChanged: () => void) {
+export const subscribeNotificationChanges = shareInvalidations((userId, onChanged) => {
   const channel = supabase.channel(`notifs-${userId}-${Math.random().toString(36).slice(2)}`)
     .on('postgres_changes', {
       event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}`,
     }, onChanged)
     .subscribe();
   return () => { void supabase.removeChannel(channel); };
+});
+
+type BellWindow = { list: Notification[]; count: number };
+
+async function readBellWindow(userId: string, limit: number): Promise<BellWindow> {
+  if (typeof supabase.rpc === 'function' && limit > 0 && limit <= 100) {
+    const { data, error, status } = await supabase.rpc('eflow_notification_window', { p_limit: limit });
+    if (!error) {
+      if (!Array.isArray(data?.items) || data.items.length > limit || !Number.isInteger(data.unread)
+        || data.unread < 0 || data.items.some((row: { user_id: string }) => row?.user_id !== userId)) {
+        throw new Error('Invalid notification window.');
+      }
+      return { list: data.items.map(rowToNotif), count: data.unread };
+    }
+    if (error.code !== 'PGRST202') throw Object.assign(new Error(error.message), { code: error.code, status });
+  }
+  const [page, count] = await Promise.all([
+    supabase.from('notifications').select('*').eq('user_id', userId)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit),
+    getUnreadCount(userId),
+  ]);
+  if (page.error) throw Object.assign(new Error(page.error.message), { code: page.error.code, status: page.status });
+  return { list: (page.data ?? []).map(rowToNotif), count };
 }
 
 export function subscribeToNotifications(
@@ -148,31 +172,22 @@ export function subscribeToNotifications(
   let active = true, busy = false, queued = false;
   let unreadCount: number | null = null;
   const scope = buildQueryScopeKey({ userId, filter: String(limit) });
-  const cached = readCachedQuery<Notification[]>('notifications', scope);
+  const cached = readCachedQuery<BellWindow>('notifications', scope);
   if (cached.hit && cached.data) {
-    callback(cached.data);
+    callback(cached.data.list);
   }
   const load = async (forceRefresh = false) => {
     if (!active) return;
     if (busy) { queued = true; return; }
     busy = true;
     try {
-      const [list, count] = await Promise.all([loadWithQueryCache({
+      const { list, count } = await loadWithQueryCache({
         domain: 'notifications',
         scope,
         ttlMs: 30_000,
         forceRefresh,
-        fetcher: async () => {
-          const { data, error, status } = await supabase
-            .from('notifications')
-            .select('*')
-            .eq('user_id', userId)
-            .order('created_at', { ascending: false })
-            .limit(limit);
-          if (error) throw Object.assign(new Error(error.message), { code: error.code, status });
-          return data ? data.map(rowToNotif) : [];
-        },
-      }), getUnreadCount(userId)]);
+        fetcher: () => readBellWindow(userId, limit),
+      });
       if (!active) return;
       unreadCount = count;
       callback(list);
@@ -188,9 +203,14 @@ export function subscribeToNotifications(
   };
   void load(false);
 
+  let burst: ReturnType<typeof setTimeout> | undefined;
   const unsubscribe = subscribeNotificationChanges(userId, () => {
-    invalidateQueryDomain('personal-feed');
-    void load(true);
+    if (burst !== undefined) return;
+    burst = setTimeout(() => {
+      burst = undefined;
+      invalidateQueryDomain('personal-feed');
+      if (isDocumentVisible()) void load(true);
+    }, 250);
   });
 
   // Realtime can be unavailable briefly during reconnects or when a table was
@@ -198,8 +218,8 @@ export function subscribeToNotifications(
   // without waiting for the user to reload the app.
   const refreshTimer = window.setInterval(() => {
     if (isDocumentVisible()) void load(true);
-  }, 15_000);
-  const refresh = () => { void load(true); };
+  }, 60_000);
+  const refresh = () => { if (isDocumentVisible()) void load(true); };
   const visible = () => { if (isDocumentVisible()) refresh(); };
   const stopInvalidation = subscribeQueryDomain('notifications', event => {
     if (event.type === 'invalidated') refresh();
@@ -210,6 +230,7 @@ export function subscribeToNotifications(
 
   return () => {
     active = false;
+    clearTimeout(burst);
     window.clearInterval(refreshTimer);
     unsubscribe();
     stopInvalidation();

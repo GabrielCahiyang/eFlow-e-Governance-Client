@@ -1,5 +1,6 @@
 import { fetchPersonalProject } from "../../workspaces";
-import { buildWorkNodeDisplayMetadata, fetchWorkTree, WorkTreeUnavailable } from "../../nested-work";
+import { buildWorkNodeDisplayMetadata, WorkTreeUnavailable } from "../../nested-work";
+import { readFeedTrees } from "./readFeedTrees";
 import type { WorkSnapshot } from "../types";
 import {
   isTransientWorkSourceError,
@@ -17,6 +18,9 @@ export async function appendPersonalRows(out: WorkSnapshot, userId: string) {
       snapshot: await retryTransientWorkRead(() => fetchPersonalProject(project.id)),
     }),
   );
+  const results = personalResults.flatMap(r => r.status === "fulfilled" ? r.value.snapshot.tasks : []);
+  const summaries = await readFeedTrees(results.map(t => t.id));
+  let offset = 0;
   for (let i = 0; i < personalResults.length; i++) {
     const r = personalResults[i];
     if (r.status === "rejected") {
@@ -38,9 +42,8 @@ export async function appendPersonalRows(out: WorkSnapshot, userId: string) {
       snapshot.members.some(
         (m) => m.user_id === userId && m.eligible && m.state === "active",
       );
-    const personalTrees = await settledMap(snapshot.tasks, (t) =>
-      retryTransientWorkRead(() => fetchWorkTree(t.id)),
-    );
+    const personalTrees = summaries.slice(offset, offset + snapshot.tasks.length);
+    offset += snapshot.tasks.length;
     snapshot.tasks.forEach((storedTask, index) => {
       const tr = personalTrees[index];
       if (
