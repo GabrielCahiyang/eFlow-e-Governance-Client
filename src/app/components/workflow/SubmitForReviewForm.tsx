@@ -1,6 +1,7 @@
 import { readableUiError } from "../../shared/userFacingError";
 import { WorkspaceTooltip } from "../ui/workspace/WorkspaceTooltip";
 import { attachmentError, EVIDENCE_ACCEPT } from '../../shared/fileValidation';
+import { compressImageFiles, needsImageCompression } from '../../shared/imageCompression';
 import { useExplicitDraft } from '../../shared/useExplicitDraft';
 import { useState } from "react";
 import { CircleAlert, Paperclip, Send, X } from "lucide-react";
@@ -28,6 +29,7 @@ export function SubmitForReviewForm({
   const { toast } = useToast();
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [compressingFiles, setCompressingFiles] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const draftGuard = useExplicitDraft('Task evidence submission', !!note.trim() || files.length > 0, submitting, () => { setNote(''); setFiles([]); });
   const readiness = getTaskSubmissionReadiness(task, subtasks);
@@ -152,17 +154,32 @@ export function SubmitForReviewForm({
             type="file" accept={EVIDENCE_ACCEPT}
             multiple
             className="hidden"
-            onChange={event => { const chosen = Array.from(event.target.files || []); const issue = attachmentError(chosen); if (issue) toast(issue, 'error'); else setFiles(chosen); event.target.value = ''; }}
+            onChange={event => {
+              const chosen = Array.from(event.target.files || []);
+              event.target.value = '';
+              if (!chosen.some((file) => needsImageCompression(file, 'evidence'))) {
+                const issue = attachmentError(chosen);
+                if (issue) toast(issue, 'error'); else setFiles(chosen);
+                return;
+              }
+              setCompressingFiles(true);
+              void compressImageFiles(chosen, 'evidence')
+                .then((prepared) => {
+                  const issue = attachmentError(prepared);
+                  if (issue) toast(issue, 'error'); else setFiles(prepared);
+                })
+                .finally(() => setCompressingFiles(false));
+            }}
           />
         </label>
         <button
           type="button"
           onClick={submit}
-          disabled={submitting}
+          disabled={submitting || compressingFiles}
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-[11.5px] font-medium text-white hover:bg-blue-800 disabled:opacity-50"
         >
           <Send size={13} />
-          {submitting ? "Submitting…" : "Submit for review"}
+          {compressingFiles ? "Optimizing…" : submitting ? "Submitting…" : "Submit for review"}
         </button>
       </div>
     </fieldset>

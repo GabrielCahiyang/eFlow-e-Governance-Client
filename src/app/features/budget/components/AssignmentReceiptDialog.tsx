@@ -8,6 +8,11 @@ import { useToast } from "../../../components/ui/Toast";
 import { useAuth } from "../../../contexts/AuthContext";
 import { getPhilippineCalendarDate, historicalDateError } from "../../../shared/calendarDates";
 import { attachmentError } from "../../../shared/fileValidation";
+import {
+  compressImageWithInfo,
+  formatCompressionSummary,
+  needsImageCompression,
+} from "../../../shared/imageCompression";
 import { readableUiError } from "../../../shared/userFacingError";
 import { loadOfficeCash } from "../../office-petty-cash/services/officeCash";
 import { DEFAULT_PER_RECEIPT_LIMIT, getCurrentFiscalYear } from "../constants";
@@ -143,6 +148,8 @@ export function AssignmentReceiptDialog({
   const [quantity, setQuantity] = useState("1");
   const [unit, setUnit] = useState("lot");
   const [file, setFile] = useState<File | undefined>();
+  const [compressingFile, setCompressingFile] = useState(false);
+  const [compressionNote, setCompressionNote] = useState("");
   const canSubmitDirectlyToAccounting = Boolean(
     assignment.subtaskId || assignment.sourceKind === "office_petty_cash",
   );
@@ -342,7 +349,7 @@ export function AssignmentReceiptDialog({
     0,
     Math.round((assignment.unspentAmount - (Number.isFinite(enteredNum) ? enteredNum : 0)) * 100) / 100,
   );
-  const fieldsLocked = busy || receiptRecorded;
+  const fieldsLocked = busy || compressingFile || receiptRecorded;
   const amountLimitInlineError =
     exceedsPerReceiptLimit && !effectiveAllowReceiptOverride
       ? isOfficeCash
@@ -368,10 +375,12 @@ export function AssignmentReceiptDialog({
           <ModalButton
             variant="primary"
             onClick={() => void handleSubmit()}
-            disabled={busy || (!receiptRecorded && Boolean(validationError))}
+            disabled={busy || compressingFile || (!receiptRecorded && Boolean(validationError))}
           >
-            {busy
-              ? "Submitting…"
+            {compressingFile
+              ? "Optimizing image…"
+              : busy
+                ? "Submitting…"
               : receiptRecorded && canSubmitDirectlyToAccounting && submitToAccountingNow
                 ? "Retry submit to Accounting"
                 : canSubmitDirectlyToAccounting && submitToAccountingNow
@@ -595,8 +604,20 @@ export function AssignmentReceiptDialog({
                 disabled={fieldsLocked}
                 accept="image/jpeg,image/png,image/webp,application/pdf"
                 onChange={(e) => {
-                  setFile(e.target.files?.[0]);
+                  const chosen = e.target.files?.[0];
                   setError("");
+                  setCompressionNote("");
+                  if (!chosen || !needsImageCompression(chosen, "receipt")) {
+                    setFile(chosen);
+                    return;
+                  }
+                  setCompressingFile(true);
+                  void compressImageWithInfo(chosen, "receipt")
+                    .then((result) => {
+                      setFile(result.file);
+                      setCompressionNote(formatCompressionSummary(result));
+                    })
+                    .finally(() => setCompressingFile(false));
                 }}
                 className="w-[180px] text-[11.5px]"
               />
@@ -604,7 +625,10 @@ export function AssignmentReceiptDialog({
                 <button
                   type="button"
                   aria-label="Remove selected file"
-                  onClick={() => setFile(undefined)}
+                  onClick={() => {
+                    setFile(undefined);
+                    setCompressionNote("");
+                  }}
                   className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 >
                   <X size={13} aria-hidden="true" />
@@ -612,6 +636,11 @@ export function AssignmentReceiptDialog({
               )}
             </div>
           </div>
+          {compressionNote && (
+            <p role="status" className="mt-1 text-[11px] text-emerald-700">
+              {compressionNote}
+            </p>
+          )}
         </div>
 
         {canSubmitDirectlyToAccounting && (

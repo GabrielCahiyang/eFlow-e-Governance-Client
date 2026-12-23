@@ -7,6 +7,11 @@ import { MoneyInput } from "../../../components/ui/MoneyInput";
 import { assertActionActor } from "../../../shared/actionActor";
 import { exceedsCentavos, toCentavos } from "../../../shared/currency";
 import { attachmentError } from "../../../shared/fileValidation";
+import {
+  compressImageWithInfo,
+  formatCompressionSummary,
+  needsImageCompression,
+} from "../../../shared/imageCompression";
 import { INPUT_LIMITS, textLengthError } from "../../../shared/inputLimits";
 import { isCommandId, withPendingActionLock } from "../../../shared/pendingActionStore";
 import { usePendingAction } from "../../../shared/usePendingAction";
@@ -54,6 +59,8 @@ export function CashRequestForm({
   const [neededBy, setNeededBy] = useState(correction?.neededBy || "");
   const [invalidDateText, setInvalidDateText] = useState(false);
   const [attachment, setAttachment] = useState<File>();
+  const [compressingAttachment, setCompressingAttachment] = useState(false);
+  const [compressionNote, setCompressionNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -108,7 +115,7 @@ export function CashRequestForm({
     !purposeError &&
     !dateIssue;
 
-  const submitDisabled = busy || saved || !recovery.ready || (!recovery.value && (readOnly || !canSubmit));
+  const submitDisabled = busy || compressingAttachment || saved || !recovery.ready || (!recovery.value && (readOnly || !canSubmit));
 
   const submit = async () => {
     if (!currentUserId || saved || !recovery.ready || inFlight.current || (!recovery.value && (readOnly || !canSubmit))) return;
@@ -318,8 +325,28 @@ export function CashRequestForm({
           />
         </div>
         <label className="block rounded-lg border border-dashed border-neutral-200 p-2.5">
-          <span className="flex items-center gap-1 text-[13px] text-neutral-500"><Paperclip size={11} /> Optional quote or supporting file</span>
-          <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setAttachment(event.target.files?.[0])} className="mt-2 block w-full text-[13px] text-neutral-500 file:mr-2 file:rounded-md file:border-0 file:bg-neutral-100 file:px-2 file:py-1.5 file:text-[13px]" />
+          <span className="flex items-center gap-1 text-[13px] text-neutral-500"><Paperclip size={11} /> Optional quote or supporting file (up to 10 MB)</span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            onChange={(event) => {
+              const chosen = event.target.files?.[0];
+              setCompressionNote("");
+              if (!chosen || !needsImageCompression(chosen, "receipt")) {
+                setAttachment(chosen);
+                return;
+              }
+              setCompressingAttachment(true);
+              void compressImageWithInfo(chosen, "receipt")
+                .then((result) => {
+                  setAttachment(result.file);
+                  setCompressionNote(formatCompressionSummary(result));
+                })
+                .finally(() => setCompressingAttachment(false));
+            }}
+            className="mt-2 block w-full text-[13px] text-neutral-500 file:mr-2 file:rounded-md file:border-0 file:bg-neutral-100 file:px-2 file:py-1.5 file:text-[13px]"
+          />
+          {compressionNote && <span role="status" className="mt-1 block text-[11px] text-emerald-700">{compressionNote}</span>}
         </label>
         {correction && <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[13px] text-amber-800">Reviewer note: {correction.leaderDecisionReason || correction.departmentDecisionReason || correction.approvalReason || "Update the request and resubmit it."}</div>}
       </fieldset>

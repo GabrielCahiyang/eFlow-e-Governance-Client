@@ -3,6 +3,10 @@ import { BoundedTextarea, BoundedTextInput } from '../../../components/ui/Bounde
 import { DateInput } from '../../../components/ui/DateInput';
 import { MoneyInput } from '../../../components/ui/MoneyInput';
 import { exceedsCentavos } from '../../../shared/currency';
+import {
+  compressImageWithInfo,
+  formatCompressionSummary,
+} from '../../../shared/imageCompression';
 import { INPUT_LIMITS } from '../../../shared/inputLimits';
 import { uploadOfficeReceipt } from '../services/officeCash';
 import {
@@ -65,6 +69,7 @@ export function OfficeReceiptsForm({
   const idPrefix = useId();
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [invalidDates, setInvalidDates] = useState<Record<string, boolean>>({});
+  const [compressionNotes, setCompressionNotes] = useState<Record<number, string>>({});
   const markTouched = (field: string) => setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   const setDateInvalid = (key: string, invalid: boolean) => {
     setInvalidDates((prev) => {
@@ -413,7 +418,10 @@ export function OfficeReceiptsForm({
                           onUploadingChange(true);
                           onUploadError('');
                           try {
-                            const path = await uploadOfficeReceipt(request.id, file);
+                            const optimized = await compressImageWithInfo(file, 'receipt');
+                            const summary = formatCompressionSummary(optimized);
+                            setCompressionNotes((prev) => ({ ...prev, [index]: summary }));
+                            const path = await uploadOfficeReceipt(request.id, optimized.file);
                             updateReceipt(index, { path });
                           } catch (reason) {
                             onUploadError((reason as Error).message);
@@ -422,6 +430,11 @@ export function OfficeReceiptsForm({
                           }
                         }}
                       />
+                      {compressionNotes[index] && (
+                        <span className="opc-hint" role="status">
+                          {compressionNotes[index]}
+                        </span>
+                      )}
                       {fileErr && (
                         <span className="opc-field-error" role="alert">
                           {fileErr}

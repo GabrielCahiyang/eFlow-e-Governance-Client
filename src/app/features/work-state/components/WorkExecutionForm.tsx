@@ -8,6 +8,7 @@ import { Button } from '@vibe/core';
 import { AlertCircle, CheckCircle2, CirclePause, FileUp, MessageSquareText, Paperclip, Send, X } from 'lucide-react';
 import { useExplicitDraft } from '../../../shared/useExplicitDraft';
 import { attachmentError, EVIDENCE_ACCEPT } from '../../../shared/fileValidation';
+import { compressImageFiles, needsImageCompression } from '../../../shared/imageCompression';
 import type { WorkUpdate } from '../types';
 import { CustomWorkStatusSelect, resolveStatus, useWorkStatuses, type WorkStatusTarget } from '../../work-status';
 import { workStateLabel } from '../selectors';
@@ -31,6 +32,7 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
   const [noteTouched, setNoteTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [compressingFiles, setCompressingFiles] = useState(false);
   const [fileError, setFileError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -68,6 +70,7 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
 
   const submitDisabled =
     busy ||
+    compressingFiles ||
     loading ||
     disabled ||
     Boolean(fileError) ||
@@ -179,25 +182,42 @@ export function WorkExecutionForm({ status, readOnly = false, disabled = false, 
     <div className="work-evidence-upload">
       <label className="work-evidence-picker" data-disabled={fieldsLocked || undefined}>
         <span className="work-evidence-icon"><FileUp size={22} aria-hidden="true" /></span>
-        <span><strong>{submit ? 'Add evidence (optional)' : 'Attach a file (optional)'}</strong><small>Images, PDF, Word or Excel · up to 25 MB per file</small></span>
+        <span><strong>{submit ? 'Add evidence (optional)' : 'Attach a file (optional)'}</strong><small>Images, PDF, Word or Excel · up to 10 MB per file</small></span>
         <input
           className="work-evidence-input"
           aria-label={submit ? 'Evidence files' : 'Update attachment'}
           type="file"
           accept={EVIDENCE_ACCEPT}
           multiple={submit}
-          disabled={fieldsLocked}
+          disabled={fieldsLocked || compressingFiles}
           onChange={event => {
             const chosen = Array.from(event.target.files || []);
-            const issue = attachmentError(chosen, { maxCount: submit ? 10 : 1 });
-            if (issue) {
-              setFileError(issue);
-            } else {
-              setFileError('');
-              setFiles(chosen);
-              if (error) setError('');
-            }
+            const maxCount = submit ? 10 : 1;
             event.target.value = '';
+            if (!chosen.some((file) => needsImageCompression(file, 'evidence'))) {
+              const issue = attachmentError(chosen, { maxCount });
+              if (issue) {
+                setFileError(issue);
+              } else {
+                setFileError('');
+                setFiles(chosen);
+                if (error) setError('');
+              }
+              return;
+            }
+            setCompressingFiles(true);
+            void compressImageFiles(chosen, 'evidence')
+              .then((prepared) => {
+                const issue = attachmentError(prepared, { maxCount });
+                if (issue) {
+                  setFileError(issue);
+                } else {
+                  setFileError('');
+                  setFiles(prepared);
+                  if (error) setError('');
+                }
+              })
+              .finally(() => setCompressingFiles(false));
           }}
         />
       </label>

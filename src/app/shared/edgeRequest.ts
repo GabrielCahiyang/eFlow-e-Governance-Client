@@ -10,17 +10,22 @@ export async function edgeRequest<T>(path: string, init: RequestInit = {}, anony
     ? 'admin-accounts'
     : 'invitations-onboarding';
   const headers = new Headers(init.headers);
-  headers.set('apikey', import.meta.env.VITE_SUPABASE_ANON_KEY);
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+  headers.set('apikey', anonKey);
   headers.set('Content-Type', 'application/json');
   if (!anonymous) {
     const { data, error } = await supabase.auth.getSession();
     if (error || !data.session) throw new Error('Please sign in again.');
     headers.set('Authorization', 'Bearer ' + data.session.access_token);
   }
-  const base = import.meta.env.VITE_SUPABASE_URL.replace(/\/$/, '');
+  const base = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
+  const timeoutSignal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(30000)
+      : undefined;
   const response = await fetch(base + '/functions/v1/' + endpoint + '/' + route, {
     ...init, headers, cache: 'no-store', referrerPolicy: 'no-referrer',
-    signal: init.signal ?? AbortSignal.timeout(30000),
+    signal: init.signal ?? timeoutSignal,
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || !body) {

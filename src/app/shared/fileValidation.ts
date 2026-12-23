@@ -5,7 +5,7 @@ const types: Record<string, string[]> = {
 };
 export const EVIDENCE_ACCEPT = '.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx';
 export const PHOTO_ACCEPT = '.jpg,.jpeg,.png,.webp';
-export function attachmentError(files: File[], { maxMb = 25, maxCount = 10, extensions = Object.keys(types) } = {}) {
+export function attachmentError(files: File[], { maxMb = 10, maxCount = 10, extensions = Object.keys(types) } = {}) {
   const unsupported = extensions.every(ext => ['jpg', 'jpeg', 'png', 'webp'].includes(ext))
     ? 'Choose a JPEG, PNG or WebP image.'
     : 'Choose a supported image, PDF, Word or Excel file.';

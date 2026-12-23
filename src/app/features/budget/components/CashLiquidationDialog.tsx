@@ -27,6 +27,11 @@ import {
   toCentavos,
 } from "../../../shared/currency";
 import { INPUT_LIMITS } from "../../../shared/inputLimits";
+import {
+  compressImageWithInfo,
+  formatCompressionSummary,
+  needsImageCompression,
+} from "../../../shared/imageCompression";
 import type { PettyCashRequest, ReceiptDraft } from "../types";
 import { createReceiptSignedUrl, findSavedLiquidation, submitPettyCashLiquidation, type LiquidationAttempt } from "../services/budgetService";
 import { fetchRequestAssignmentReceipts } from "../services/workCashAssignmentService";
@@ -117,6 +122,8 @@ export function CashLiquidationDialog({
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [invalidDates, setInvalidDates] = useState<Record<string, boolean>>({});
+  const [compressingCount, setCompressingCount] = useState(0);
+  const [compressionNotes, setCompressionNotes] = useState<Record<string, string>>({});
   const noteId = useId();
   const clearanceRun = useRef(0);
   const inFlight = useRef(false);
@@ -398,6 +405,7 @@ export function CashLiquidationDialog({
   const submitDisabled =
     saved ||
     busy ||
+    compressingCount > 0 ||
     !recovery.ready ||
     (!recovery.value &&
       (!editable ||
@@ -963,8 +971,30 @@ export function CashLiquidationDialog({
                                 type="file"
                                 accept="image/jpeg,image/png,image/webp,application/pdf"
                                 onChange={(event) => {
+                                  const chosen = event.target.files?.[0];
                                   markTouched(`${receipt.id}:file`);
-                                  update(receipt.id, { file: event.target.files?.[0] });
+                                  setCompressionNotes((prev) => {
+                                    if (!prev[receipt.id]) return prev;
+                                    const next = { ...prev };
+                                    delete next[receipt.id];
+                                    return next;
+                                  });
+                                  if (!chosen || !needsImageCompression(chosen, "receipt")) {
+                                    update(receipt.id, { file: chosen });
+                                    return;
+                                  }
+                                  setCompressingCount((count) => count + 1);
+                                  void compressImageWithInfo(chosen, "receipt")
+                                    .then((result) => {
+                                      update(receipt.id, { file: result.file });
+                                      const note = formatCompressionSummary(result);
+                                      if (note) {
+                                        setCompressionNotes((prev) => ({ ...prev, [receipt.id]: note }));
+                                      }
+                                    })
+                                    .finally(() => {
+                                      setCompressingCount((count) => Math.max(0, count - 1));
+                                    });
                                 }}
                                 className="h-auto w-[195px] cursor-pointer border-0 bg-transparent p-0 text-[11.5px] shadow-none file:mr-2 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-background file:px-2.5 file:py-1 file:text-[11.5px] file:font-medium file:text-foreground hover:file:bg-muted"
                               />
@@ -976,6 +1006,12 @@ export function CashLiquidationDialog({
                                       aria-label={`Remove file for receipt ${index + 1}`}
                                       onClick={() => {
                                         markTouched(`${receipt.id}:file`);
+                                        setCompressionNotes((prev) => {
+                                          if (!prev[receipt.id]) return prev;
+                                          const next = { ...prev };
+                                          delete next[receipt.id];
+                                          return next;
+                                        });
                                         update(receipt.id, { file: undefined });
                                       }}
                                       className="rounded-md p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
@@ -989,6 +1025,11 @@ export function CashLiquidationDialog({
                           )}
                         </div>
                       </div>
+                      {compressionNotes[receipt.id] && (
+                        <p role="status" className="mt-1 text-[11px] text-emerald-700">
+                          {compressionNotes[receipt.id]}
+                        </p>
+                      )}
                       {fileErr && <p role="alert" className="mt-1 text-[11px] text-destructive">{fileErr}</p>}
                     </div>
                   </div>

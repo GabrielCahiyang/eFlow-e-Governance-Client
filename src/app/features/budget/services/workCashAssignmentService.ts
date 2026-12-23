@@ -1,5 +1,6 @@
 import { supabase } from "../../../../lib/supabase";
 import { assertActionActor } from "../../../shared/actionActor";
+import { compressImageFile } from "../../../shared/imageCompression";
 import type {
   AssignmentReceiptReviewStatus,
   PendingAssignmentReceiptReview,
@@ -297,7 +298,11 @@ export async function recordAssignmentReceipt(input: {
     "image/webp",
     "application/pdf",
   ];
-  if (file.size > 10 * 1024 * 1024 || !allowedTypes.includes(file.type)) {
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error("Attach a JPG, PNG, WebP, or PDF receipt up to 10 MB.");
+  }
+  const preparedFile = await compressImageFile(file, "receipt");
+  if (preparedFile.size > 10 * 1024 * 1024) {
     throw new Error("Attach a JPG, PNG, WebP, or PDF receipt up to 10 MB.");
   }
 
@@ -307,12 +312,12 @@ export async function recordAssignmentReceipt(input: {
   const isOfficeCash = assignment.sourceKind === "office_petty_cash";
   const bucketName = isOfficeCash ? "office-petty-receipts" : "budget-receipts";
   const filePath = isOfficeCash
-    ? `${assignment.sourceRequestId}/assignments/${assignment.id}/${key}-${safeFileName(file.name)}`
-    : `${assignment.sourceOrgId}/${assignment.sourceRequestId}/assignments/${assignment.id}/${key}-${safeFileName(file.name)}`;
+    ? `${assignment.sourceRequestId}/assignments/${assignment.id}/${key}-${safeFileName(preparedFile.name)}`
+    : `${assignment.sourceOrgId}/${assignment.sourceRequestId}/assignments/${assignment.id}/${key}-${safeFileName(preparedFile.name)}`;
 
   const bucket = supabase.storage.from(bucketName);
-  const { error: uploadError } = await bucket.upload(filePath, file, {
-    contentType: file.type || "application/octet-stream",
+  const { error: uploadError } = await bucket.upload(filePath, preparedFile, {
+    contentType: preparedFile.type || "application/octet-stream",
     upsert: false,
   });
   if (uploadError) {
@@ -335,10 +340,10 @@ export async function recordAssignmentReceipt(input: {
       purpose: item.purpose.trim(),
       amount: item.amount,
     })),
-    p_file_name: file.name,
+    p_file_name: preparedFile.name,
     p_file_path: filePath,
-    p_mime_type: file.type || "application/octet-stream",
-    p_file_size: file.size,
+    p_mime_type: preparedFile.type || "application/octet-stream",
+    p_file_size: preparedFile.size,
     p_key: key,
   });
   if (error) {

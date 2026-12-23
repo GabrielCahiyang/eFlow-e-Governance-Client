@@ -1,4 +1,5 @@
 import { supabase } from '../../../../lib/supabase';
+import { compressImageFile } from '../../../shared/imageCompression';
 
 const bucket = 'conversation-images';
 const imageExtensions: Record<string, string> = {
@@ -11,9 +12,11 @@ export function validateChatImage(file: File) {
 }
 
 export async function uploadChatImage(channel: string, actor: string, file: File, avatar = false) {
-  validateChatImage(file);
-  const path = channel + '/' + actor + '/' + (avatar ? 'avatar-' : '') + crypto.randomUUID() + '.' + imageExtensions[file.type];
-  const { error } = await supabase.storage.from(bucket).upload(path, file);
+  if (!imageExtensions[file.type]) throw new Error('Choose a JPG, PNG, GIF, or WebP image.');
+  const prepared = await compressImageFile(file, avatar ? 'avatar' : 'evidence');
+  validateChatImage(prepared);
+  const path = channel + '/' + actor + '/' + (avatar ? 'avatar-' : '') + crypto.randomUUID() + '.' + imageExtensions[prepared.type];
+  const { error } = await supabase.storage.from(bucket).upload(path, prepared, { contentType: prepared.type });
   if (error) throw error;
   return path;
 }

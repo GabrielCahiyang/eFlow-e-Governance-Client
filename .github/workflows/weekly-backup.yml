@@ -1,0 +1,239 @@
+name: Weekly eFlow Backup (Supabase -> Google Drive)
+
+on:
+  schedule:
+    # Runs every Sunday at 3:00 AM Philippine Time (Saturday 19:00 UTC)
+    - cron: '0 19 * * 6'
+  workflow_dispatch:
+    inputs:
+      include_storage:
+        description: 'Sync new/changed Supabase Storage receipt & evidence files'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eflow-weekly-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Verified encrypted DB & Storage backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://ixnfphgjyelhckjwjkdv.supabase.co' }}
+      GDRIVE_ROOT: ${{ vars.BACKUP_GDRIVE_FOLDER || 'eFlow-Backups' }}
+      RETENTION_COUNT: '12'
+    steps:
+      - name: Checkout backup scripts
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify required secrets
+        env:
+          HAS_DB: ${{ secrets.EFLOW_DATABASE_URL != '' }}
+          HAS_PASS: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE != '' }}
+          HAS_RCLONE: ${{ secrets.RCLONE_GDRIVE_CONFIG != '' }}
+          HAS_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+          INCLUDE_STORAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.include_storage || 'true' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_DB" != "true" ]; then echo "::error::Missing GitHub secret EFLOW_DATABASE_URL"; exit 1; fi
+          if [ "$HAS_PASS" != "true" ]; then echo "::error::Missing GitHub secret BACKUP_ENCRYPTION_PASSPHRASE"; exit 1; fi
+          if [ "$HAS_RCLONE" != "true" ]; then echo "::error::Missing GitHub secret RCLONE_GDRIVE_CONFIG"; exit 1; fi
+          if [ "$INCLUDE_STORAGE" = "true" ] && [ "$HAS_SERVICE_KEY" != "true" ]; then
+            echo "::error::Missing GitHub secret SUPABASE_SERVICE_ROLE_KEY (required for Storage receipts sync)"
+            exit 1
+          fi
+
+      - name: Install PostgreSQL 17 client and rclone
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl ca-certificates gnupg lsb-release openssl rclone
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          rclone --version | head -n 1
+
+      - name: Configure isolated backup workspace and rclone
+        env:
+          RCLONE_GDRIVE_CONFIG: ${{ secrets.RCLONE_GDRIVE_CONFIG }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/eflow-backup"
+          mkdir -p "$WORK_DIR/db" "$WORK_DIR/storage" "$WORK_DIR/storage-enc"
+          chmod 700 "$WORK_DIR"
+          printf '%s\n' "$RCLONE_GDRIVE_CONFIG" > "$WORK_DIR/rclone.conf"
+          chmod 600 "$WORK_DIR/rclone.conf"
+          STAMP_PHT="$(TZ='Asia/Manila' date '+%Y-%m-%d_%H%MPHT')"
+          CREATED_PHT="$(TZ='Asia/Manila' date '+%m/%d/%Y %I:%M%p')"
+          CREATED_UTC="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          echo "WORK_DIR=$WORK_DIR" >> "$GITHUB_ENV"
+          echo "STAMP_PHT=$STAMP_PHT" >> "$GITHUB_ENV"
+          echo "CREATED_PHT=$CREATED_PHT" >> "$GITHUB_ENV"
+          echo "CREATED_UTC=$CREATED_UTC" >> "$GITHUB_ENV"
+
+      - name: Dump and verify Supabase Postgres database
+        env:
+          EFLOW_DATABASE_URL: ${{ secrets.EFLOW_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          DUMP_FILE="$WORK_DIR/db/database.dump"
+          /usr/lib/postgresql/17/bin/pg_dump \
+            --dbname="$EFLOW_DATABASE_URL" \
+            --format=custom \
+            --no-owner \
+            --no-privileges \
+            --file="$DUMP_FILE"
+
+          /usr/lib/postgresql/17/bin/pg_restore --list "$DUMP_FILE" > "$WORK_DIR/db/toc.txt"
+          TOC_LINES="$(wc -l < "$WORK_DIR/db/toc.txt" | tr -d ' ')"
+          if [ ! -s "$DUMP_FILE" ] || [ "$TOC_LINES" -lt 20 ]; then
+            echo "::error::pg_dump verification failed (TOC lines: $TOC_LINES)"
+            exit 1
+          fi
+          echo "Verified PostgreSQL custom archive ($TOC_LINES TOC entries)."
+
+      - name: Incrementally sync and encrypt Storage receipt & evidence files
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.include_storage }}
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          PREV_MANIFEST="$WORK_DIR/prev-storage-manifest.json"
+          rclone --config="$WORK_DIR/rclone.conf" copyto \
+            "gdrive:${GDRIVE_ROOT}/storage-mirror/storage-manifest.json" \
+            "$PREV_MANIFEST" 2>/dev/null || true
+
+          BACKUP_STORAGE_MANIFEST_IN="$PREV_MANIFEST" \
+          BACKUP_STORAGE_OUT_DIR="$WORK_DIR/storage" \
+          node scripts/weekly-backup-storage.mjs
+
+          # Encrypt every newly downloaded storage file before uploading to Google Drive.
+          if [ -d "$WORK_DIR/storage/files" ]; then
+            while IFS= read -r -d '' src; do
+              rel="${src#"$WORK_DIR/storage/files/"}"
+              dest="$WORK_DIR/storage-enc/${rel}.enc"
+              mkdir -p "$(dirname "$dest")"
+              openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+                -in "$src" -out "$dest" -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+            done < <(find "$WORK_DIR/storage/files" -type f -print0)
+          fi
+
+      - name: Encrypt database archive and generate checksummed manifest
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          DUMP_FILE="$WORK_DIR/db/database.dump"
+          ENC_FILE="$WORK_DIR/db/database.dump.enc"
+
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$DUMP_FILE" -out "$ENC_FILE" -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+
+          # Prove decryption round-trip succeeds before uploading.
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in "$ENC_FILE" -pass env:BACKUP_ENCRYPTION_PASSPHRASE \
+            | sha256sum | awk '{print $1}' > "$WORK_DIR/db/roundtrip.sha256"
+          PLAIN_SHA="$(sha256sum "$DUMP_FILE" | awk '{print $1}')"
+          ROUNDTRIP_SHA="$(cat "$WORK_DIR/db/roundtrip.sha256")"
+          if [ "$PLAIN_SHA" != "$ROUNDTRIP_SHA" ]; then
+            echo "::error::Encryption round-trip checksum mismatch!"
+            exit 1
+          fi
+
+          export PLAIN_SHA
+          export ENC_SHA="$(sha256sum "$ENC_FILE" | awk '{print $1}')"
+          export PLAIN_BYTES="$(wc -c < "$DUMP_FILE" | tr -d ' ')"
+          export ENC_BYTES="$(wc -c < "$ENC_FILE" | tr -d ' ')"
+          export TOC_LINES="$(wc -l < "$WORK_DIR/db/toc.txt" | tr -d ' ')"
+
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const summaryPath = process.env.WORK_DIR + "/storage/storage-summary.json";
+            const storageSummary = fs.existsSync(summaryPath)
+              ? JSON.parse(fs.readFileSync(summaryPath, "utf8"))
+              : null;
+            const manifest = {
+              version: 1,
+              projectRef: new URL(process.env.SUPABASE_URL).hostname.split(".")[0],
+              snapshotId: "eflow-db-" + process.env.STAMP_PHT,
+              createdAtPht: process.env.CREATED_PHT,
+              createdAtUtc: process.env.CREATED_UTC,
+              encryption: {
+                cipher: "aes-256-cbc",
+                kdf: "pbkdf2",
+                iterations: 200000,
+              },
+              database: {
+                file: "database.dump.enc",
+                plainBytes: Number(process.env.PLAIN_BYTES),
+                encryptedBytes: Number(process.env.ENC_BYTES),
+                plainSha256: process.env.PLAIN_SHA,
+                encryptedSha256: process.env.ENC_SHA,
+                tocEntries: Number(process.env.TOC_LINES),
+              },
+              storage: storageSummary,
+            };
+            fs.writeFileSync(
+              process.env.WORK_DIR + "/db/manifest.json",
+              JSON.stringify(manifest, null, 2) + "\n",
+              "utf8",
+            );
+          '
+
+      - name: Upload encrypted backup to private Google Drive and apply 12-week retention
+        run: |
+          set -euo pipefail
+          SNAPSHOT_DIR="gdrive:${GDRIVE_ROOT}/db-snapshots/eflow-db-${STAMP_PHT}"
+          rclone --config="$WORK_DIR/rclone.conf" copyto \
+            "$WORK_DIR/db/database.dump.enc" "${SNAPSHOT_DIR}/database.dump.enc"
+          rclone --config="$WORK_DIR/rclone.conf" copyto \
+            "$WORK_DIR/db/manifest.json" "${SNAPSHOT_DIR}/manifest.json"
+
+          if [ -d "$WORK_DIR/storage-enc" ] && [ -n "$(find "$WORK_DIR/storage-enc" -type f -print -quit)" ]; then
+            rclone --config="$WORK_DIR/rclone.conf" copy \
+              "$WORK_DIR/storage-enc" "gdrive:${GDRIVE_ROOT}/storage-mirror/files"
+          fi
+          if [ -f "$WORK_DIR/storage/storage-manifest.json" ]; then
+            rclone --config="$WORK_DIR/rclone.conf" copyto \
+              "$WORK_DIR/storage/storage-manifest.json" \
+              "gdrive:${GDRIVE_ROOT}/storage-mirror/storage-manifest.json"
+          fi
+
+          # Retain the newest 12 weekly database snapshots (count-based so paused weeks never delete good history).
+          mapfile -t SNAPSHOTS < <(
+            (rclone --config="$WORK_DIR/rclone.conf" lsf --dirs-only "gdrive:${GDRIVE_ROOT}/db-snapshots" || true) \
+              | grep '^eflow-db-' | sort || true
+          )
+          TOTAL="${#SNAPSHOTS[@]}"
+          if [ "$TOTAL" -gt "$RETENTION_COUNT" ]; then
+            REMOVE_COUNT=$((TOTAL - RETENTION_COUNT))
+            for ((i = 0; i < REMOVE_COUNT; i++)); do
+              OLD="${SNAPSHOTS[$i]%/}"
+              echo "Pruning old snapshot beyond 12-week retention: $OLD"
+              rclone --config="$WORK_DIR/rclone.conf" purge "gdrive:${GDRIVE_ROOT}/db-snapshots/${OLD}"
+            done
+          fi
+          echo "Backup uploaded successfully to ${SNAPSHOT_DIR} (retaining up to ${RETENTION_COUNT} snapshots)."
+
+      - name: Wipe temporary backup files from runner
+        if: always()
+        run: |
+          if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
+            rm -rf "$WORK_DIR"
+          fi

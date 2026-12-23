@@ -1,4 +1,5 @@
 import { attachmentError } from '../shared/fileValidation';
+import { compressImageFile } from '../shared/imageCompression';
 // ─── eFlow Task Discussion Service (Supabase) ────────────────────
 // Two closely-related task collaboration surfaces, kept together because both
 // hang off a task and the UI shows them in one Activity tab:
@@ -274,7 +275,10 @@ export interface ProgressUpdateInput {
 // in the untouched queue.
 export async function submitProgressUpdate(input: ProgressUpdateInput): Promise<void> {
   if (!input.author.id) throw new Error('You must be signed in.');
-  const attachmentIssue = attachmentError(input.attachment ? [input.attachment] : [], { maxCount: 1 });
+  const preparedAttachment = input.attachment
+    ? await compressImageFile(input.attachment, 'evidence')
+    : null;
+  const attachmentIssue = attachmentError(preparedAttachment ? [preparedAttachment] : [], { maxCount: 1 });
   if (attachmentIssue) throw new Error(attachmentIssue);
   if ((input.nextStep?.length || 0) > 300 || (input.note?.length || 0) > 3000) throw new Error('Progress text exceeds its limit.');
   if (
@@ -288,12 +292,12 @@ export async function submitProgressUpdate(input: ProgressUpdateInput): Promise<
 
   let attachmentPath: string | null = null;
   let attachmentName: string | null = null;
-  if (input.attachment) {
-    const safeName = input.attachment.name?.trim() || 'attachment';
+  if (preparedAttachment) {
+    const safeName = preparedAttachment.name?.trim() || 'attachment';
     const path = `${input.taskId}/${input.author.id}/${Date.now()}-${safeName}`;
     const { error: upErr } = await supabase.storage
       .from('task-comment-attachments')
-      .upload(path, input.attachment, { upsert: false });
+      .upload(path, preparedAttachment, { upsert: false, contentType: preparedAttachment.type || undefined });
     if (upErr) throw upErr;
     attachmentPath = path;
     attachmentName = safeName;

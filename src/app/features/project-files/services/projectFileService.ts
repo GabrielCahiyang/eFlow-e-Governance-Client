@@ -1,4 +1,5 @@
 import {supabase} from '../../../../lib/supabase';
+import {compressImageFile} from '../../../shared/imageCompression';
 import {PROJECT_FILE_BUCKET,validateProjectFile} from '../constants';
 import type {ProjectFile,ProjectFileSnapshot,ProjectUploadDraft,ProjectFileEvent} from '../types';
 const failure=(error:{message:string;code?:string})=>new Error(error.code==='PGRST202'
@@ -17,6 +18,9 @@ export async function projectFileCommand(project:string,task:string|undefined,co
 }
 /** The same draft ID is retained on failure; no replacement, copy or compensation delete. */
 export async function uploadProjectFile(project:string,task:string|undefined,draft:ProjectUploadDraft):Promise<ProjectFile>{
+ if(!draft.sha256){
+  draft.file=await compressImageFile(draft.file,'evidence');
+ }
  const invalid=validateProjectFile(draft.file);if(invalid)throw new Error(invalid);
  if(!draft.sha256){
   const bytes=await draft.file.arrayBuffer();

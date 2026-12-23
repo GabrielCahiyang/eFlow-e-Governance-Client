@@ -3,6 +3,7 @@ import { assertActionActor } from '../../../shared/actionActor';
 import { isCommandId, pendingActionKey, readPendingAction, removePendingAction, withPendingActionLock, writePendingAction } from '../../../shared/pendingActionStore';
 import { MutationRejectedError } from '../../../shared/MutationRejectedError';
 import { attachmentError } from '../../../shared/fileValidation';
+import { compressImageFiles } from '../../../shared/imageCompression';
 
 const bucket = 'm7-work-evidence';
 export type ReviewKind = 'progress' | 'completion';
@@ -119,13 +120,14 @@ export async function proposeSubitemWork(input: {
   attempt: ReviewAttempt; supersedes?: string; blocker?: string; nextStep?: string; currentProgress?: number | null;
 }) {
   const { root, node, actor, kind, note, files, attempt, supersedes, blocker, nextStep } = input;
-  const issue = attachmentError(files);
+  const preparedFiles = await compressImageFiles(files, 'evidence');
+  const issue = attachmentError(preparedFiles);
   if (issue) throw new Error(issue);
   if (!note.trim() || note.trim().length > 3000 || (nextStep?.trim().length ?? 0) > 300) throw new Error('Check the proposal note and next step.');
   const progress = kind === 'progress' && !node ? Math.min(99, Math.max(0, Math.round(input.currentProgress ?? 0))) : undefined;
   attempt.sent = true;
   try {
-    return await runProposal(root, node ?? null, actor, { id: attempt.id, kind, note: note.trim(), files, uploaded: [], supersedes, blocker, nextStep, progress });
+    return await runProposal(root, node ?? null, actor, { id: attempt.id, kind, note: note.trim(), files: preparedFiles, uploaded: [], supersedes, blocker, nextStep, progress });
   } catch (error) {
     if (error instanceof MutationRejectedError) attempt.sent = false;
     throw error;

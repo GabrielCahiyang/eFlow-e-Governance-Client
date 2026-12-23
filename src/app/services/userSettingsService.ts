@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { compressImageFile } from '../shared/imageCompression';
 import type { ThemePreference, UserPreferences } from '../types';
 
 const AVATAR_BUCKET = 'profile-avatars';
@@ -91,12 +92,16 @@ export async function updateEmailPreference(
 }
 
 export async function uploadProfileAvatar(userId: string, file: File): Promise<string> {
-  validateAvatarFile(file);
-  const extension = avatarTypes.get(file.type)!;
+  if (!avatarTypes.has(file.type)) {
+    throw new Error('Choose a JPEG, PNG, or WebP image.');
+  }
+  const prepared = await compressImageFile(file, 'avatar');
+  validateAvatarFile(prepared);
+  const extension = avatarTypes.get(prepared.type)!;
   const objectPath = `${userId}/avatar.${extension}`;
   const { error } = await supabase.storage
     .from(AVATAR_BUCKET)
-    .upload(objectPath, file, { upsert: true, cacheControl: '3600', contentType: file.type });
+    .upload(objectPath, prepared, { upsert: true, cacheControl: '3600', contentType: prepared.type });
 
   if (error) throw error;
   return objectPath;

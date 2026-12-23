@@ -5,6 +5,7 @@ import { BoundedTextarea } from "../../../../components/ui/BoundedInput";
 import { FieldValidationTooltip } from "../../../../components/ui/FieldValidationTooltip";
 import { WorkspaceTooltip } from "../../../../components/ui/workspace/WorkspaceTooltip";
 import { attachmentError, EVIDENCE_ACCEPT } from "../../../../shared/fileValidation";
+import { compressImageFiles, needsImageCompression } from "../../../../shared/imageCompression";
 import { INPUT_LIMITS, textLengthError } from "../../../../shared/inputLimits";
 import type { Task } from "../../../../services/taskService";
 import { RichTextEditor } from "../../../../components/ui/RichTextEditor";
@@ -49,6 +50,7 @@ export function SubmitForReviewModal({
   const [noteFocused, setNoteFocused] = useState(false);
   const [noteHovered, setNoteHovered] = useState(false);
   const [fileError, setFileError] = useState("");
+  const [compressingFiles, setCompressingFiles] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -67,7 +69,7 @@ export function SubmitForReviewModal({
   const noteError = noteEmpty ? "Enter a completion note summarizing what was finished." : "";
   const visibleNoteError = noteTouched ? noteError : "";
 
-  const submitDisabled = submitting || !subtasksReady || noteEmpty || Boolean(fileError);
+  const submitDisabled = submitting || compressingFiles || !subtasksReady || noteEmpty || Boolean(fileError);
 
   return (
     <TaskBoardDialog
@@ -175,16 +177,17 @@ export function SubmitForReviewModal({
                 Attachments (optional)
               </div>
               <div className="text-[11px] text-neutral-500 mt-0.5">
-                Images, PDF, Word or Excel files · up to 25 MB each.
+                Images, PDF, Word or Excel files · up to 10 MB each.
               </div>
             </div>
             <button
               type="button"
+              disabled={compressingFiles}
               onClick={() => fileRef.current?.click()}
-              className="inline-flex items-center gap-1 h-8 px-3 rounded-full border border-neutral-200 bg-white text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 transition"
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-full border border-neutral-200 bg-white text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 transition disabled:opacity-50"
             >
               <Upload size={11} />
-              Add files
+              {compressingFiles ? "Optimizing…" : "Add files"}
             </button>
             <input
               ref={fileRef}
@@ -194,14 +197,29 @@ export function SubmitForReviewModal({
               className="hidden"
               onChange={(e) => {
                 const chosen = Array.from(e.target.files || []);
-                const issue = attachmentError(chosen);
-                if (issue) {
-                  setFileError(issue);
-                } else {
-                  setFileError("");
-                  onAttachmentsChange(chosen);
-                }
                 e.target.value = "";
+                if (!chosen.some((file) => needsImageCompression(file, "evidence"))) {
+                  const issue = attachmentError(chosen);
+                  if (issue) {
+                    setFileError(issue);
+                  } else {
+                    setFileError("");
+                    onAttachmentsChange(chosen);
+                  }
+                  return;
+                }
+                setCompressingFiles(true);
+                void compressImageFiles(chosen, "evidence")
+                  .then((prepared) => {
+                    const issue = attachmentError(prepared);
+                    if (issue) {
+                      setFileError(issue);
+                    } else {
+                      setFileError("");
+                      onAttachmentsChange(prepared);
+                    }
+                  })
+                  .finally(() => setCompressingFiles(false));
               }}
             />
           </div>

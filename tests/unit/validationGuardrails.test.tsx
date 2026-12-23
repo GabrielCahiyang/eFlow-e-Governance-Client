@@ -98,8 +98,8 @@ describe('attachment and recorded meeting guards',()=>{
   expect(attachmentError([new File(['x'],'proof.pdf',{type:'application/pdf'})])).toBe('');
   expect(attachmentError([new File(['x'],'proof.pdf',{type:'application/x-msdownload'})])).toContain('supported');
   expect(attachmentError([new File(['x'],'program.exe')])).toContain('supported');
-  const large=new File(['x'],'photo.png',{type:'image/png'});Object.defineProperty(large,'size',{value:26*1024*1024});
-  expect(attachmentError([large])).toContain('25 MB');expect(attachmentError([large],{maxMb:2})).toContain('2 MB');
+  const large=new File(['x'],'photo.png',{type:'image/png'});Object.defineProperty(large,'size',{value:11*1024*1024});
+  expect(attachmentError([large])).toContain('10 MB');expect(attachmentError([large],{maxMb:2})).toContain('2 MB');
   expect(attachmentError(Array.from({length:11},()=>new File(['x'],'proof.pdf')))).toContain('10');
  });
  it('blocks empty and future governance records even when the save handler is invoked',()=>{

@@ -1,4 +1,5 @@
 import { supabase } from "../../../../lib/supabase";
+import { compressImageFile } from "../../../shared/imageCompression";
 import {integerError} from '../../../shared/numericValidation';
 import {attachmentError} from '../../../shared/fileValidation';
 import {MutationRejectedError} from '../../../shared/MutationRejectedError';
@@ -46,17 +47,18 @@ export async function uploadSubtaskWorkFile(
   segment: string,
   file: File,
 ): Promise<SubtaskSubmissionAttachment> {
-  const safeName = (file.name?.trim() || "evidence").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const prepared = await compressImageFile(file, "evidence");
+  const safeName = (prepared.name?.trim() || "evidence").replace(/[^a-zA-Z0-9._-]/g, "_");
   const path = `subtasks/${subtaskId}/${segment}/${Date.now()}-${safeName}`;
   const { error } = await supabase.storage
     .from("task-attachments")
-    .upload(path, file, { upsert: false, contentType: file.type || undefined });
+    .upload(path, prepared, { upsert: false, contentType: prepared.type || undefined });
   if (error) throw new Error(error.message);
   return {
-    fileName: file.name || safeName,
+    fileName: prepared.name || safeName,
     filePath: path,
-    fileSize: file.size || 0,
-    mimeType: file.type || "",
+    fileSize: prepared.size || 0,
+    mimeType: prepared.type || "",
   };
 }
 

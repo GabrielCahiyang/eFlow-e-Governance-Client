@@ -1,6 +1,7 @@
 import { supabase } from '../../../../lib/supabase';
 import { assertActionActor } from '../../../shared/actionActor';
 import { attachmentError } from '../../../shared/fileValidation';
+import { compressImageFiles } from '../../../shared/imageCompression';
 import { MutationRejectedError } from '../../../shared/MutationRejectedError';
 import { isCommandId, pendingActionKey, readPendingAction, removePendingAction, withPendingActionLock, writePendingAction } from '../../../shared/pendingActionStore';
 import type { TaskSubmissionAttachment, TaskSubmissionInput } from '../taskTypes';
@@ -123,14 +124,15 @@ async function runSubmission(task: string, actor: string, submission?: TaskSubmi
     }
     if (!attempt && !submission) throw new Error('There is no saved evidence submission to check.');
     if (!attempt && submission) {
-      const issue = attachmentError(submission.attachments || []);
+      const preparedFiles = await compressImageFiles(submission.attachments || [], 'evidence');
+      const issue = attachmentError(preparedFiles);
       if (issue) throw new Error(issue);
       if (submission.note.length > 5000) throw new Error('Completion note must be 5,000 characters or fewer.');
       if (!submission.note.trim()) throw new Error('Submission note is required.');
       const current = await checkTaskExecution(task, actor, ['todo', 'in_progress', 'changes_requested']);
       await assertTaskSubtasksReady(task);
       await assertLeadershipReviewReady(task);
-      attempt = { id: crypto.randomUUID(), note: submission.note.trim(), files: submission.attachments || [],
+      attempt = { id: crypto.randomUUID(), note: submission.note.trim(), files: preparedFiles,
         office: typeof current.org_id === 'string' ? current.org_id : null,
         project: typeof current.linked_project_id === 'string' ? current.linked_project_id : null,
       };

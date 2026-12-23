@@ -9,6 +9,7 @@ import {liquidationInputError} from '../validation/financialValidation';
 import { assertActionActor } from '../../../shared/actionActor';
 import { registerAuthCacheReset } from '../../../shared/authCacheReset';
 import { toCentavos } from '../../../shared/currency';
+import { compressImageFile } from '../../../shared/imageCompression';
 import { isCommandId } from '../../../shared/pendingActionStore';
 
 const throwIf = (error: { message: string; code?: string } | null) => { if (error) throw Object.assign(new Error(error.message), { code: error.code }); };
@@ -480,8 +481,9 @@ export function runDepartmentBudgetMaintenance() {
 function safeFileName(name: string) { return (name.trim() || "receipt").replace(/[^a-zA-Z0-9._-]/g, "_"); }
 
 export async function uploadCashRequestAttachment(input: { orgId: string; requestId: string; file: File; actor: string; commandId: string; readOnly?: boolean }) {
-  const { actor, file, orgId, requestId, commandId } = input;
+  const { actor, orgId, requestId, commandId } = input;
   if (!isCommandId(commandId)) throw new Error('The saved attachment could not be verified.');
+  const file = await compressImageFile(input.file, 'receipt');
   const filePath = `${orgId}/${requestId}/requests/${commandId}-${safeFileName(file.name)}`;
   async function receipt() {
     await assertActionActor(actor);
@@ -550,17 +552,18 @@ export async function submitPettyCashLiquidation(input: LiquidationAttempt) {
         continue;
       }
       if (!receipt.file) throw new Error("Attach a file for every receipt row.");
+      const preparedReceiptFile = await compressImageFile(receipt.file, "receipt");
       // A stable command-scoped path makes a network retry idempotent at the
       // storage layer as well as in PostgreSQL, avoiding orphaned duplicates.
-      const filePath = `${input.orgId}/${input.requestId}/${idempotencyKey}-${index}-${safeFileName(receipt.file.name)}`;
+      const filePath = `${input.orgId}/${input.requestId}/${idempotencyKey}-${index}-${safeFileName(preparedReceiptFile.name)}`;
       await assertActionActor(input.actor);
       const bucket = supabase.storage.from('budget-receipts');
-      const { error } = await bucket.upload(filePath, receipt.file, { upsert: false });
+      const { error } = await bucket.upload(filePath, preparedReceiptFile, { upsert: false });
       if (error) {
         const stored = await bucket.info(filePath);
-        if (stored.error || stored.data?.size !== receipt.file.size) throwIf(error);
+        if (stored.error || stored.data?.size !== preparedReceiptFile.size) throwIf(error);
       }
-      uploaded.push({ fileName: receipt.file.name, filePath, mimeType: receipt.file.type || "application/octet-stream", fileSize: receipt.file.size });
+      uploaded.push({ fileName: preparedReceiptFile.name, filePath, mimeType: preparedReceiptFile.type || "application/octet-stream", fileSize: preparedReceiptFile.size });
     }
     const payload = input.receipts.map((receipt, index) => ({
       vendor: receipt.vendor, receiptNumber: receipt.receiptNumber, receiptDate: receipt.receiptDate,
