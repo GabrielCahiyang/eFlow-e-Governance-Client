@@ -1,8 +1,9 @@
 import { orderedStatusLabels, useWorkStatuses } from '../../work-status';
 import { useMemo, useRef, useState } from 'react';
-import { Button, Heading } from '@vibe/core';
-import { ChevronDown, Plus, Search, ShieldCheck } from 'lucide-react';
+import { Heading } from '@vibe/core';
+import { Building2, ChevronDown, Plus, ShieldCheck, Tag } from 'lucide-react';
 import { Button as MenuButton } from '../../../components/ui/button';
+import { WorkspaceFilterBar } from '../../../components/ui/filters';
 import { useAuth } from '../../../contexts/AuthContext';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { ActionMenu } from '../../../components/ui/workspace';
@@ -77,16 +78,87 @@ export function ProjectIndex({ projects, tasks, organizations, profiles, onOpen,
     );
   }).sort((a, b) => sort === 'name' ? a.title.localeCompare(b.title) : sort === 'target'
     ? (a.targetDate || '9999').localeCompare(b.targetDate || '9999') : b.updatedAt - a.updatedAt), [projects, organizations, query, status, sort, office]);
-  const reset = () => { setQuery(''); setStatus('current'); setOffice(''); };
+  const reset = () => { setQuery(''); setStatus('current'); setOffice(''); setSort('updated'); };
+  const officeOptions = useMemo(
+    () =>
+      organizations
+        .filter((item) => projects.some((project) => project.orgId === item.id))
+        .map((item) => ({ value: item.id, label: item.name })),
+    [organizations, projects],
+  );
+  const statusOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All statuses' },
+      ...orderedStatusLabels(definitions, {
+        planning: 'Planning',
+        pending: 'Pending approval',
+        waiting_for_activation: 'Waiting for activation',
+        active: 'Active',
+        pending_completion: 'Pending completion',
+        on_hold: 'On hold',
+        completed: 'Completed',
+        archived: 'Archived',
+      }).map(({ id, label }) => ({ value: id, label })),
+    ],
+    [definitions],
+  );
   return <section className="eflow-project-index" aria-label="All projects">
     <header><div><Heading type="h1">All projects</Heading><p>Your projects, teams and progress in one place.</p></div>{onCreate && <ProjectCreationMenu onCreate={onCreate}/>}</header>
-    <div className="eflow-project-index__filters">
-      <label>Search projects<span className="eflow-project-index__search"><Search size={17} aria-hidden="true"/><input type="search" maxLength={120} placeholder="Search by project or office" value={query} onChange={event => setQuery(event.target.value)}/></span></label>
-      <label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="current">Current projects</option><option value="all">All statuses</option>{orderedStatusLabels(definitions,{planning:'Planning',pending:'Pending approval',waiting_for_activation:'Waiting for activation',active:'Active',pending_completion:'Pending completion',on_hold:'On hold',completed:'Completed',archived:'Archived'}).map(({id,label})=><option key={id} value={id}>{label}</option>)}</select></label>
-      <label>Sort projects<select value={sort} onChange={event => setSort(event.target.value)}><option value="updated">Recently updated</option><option value="name">Project name</option><option value="target">Target date</option></select></label>
-      <label>Lead office<select value={office} onChange={event=>setOffice(event.target.value)}><option value="">All offices</option>{organizations.filter(item=>projects.some(project=>project.orgId===item.id)).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <div className="mb-3">
+      <WorkspaceFilterBar
+        ariaLabel="Project filters"
+        mobileTitle="Filter projects"
+        search={{
+          value: query,
+          onChange: setQuery,
+          placeholder: 'Search by project or office…',
+          ariaLabel: 'Search projects',
+          maxLength: 120,
+        }}
+        facets={[
+          {
+            id: 'status',
+            kind: 'select',
+            label: 'Status',
+            icon: <Tag size={14} aria-hidden="true" />,
+            value: status,
+            defaultValue: 'current',
+            allLabel: 'Current projects',
+            options: statusOptions,
+            onChange: setStatus,
+          },
+          {
+            id: 'office',
+            kind: 'select',
+            label: 'Lead office',
+            icon: <Building2 size={14} aria-hidden="true" />,
+            value: office,
+            allLabel: 'All offices',
+            options: officeOptions,
+            hidden: officeOptions.length <= 1 && !office,
+            onChange: setOffice,
+          },
+        ]}
+        sort={{
+          label: 'Sort projects',
+          ariaLabel: 'Sort projects',
+          value: sort,
+          defaultValue: 'updated',
+          options: [
+            { value: 'updated', label: 'Recently updated' },
+            { value: 'name', label: 'Project name' },
+            { value: 'target', label: 'Target date' },
+          ],
+          onChange: setSort,
+        }}
+        resultCount={visible.length}
+        totalCount={projects.length}
+        resultLabel="projects"
+        resultText={`${visible.length} of ${projects.length} projects`}
+        onReset={reset}
+        resetLabel="Clear filters"
+      />
     </div>
-    <div className="eflow-project-index__results"><p role="status">{visible.length} of {projects.length} projects</p>{(query || office || status !== 'current') && <Button kind="tertiary" size="small" onClick={reset}>Clear filters</Button>}</div>
     {pendingHeadProjects.length > 0 && (
       <div
         role="status"
@@ -108,6 +180,6 @@ export function ProjectIndex({ projects, tasks, organizations, profiles, onOpen,
       </div>
     )}
     {visible.length ? <ProjectsPortfolioTable projects={visible} tasks={tasks} organizations={organizations} profiles={profiles} onOpen={onOpen} onOpenProposal={onOpenProposal}/>
-      : <EmptyState illustration={projects.length ? 'search' : 'projects'} size="page" title={projects.length ? 'No projects match these filters' : 'No projects yet'} description={projects.length ? 'Try another name or status.' : onCreate ? 'Create your first project, then add your team and tasks.' : 'Projects shared with you will appear here.'}/>}
+      : <EmptyState illustration={projects.length ? 'search' : 'projects'} size="page" title={projects.length ? 'No projects match these filters' : 'No projects yet'} description={projects.length ? 'Try another name or status.' : onCreate ? 'Create your first project, then add your team and tasks.' : 'Projects shared with you will appear here.'} action={projects.length ? <MenuButton type="button" variant="outline" size="sm" onClick={reset}>Clear filters</MenuButton> : undefined}/>}
   </section>;
 }

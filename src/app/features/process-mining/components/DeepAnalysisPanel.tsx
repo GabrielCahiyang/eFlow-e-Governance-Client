@@ -12,8 +12,12 @@ import {
   Search,
   ShieldCheck,
   Workflow,
+  X,
 } from "lucide-react";
-import { DateInput } from "../../../components/ui/DateInput";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../components/ui/filters";
 import { Button } from "../../../components/ui/button";
 import {
   Dialog,
@@ -183,95 +187,79 @@ export function DeepAnalysisPanel({
       ? "projects"
       : detailTab;
 
+  const pmFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "projectId",
+        kind: "select",
+        label: "Project",
+        value: filters.projectId,
+        defaultValue: "",
+        allLabel: "All Office projects",
+        options: sortedProjects.map((project) => ({
+          value: project.id,
+          label: project.title,
+        })),
+        onChange: (value) => updateFilters({ projectId: value }),
+      },
+      {
+        id: "dateRange",
+        kind: "date-range",
+        label: "Date range",
+        from: filters.fromDate,
+        to: filters.toDate,
+        fromLabel: "From",
+        toLabel: "To",
+        presetMode: "past",
+        maxDate: today,
+        onChange: ({ from, to }) =>
+          updateFilters({ fromDate: from, toDate: to }),
+      },
+      {
+        id: "activeOnly",
+        kind: "toggle",
+        label: "Active projects only",
+        description: "Exclude completed & archived projects from the scope",
+        checked: !filters.includeCompleted,
+        pinned: true,
+        disabled: Boolean(filters.projectId),
+        onChange: (activeOnly) =>
+          updateFilters({ includeCompleted: !activeOnly }),
+      },
+    ],
+    [filters, sortedProjects, today, updateFilters],
+  );
+
   return (
     <div className="pm-workspace" aria-label="Deep Process Analysis" aria-busy={isBusy}>
-      <section className="pm-toolbar" aria-label="Process mining filters">
-        <div className="pm-filters">
-          <label className="pm-field">
-            <span>Project</span>
-            <select
-              aria-label="Analysis project scope"
-              value={filters.projectId}
-              onChange={(event) => updateFilters({ projectId: event.target.value })}
-            >
-              <option value="">All Office projects</option>
-              {sortedProjects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.title}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="pm-field">
-            <span>From</span>
-            <DateInput
-              aria-label="Process mining from date"
-              max={filters.toDate || today}
-              value={filters.fromDate}
-              onChange={(event) => updateFilters({ fromDate: event.target.value })}
-              className="h-9 rounded-lg border border-border bg-card px-2.5 text-[13px] text-foreground"
-            />
-          </label>
-
-          <label className="pm-field">
-            <span>To</span>
-            <DateInput
-              aria-label="Process mining to date"
-              min={filters.fromDate || undefined}
-              max={today}
-              value={filters.toDate}
-              onChange={(event) => updateFilters({ toDate: event.target.value })}
-              className="h-9 rounded-lg border border-border bg-card px-2.5 text-[13px] text-foreground"
-            />
-          </label>
-
-          <label className="pm-checkbox">
-            <input
-              type="checkbox"
-              checked={filters.includeCompleted}
-              disabled={Boolean(filters.projectId)}
-              onChange={(event) =>
-                updateFilters({ includeCompleted: event.target.checked })
-              }
-            />
-            <span>Include completed &amp; archived</span>
-          </label>
-        </div>
-
-        <div className="pm-actions">
-          {formattedStamp && !isCachedSnapshot && !isBusy && (
-            <span className="text-[12px] text-muted-foreground">
-              Last saved: {formattedStamp}
-              {savedByName ? ` · ${savedByName}` : ""}
-            </span>
-          )}
-          {(filters.projectId ||
-            !filters.includeCompleted ||
-            filters.fromDate ||
-            filters.toDate) && (
+      <WorkspaceFilterBar
+        ariaLabel="Process mining filters"
+        facets={pmFacets}
+        onReset={clearFilters}
+        resetLabel="Reset"
+        mobileTitle="Process analysis scope"
+        mobileApplyLabel="Apply & analyze"
+        trailingSlot={
+          <div className="flex flex-wrap items-center gap-2">
+            {formattedStamp && !isCachedSnapshot && !isBusy && (
+              <span className="text-[12px] text-muted-foreground">
+                Last saved: {formattedStamp}
+                {savedByName ? ` · ${savedByName}` : ""}
+              </span>
+            )}
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              onClick={clearFilters}
-              disabled={isBusy}
+              onClick={refresh}
+              disabled={isBusy || invalidDateRange}
             >
-              Reset
+              <RefreshCw size={14} className={isBusy ? "pm-spin mr-1.5" : "mr-1.5"} />
+              {isBusy ? "Analyzing…" : "Refresh"}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={refresh}
-            disabled={isBusy || invalidDateRange}
-          >
-            <RefreshCw size={14} className={isBusy ? "pm-spin mr-1.5" : "mr-1.5"} />
-            {isBusy ? "Analyzing…" : "Refresh"}
-          </Button>
-        </div>
-      </section>
+          </div>
+        }
+      />
 
       {isCachedSnapshot && !loading && (
         <div role="status" className="pm-stale-banner">
@@ -1099,20 +1087,46 @@ function EventTraceTable({
             aria-hidden="true"
           />
           <input
-            type="search"
+            type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter by project, task, person, or action…"
             maxLength={120}
             aria-label="Filter activity timeline"
-            className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-3 text-[12.5px] text-foreground"
+            className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-[12.5px] text-foreground"
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear activity search"
+              onClick={() => setQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          )}
         </label>
         <span className="text-[12px] text-muted-foreground">
           Showing {filtered.length} of {events.length} actions
         </span>
       </div>
 
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border bg-card py-10 text-center">
+          <p className="text-[13px] font-medium text-foreground">
+            No workflow actions match “{query.trim()}”.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setQuery("")}
+            className="mt-3"
+          >
+            Clear search
+          </Button>
+        </div>
+      ) : (
       <div className="pm-table-wrap">
         <table className="pm-table">
           <thead>
@@ -1162,6 +1176,7 @@ function EventTraceTable({
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }
@@ -1264,18 +1279,28 @@ function StageActionsModal({
                 aria-hidden="true"
               />
               <input
-                type="search"
+                type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search person, project, task, or note…"
                 maxLength={120}
                 aria-label="Search stage actions"
-                className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-3 text-[12.5px] text-foreground"
+                className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-[12.5px] text-foreground"
               />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear stage action search"
+                  onClick={() => setQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
             </label>
 
             {(returnedCount > 0 || alertCount > 0) && (
-              <div className="flex items-center gap-1.5 text-[12px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                 <button
                   type="button"
                   onClick={() => setFilterKind("all")}
@@ -1320,11 +1345,27 @@ function StageActionsModal({
 
         <div className="max-h-[56vh] overflow-y-auto px-6 py-2">
           {visibleEvents.length === 0 ? (
-            <p className="py-10 text-center text-[13px] text-muted-foreground">
-              {stageEvents.length === 0
-                ? "No individual action details were included in this snapshot for this stage."
-                : "No actions match your search."}
-            </p>
+            <div className="py-10 text-center">
+              <p className="text-[13px] text-muted-foreground">
+                {stageEvents.length === 0
+                  ? "No individual action details were included in this snapshot for this stage."
+                  : "No actions match your search."}
+              </p>
+              {stageEvents.length > 0 && (query || filterKind !== "all") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setQuery("");
+                    setFilterKind("all");
+                  }}
+                  className="mt-3"
+                >
+                  Clear filters
+                </Button>
+              )}
+            </div>
           ) : (
             <ul className="divide-y divide-border/60" aria-label="Stage action details">
               {visibleEvents.map((ev) => (

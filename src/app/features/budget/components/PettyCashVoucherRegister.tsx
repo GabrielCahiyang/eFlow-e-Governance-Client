@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import { formatManilaDate } from "../../../shared/calendarDisplay";
 import { Button } from "@vibe/core";
-import { Download, Printer, ReceiptText, Search } from "lucide-react";
+import { Download, Printer, ReceiptText } from "lucide-react";
 import { EmptyState } from "../../../components/ui/EmptyState";
-import { Input } from "../../../components/ui/input";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../components/ui/filters";
 import { useToast } from "../../../components/ui/Toast";
 import type { DepartmentBudgetBundle } from "../types";
 import { buildPettyCashVoucherRows, PCV_HEADINGS } from "../selectors/pettyCashVoucherReport";
@@ -67,6 +70,21 @@ export function PettyCashVoucherRegister({ data }: { data: DepartmentBudgetBundl
       : "Task Cash Voucher Register · includes unverified packages"
   } · FY ${data.summary?.fiscalYear}`;
 
+  const voucherFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "includeUnverified",
+        kind: "toggle",
+        label: "Include unverified",
+        description: "Show authorized vouchers before Accounting settles receipts",
+        checked: !verifiedOnly,
+        pinned: true,
+        onChange: (includeUnverified) => setVerifiedOnly(!includeUnverified),
+      },
+    ],
+    [verifiedOnly],
+  );
+
   return (
     <section
       className="overflow-hidden rounded-[10px] border border-border bg-card"
@@ -106,29 +124,26 @@ export function PettyCashVoucherRegister({ data }: { data: DepartmentBudgetBundl
         </div>
       </header>
 
-      <div className="eflow-budget-register-filters border-t-0">
-        <div className="eflow-budget-register-search relative">
-          <Search
-            size={15}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            aria-label="Find voucher"
-            maxLength={120}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Find PCV, request, purpose or recipient"
-            className="pl-9"
-          />
-        </div>
-        <label className="flex min-h-10 items-center gap-2 text-xs text-foreground">
-          <input
-            type="checkbox"
-            checked={verifiedOnly}
-            onChange={(event) => setVerifiedOnly(event.target.checked)}
-          />{" "}
-          Verified expenses only
-        </label>
+      <div className="border-b border-border px-4 py-3">
+        <WorkspaceFilterBar
+          compact
+          disableMobileSheet
+          ariaLabel="Filter task cash vouchers"
+          search={{
+            value: query,
+            onChange: setQuery,
+            placeholder: "Find PCV, request, purpose or recipient…",
+            ariaLabel: "Find voucher",
+          }}
+          facets={voucherFacets}
+          resultCount={filteredRequests.length}
+          resultLabel="vouchers"
+          onReset={() => {
+            setQuery("");
+            setVerifiedOnly(true);
+          }}
+          resetLabel="Clear filters"
+        />
       </div>
 
       {filteredRequests.length ? (
@@ -308,6 +323,20 @@ export function PettyCashVoucherRegister({ data }: { data: DepartmentBudgetBundl
               verifiedOnly
                 ? "No settled expenses in this selection."
                 : "No authorized vouchers in this selection."
+            }
+            action={
+              query || !verifiedOnly ? (
+                <Button
+                  kind="secondary"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setVerifiedOnly(true);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : undefined
             }
           />
         </div>

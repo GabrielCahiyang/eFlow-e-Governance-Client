@@ -203,13 +203,13 @@ export function BudgetReleasesPanel({
             <label className="relative flex min-w-[220px] flex-1 items-center">
               <Search size={15} aria-hidden="true" className="pointer-events-none absolute left-3 text-muted-foreground" />
               <input
-                type="search"
+                type="text"
                 aria-label="Search releases"
                 maxLength={120}
                 placeholder="Search request code, voucher, task, or recipient…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className="w-full rounded-lg border border-border bg-card pl-9 pr-8 text-sm"
+                className="h-9 w-full rounded-lg border border-border bg-card pl-9 pr-8 text-sm"
               />
               {query && (
                 <button type="button" aria-label="Clear release search" onClick={() => setQuery("")} className="absolute right-2 inline-flex min-h-7 items-center text-muted-foreground hover:text-foreground">
@@ -336,6 +336,20 @@ export function BudgetReleasesPanel({
             illustration={query || statusFilter !== "all" ? "search" : "tasks"}
             title={query || statusFilter !== "all" ? "No matching releases" : "No scheduled releases"}
             description={query || statusFilter !== "all" ? "Adjust your search or tranche status filter." : "Approved requests appear here when scheduled for release."}
+            action={
+              query || statusFilter !== "all" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setStatusFilter("all");
+                  }}
+                  className="inline-flex min-h-9 items-center rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  Clear filters
+                </button>
+              ) : undefined
+            }
           />
         )}
         <BudgetPagination

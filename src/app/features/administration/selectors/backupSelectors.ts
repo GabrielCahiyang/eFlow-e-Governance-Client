@@ -1,4 +1,5 @@
 import type { BackupJob } from "../services/backupService";
+import { toManilaCalendarDate } from "../../../components/ui/filters/filterDateUtils";
 import { formatManilaDateTime } from "../../../shared/calendarDisplay";
 
 export interface BackupJobFilters {
@@ -168,7 +169,13 @@ export function filterBackupJobs(
 ): BackupJob[] {
   const needle = filters.search.trim().toLowerCase();
   return jobs.filter((job) => {
-    if (filters.status !== "all" && job.status !== filters.status) return false;
+    if (filters.status !== "all") {
+      if (filters.status === "running") {
+        if (job.status !== "running" && job.status !== "queued") return false;
+      } else if (job.status !== filters.status) {
+        return false;
+      }
+    }
     if (filters.mode !== "all" && job.mode !== filters.mode) return false;
     if (
       filters.exportFormat !== "all" &&
@@ -176,7 +183,7 @@ export function filterBackupJobs(
     ) {
       return false;
     }
-    const createdDay = job.created_at.slice(0, 10);
+    const createdDay = toManilaCalendarDate(job.created_at);
     if (filters.dateFrom && createdDay < filters.dateFrom) return false;
     if (filters.dateTo && createdDay > filters.dateTo) return false;
     if (needle) {

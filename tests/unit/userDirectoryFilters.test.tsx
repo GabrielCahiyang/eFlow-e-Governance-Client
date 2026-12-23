@@ -41,12 +41,15 @@ describe("user account directory filters", () => {
 
   it("updates filters and exposes a compact reset action", () => {
     render(<Harness />);
-    expect(screen.queryByRole('combobox', { name: 'Filter users by organization' })).toBeNull();
-    expect(screen.queryByRole('option', { name: 'Office · A–Z' })).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter users by status" }), { target: { value: "active" } });
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.queryByRole("menuitem", { name: /Office|Organization/i })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Status" }));
+    fireEvent.click(screen.getByRole("option", { name: "Active" }));
+    expect(screen.getByRole("button", { name: /^Status:.*Active/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect((screen.getByRole("combobox", { name: "Filter users by status" }) as HTMLSelectElement).value).toBe("all");
+    expect(screen.queryByRole("button", { name: /^Status:.*Active/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   });
 });

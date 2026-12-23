@@ -10,6 +10,7 @@ import {
   Shield,
   SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import { EmptyState } from "../../../components/ui/EmptyState";
@@ -558,8 +559,18 @@ export function RoleDefaultsTab() {
                       placeholder="Search permissions…"
                       maxLength={120}
                       aria-label="Search permissions"
-                      className="h-9 w-full rounded-lg border border-neutral-200 pl-8 pr-3 text-[13px] placeholder:text-neutral-400 focus:outline-none"
+                      className="h-9 w-full rounded-lg border border-neutral-200 pl-8 pr-8 text-[13px] placeholder:text-neutral-400 focus:outline-none"
                     />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        aria-label="Clear permission search"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-neutral-400 hover:text-neutral-700"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -627,6 +638,19 @@ export function RoleDefaultsTab() {
                     size="compact"
                     title="No matching permissions"
                     description="Clear the search filter or switch to All."
+                    action={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setCategoryFilter("all");
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    }
                   />
                 </div>
               ) : (

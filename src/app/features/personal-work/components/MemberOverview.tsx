@@ -329,7 +329,7 @@ function MemberHome({
               <button
                 type="button"
                 key={id}
-                aria-pressed={focus === id}
+                aria-pressed={focus === id && !statusFilter}
                 onClick={() => {
                   setFocus(id as typeof focus);
                   setStatusFilter("");

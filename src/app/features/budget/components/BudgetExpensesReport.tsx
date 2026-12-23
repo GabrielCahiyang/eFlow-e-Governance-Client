@@ -9,18 +9,20 @@ import {
 import "../../../components/ui/workspace/analyticalWorkspace.css";
 import { useMemo, useState } from "react";
 import {
+  Calendar as CalendarIcon,
   Download,
+  FolderKanban,
   Printer,
   ReceiptText,
-  Search,
   Undo2,
+  UserRound,
   WalletCards,
 } from "lucide-react";
+import { WorkspaceFilterBar } from "../../../components/ui/filters";
 import type { DepartmentBudgetBundle } from "../types";
 import { buildBudgetExpenseReportRows } from "../selectors/budgetSelectors";
 import { formatFundingRequestCode } from "../selectors/cashWorkflowRules";
 import { createReceiptSignedUrl } from "../services/budgetService";
-import { Input } from "../../../components/ui/input";
 import { useToast } from "../../../components/ui/Toast";
 import { readableUiError } from "../../../shared/userFacingError";
 import { BudgetCard, BudgetEmpty, peso } from "./budgetUi";
@@ -195,57 +197,109 @@ export function BudgetExpensesReport({
         />
       </div>
       <section className="overflow-hidden rounded-[10px] border border-border bg-card">
-        <header className="eflow-budget-register-filters">
-          <div className="eflow-budget-register-search relative">
-            <Search
-              size={13}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              aria-label="Search verified expenses"
-              maxLength={120}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search proposal, work, member, or category…"
-              className="h-9 pl-9 pr-3 text-[12px]"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div>
+            <h2 className="text-[14px] font-semibold text-foreground">Verified expense register</h2>
+            <p className="text-[12px] text-muted-foreground">Permission-scoped settled and liquidated cash disbursements.</p>
           </div>
-          <Filter
-            value={proposal}
-            onChange={setProposal}
-            label="All proposals"
-            options={proposals}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-[12px] transition-colors hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <Download size={12} /> CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPdf(filtered, columns, meta)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <Printer size={12} /> Print / PDF
+            </button>
+          </div>
+        </div>
+        <div className="border-b border-border p-3">
+          <WorkspaceFilterBar
+            ariaLabel="Expense report filters"
+            mobileTitle="Expense filters"
+            search={{
+              value: search,
+              onChange: setSearch,
+              placeholder: "Search proposal, work, member, or category…",
+              ariaLabel: "Search verified expenses",
+              maxLength: 120,
+            }}
+            facets={[
+              {
+                id: "proposal",
+                kind: "select",
+                label: "Proposal",
+                icon: <FolderKanban size={14} aria-hidden="true" />,
+                value: proposal,
+                defaultValue: "all",
+                allLabel: "All proposals",
+                options: proposals.map((item) => ({ value: item, label: item })),
+                hidden: proposals.length === 0,
+                onChange: setProposal,
+              },
+              {
+                id: "member",
+                kind: "select",
+                label: "Member",
+                icon: <UserRound size={14} aria-hidden="true" />,
+                value: employee,
+                defaultValue: "all",
+                allLabel: "All members",
+                options: employees.map((item) => ({ value: item, label: item })),
+                hidden: employees.length === 0,
+                onChange: setEmployee,
+              },
+              {
+                id: "month",
+                kind: "select",
+                label: "Month",
+                icon: <CalendarIcon size={14} aria-hidden="true" />,
+                value: month,
+                defaultValue: "all",
+                allLabel: "All months",
+                options: months.map((item) => ({ value: item, label: formatMonth(item) })),
+                hidden: months.length === 0,
+                onChange: setMonth,
+              },
+            ]}
+            resultCount={filtered.length}
+            totalCount={rows.length}
+            resultLabel="expenses"
+            onReset={() => {
+              setSearch("");
+              setProposal("all");
+              setEmployee("all");
+              setMonth("all");
+            }}
+            resetLabel="Clear filters"
           />
-          <Filter
-            value={employee}
-            onChange={setEmployee}
-            label="All members"
-            options={employees}
-          />
-          <Filter
-            value={month}
-            onChange={setMonth}
-            label="All months"
-            options={months}
-            format={formatMonth}
-          />
-          <button
-            onClick={exportCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-[12px] transition-colors hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <Download size={12} /> CSV
-          </button>
-          <button
-            onClick={() => exportPdf(filtered, columns, meta)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <Printer size={12} /> Print / PDF
-          </button>
-        </header>
+        </div>
         {!filtered.length ? (
           <BudgetEmpty illustration="search"
             title="No expenses match these filters"
             description="Clear one or more filters to restore the permission-scoped expense register."
+            action={
+              (search || proposal !== "all" || employee !== "all" || month !== "all") ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setProposal("all");
+                    setEmployee("all");
+                    setMonth("all");
+                  }}
+                  className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-3 text-[12.5px] font-semibold text-foreground hover:bg-accent"
+                >
+                  Clear filters
+                </button>
+              ) : undefined
+            }
           />
         ) : (
           <BudgetTableRegion label="Expense register">
@@ -455,36 +509,6 @@ export function BudgetExpensesReportSkeleton({
         </div>
       </section>
     </div>
-  );
-}
-
-function Filter({
-  value,
-  onChange,
-  label,
-  options,
-  format = (item: string) => item,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  label: string;
-  options: string[];
-  format?: (value: string) => string;
-}) {
-  return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className="h-9 max-w-[180px] rounded-md border border-input bg-input-background px-3 text-[12px] outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-    >
-      <option value="all">{label}</option>
-      {options.map((option) => (
-        <option key={option} value={option}>
-          {format(option)}
-        </option>
-      ))}
-    </select>
   );
 }
 

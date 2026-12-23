@@ -9,6 +9,7 @@ import {
   Search,
   Shield,
   UserRoundCog,
+  X,
 } from "lucide-react";
 import { useProfiles } from "../../../hooks/useSupabaseData";
 import { useAuth } from "../../../contexts/AuthContext";
@@ -278,7 +279,7 @@ export function UserAccessTab({
     (profile) =>
       `${profile.full_name} ${profile.email} ${profile.role} ${resolveAccountRoleDisplay(profile.role, profile.custom_role_key, roleCatalog).label}`
         .toLowerCase()
-        .includes(search.toLowerCase()),
+        .includes(search.trim().toLowerCase()),
   );
 
   const chooseUser = (userId: string) => {
@@ -443,8 +444,18 @@ export function UserAccessTab({
               aria-label="Search account access"
               maxLength={120}
               placeholder="Search name, email, or role…"
-              className="h-9 w-full rounded-xl border border-neutral-200 bg-neutral-50 pl-9 pr-3 text-[12px] outline-none focus:border-neutral-400"
+              className="h-9 w-full rounded-xl border border-neutral-200 bg-neutral-50 pl-9 pr-8 text-[12px] outline-none focus:border-neutral-400"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear account search"
+                onClick={() => setSearch("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-neutral-400 hover:text-neutral-700"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
         <div className="max-h-[590px] overflow-y-auto p-2">

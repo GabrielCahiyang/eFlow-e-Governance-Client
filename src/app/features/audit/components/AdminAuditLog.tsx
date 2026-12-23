@@ -1,15 +1,14 @@
 import { useMemo, useRef, useState } from "react";
-import { Activity, Eye, List, RefreshCw, RotateCcw } from "lucide-react";
+import { Activity, Eye, List, RefreshCw } from "lucide-react";
 import {useAuth} from '../../../contexts/AuthContext';
 import { useProfiles, useOrgs } from "../../../hooks/useSupabaseData";
 import { getRoleLabel } from "../../../shared/roles";
 import { PERMISSION_LABELS, useRoleCatalog } from "../../permissions";
-import { DateInput } from "../../../components/ui/DateInput";
 import { DataTable, type Column, type DataTableViewState } from "../../../components/ui/DataTable";
 import { PaginationBar } from "../../../components/ui/PaginationBar";
 import { Button } from "../../../components/ui/button";
 import { FeedbackState } from "../../../components/ui/FeedbackState";
-import { SearchInput, WSelect } from "../../../components/workflow/primitives";
+import { WorkspaceFilterBar, type WorkspaceFilterFacet } from "../../../components/ui/filters";
 import type { AuditEvent } from "../../../services/auditService";
 import { useAdministrativeAuditWindow } from "../hooks/useAdministrativeAuditWindow";
 import { WorkspaceHeader } from "../../../components/ui/workspace";
@@ -24,7 +23,11 @@ import {
 import { EMPTY_AUDIT_FILTERS, filterAuditEvents } from "../auditFilters";
 import { AuditEventDetailPage } from "./AuditEventDetailPage";
 import {useAuditDetailNavigation} from '../hooks/useAuditDetailNavigation';
-import { formatManilaDateTime, formatManilaInstant } from "../../../shared/calendarDisplay";
+import {
+  formatManilaDateTime,
+  formatManilaInstant,
+} from "../../../shared/calendarDisplay";
+import { getPhilippineCalendarDate } from "../../../shared/calendarDates";
 
 function formatAuditTimestamp(timestamp: number): string {
   return formatManilaDateTime(timestamp, "Not recorded");
@@ -260,14 +263,103 @@ function AdministrativeAuditView() {
     const start = (currentPage - 1) * pageSize;
     return sortedFiltered.slice(start, start + pageSize);
   }, [sortedFiltered, currentPage, pageSize]);
-  const hasFilters = Boolean(
-    filters.query ||
-      filters.entityType !== "all" ||
-      filters.action !== "all" ||
-      filters.actor !== "all" ||
-      filters.office !== "all" ||
-      filters.from ||
-      filters.to,
+  const todayPht = getPhilippineCalendarDate();
+  const actorOptions = useMemo(
+    () =>
+      [
+        ...new Map(
+          events.map((event) => [
+            event.actorId || event.actorName,
+            event.actorName,
+          ]),
+        ).entries(),
+      ]
+        .map(([value, label]) => ({ value, label }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    [events],
+  );
+  const officeOptions = useMemo(
+    () =>
+      [
+        ...new Set(
+          events
+            .map((event) => event.orgId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ]
+        .map((value) => ({
+          value,
+          label: orgs.find((org) => org.id === value)?.name || value,
+        }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    [events, orgs],
+  );
+  const auditFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "entityType",
+        kind: "select",
+        label: "Record type",
+        value: filters.entityType,
+        defaultValue: "all",
+        allLabel: "All record types",
+        options: distinct("entityType").map((value) => ({
+          value,
+          label: humanizeEntityType(value),
+        })),
+        onChange: (value) => set("entityType", value),
+      },
+      {
+        id: "action",
+        kind: "select",
+        label: "Action",
+        value: filters.action,
+        defaultValue: "all",
+        allLabel: "All actions",
+        options: distinct("action").map((value) => ({
+          value,
+          label: humanizeAuditAction(value),
+        })),
+        onChange: (value) => set("action", value),
+      },
+      {
+        id: "actor",
+        kind: "select",
+        label: "Changed by",
+        value: filters.actor,
+        defaultValue: "all",
+        allLabel: "All actors",
+        options: actorOptions,
+        onChange: (value) => set("actor", value),
+      },
+      {
+        id: "office",
+        kind: "select",
+        label: "Office",
+        value: filters.office,
+        defaultValue: "all",
+        allLabel: "All permitted Offices",
+        options: officeOptions,
+        hidden: officeOptions.length <= 1 && filters.office === "all",
+        onChange: (value) => set("office", value),
+      },
+      {
+        id: "dateRange",
+        kind: "date-range",
+        label: "Date range",
+        from: filters.from,
+        to: filters.to,
+        fromLabel: "From",
+        toLabel: "Through",
+        presetMode: "past",
+        maxDate: todayPht,
+        onChange: ({ from, to }) => {
+          setFilters((current) => ({ ...current, from, to }));
+          setPage(1);
+        },
+      },
+    ],
+    [filters, events, actorOptions, officeOptions, todayPht],
   );
   return (
     <div className="min-w-0">
@@ -325,105 +417,24 @@ function AdministrativeAuditView() {
           {error}
         </FeedbackState>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
-        <SearchInput
-          value={filters.query}
-          onChange={(value) => set("query", value)}
-          placeholder="Search person, action or record…"
-        />
-        <WSelect
-          ariaLabel="Type of record"
-          value={filters.entityType}
-          onChange={(value) => set("entityType", value)}
-          options={[
-            { value: "all", label: "All record types" },
-            ...distinct("entityType").map((value) => ({
-              value,
-              label: humanizeEntityType(value),
-            })),
-          ]}
-          className="w-full !min-w-0"
-        />
-        <WSelect
-          ariaLabel="Audit action"
-          value={filters.action}
-          onChange={(value) => set("action", value)}
-          options={[
-            { value: "all", label: "All actions" },
-            ...distinct("action").map((value) => ({
-              value,
-              label: humanizeAuditAction(value),
-            })),
-          ]}
-          className="w-full !min-w-0"
-        />
-        <WSelect
-          ariaLabel="Changed by"
-          value={filters.actor}
-          onChange={(value) => set("actor", value)}
-          options={[
-            { value: "all", label: "All actors" },
-            ...[
-              ...new Map(
-                events.map((event) => [
-                  event.actorId || event.actorName,
-                  event.actorName,
-                ]),
-              ).entries(),
-            ].map(([value, label]) => ({ value, label })),
-          ]}
-          className="w-full !min-w-0"
-        />
-        <WSelect
-          ariaLabel="Audit Office"
-          value={filters.office}
-          onChange={(value) => set("office", value)}
-          options={[
-            { value: "all", label: "All permitted Offices" },
-            ...[
-              ...new Set(
-                events
-                  .map((event) => event.orgId)
-                  .filter((id): id is string => Boolean(id)),
-              ),
-            ].map((value) => ({
-              value,
-              label: orgs.find((org) => org.id === value)?.name || value,
-            })),
-          ]}
-          className="w-full !min-w-0"
-        />
-        <label className="text-xs text-[var(--eflow-text-muted)]">
-          From
-          <DateInput
-            className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] px-3 text-xs"
-            value={filters.from}
-            onChange={(event) => set("from", event.target.value)}
-          />
-        </label>
-        <label className="text-xs text-[var(--eflow-text-muted)]">
-          Through
-          <DateInput
-            className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] px-3 text-xs"
-            value={filters.to}
-            onChange={(event) => set("to", event.target.value)}
-          />
-        </label>
-        <div className="flex items-end">
-          <Button
-            variant="outline"
-            disabled={!hasFilters}
-            onClick={() => {
-              setFilters(EMPTY_AUDIT_FILTERS);
-              setPage(1);
-            }}
-            className="h-9 whitespace-nowrap"
-          >
-            <RotateCcw size={13} aria-hidden="true" />
-            Clear audit filters
-          </Button>
-        </div>
-      </div>
+      <WorkspaceFilterBar
+        ariaLabel="Account audit filters"
+        search={{
+          value: filters.query,
+          onChange: (value) => set("query", value),
+          placeholder: "Search person, action or record…",
+          ariaLabel: "Search audit events",
+        }}
+        facets={auditFacets}
+        resultCount={filtered.length}
+        totalCount={events.length}
+        resultLabel="events"
+        onReset={() => {
+          setFilters(EMPTY_AUDIT_FILTERS);
+          setPage(1);
+        }}
+        resetLabel="Clear audit filters"
+      />
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--eflow-text-muted)]">
         <p role="status" className="eflow-tabular">
           {error

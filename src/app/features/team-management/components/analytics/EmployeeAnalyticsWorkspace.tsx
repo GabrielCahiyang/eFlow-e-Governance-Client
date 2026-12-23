@@ -682,13 +682,13 @@ function EmployeeAnalyticsViewSkeleton({ selectedView }: { selectedView: LegacyO
         ))}
       </div>
       {selectedView !== "overview" && (
-        <div className="ea-filters" aria-hidden="true">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="space-y-1">
-              <div className="h-3 w-16 rounded bg-neutral-200/70" />
-              <div className="h-9 w-full rounded-lg bg-neutral-100" />
-            </div>
-          ))}
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-[10px] border border-[var(--eflow-border)] bg-[var(--eflow-surface)] p-2"
+          aria-hidden="true"
+        >
+          <div className="h-[34px] w-56 max-w-full rounded-lg bg-neutral-100" />
+          <div className="h-[34px] w-24 rounded-lg bg-neutral-100" />
+          <div className="h-[34px] w-20 rounded-lg bg-neutral-100" />
         </div>
       )}
       <div className="ea-grid" aria-hidden="true">

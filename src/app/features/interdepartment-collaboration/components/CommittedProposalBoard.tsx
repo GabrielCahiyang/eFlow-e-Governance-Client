@@ -1,7 +1,10 @@
 import { TaskDetailDrawer } from "../../task-inspector";
 import * as React from "react";
-import { TextField } from "@vibe/core";
 import { Workflow } from "lucide-react";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../components/ui/filters";
 import { useAuth } from "../../../contexts/AuthContext";
 import type { UserProfile } from "../../../types";
 import {
@@ -55,6 +58,30 @@ export function CommittedProposalBoard({
       getTaskTeamMemberIds(selectedTask).includes(currentUserId),
   );
   const overdueCount = countOverdueDeliveryTasks(delivery.tasks);
+  const hasFilters = Boolean(query.trim() || projectId !== "all");
+  const clearFilters = () => {
+    setQuery("");
+    setProjectId("all");
+  };
+  const boardFacets: WorkspaceFilterFacet[] = React.useMemo(
+    () => [
+      {
+        id: "project",
+        kind: "select",
+        label: "Project",
+        value: projectId,
+        defaultValue: "all",
+        allLabel: "All proposal projects",
+        options: delivery.projects.map((project) => ({
+          value: project.id,
+          label: project.title,
+        })),
+        hidden: delivery.projects.length <= 1 && projectId === "all",
+        onChange: setProjectId,
+      },
+    ],
+    [delivery.projects, projectId],
+  );
 
   return (
     <div className="space-y-4">
@@ -102,7 +129,7 @@ export function CommittedProposalBoard({
       </div>
 
       <section className="eflow-section-card">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+        <header className="space-y-3">
           <div>
             <h2>Delivery Kanban board</h2>
             <p className="m-0 mt-1 text-xs text-secondary">
@@ -110,30 +137,23 @@ export function CommittedProposalBoard({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-64">
-              <TextField
-                value={query}
-                onChange={setQuery}
-                placeholder="Search delivery tasks…"
-                maxLength={120}
-                inputAriaLabel="Search proposal tasks"
-              />
-            </div>
-            <select
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-              className="eflow-control"
-              aria-label="Filter by project"
-            >
-              <option value="all">All proposal projects</option>
-              {delivery.projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.title}
-                </option>
-              ))}
-            </select>
-          </div>
+          <WorkspaceFilterBar
+            compact
+            disableMobileSheet
+            ariaLabel="Filter proposal delivery tasks"
+            search={{
+              value: query,
+              onChange: setQuery,
+              placeholder: "Search delivery tasks…",
+              ariaLabel: "Search proposal tasks",
+            }}
+            facets={boardFacets}
+            resultCount={visibleTasks.length}
+            totalCount={delivery.tasks.length}
+            resultLabel="tasks"
+            onReset={clearFilters}
+            resetLabel="Clear filters"
+          />
         </header>
 
         <div className="p-4">
@@ -158,6 +178,15 @@ export function CommittedProposalBoard({
               <p className="mt-1 text-xs text-secondary">
                 Clear the search query or select another project filter.
               </p>
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-3 inline-flex min-h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
           )}
         </div>

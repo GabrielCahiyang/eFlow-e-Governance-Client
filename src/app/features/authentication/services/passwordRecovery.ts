@@ -1,3 +1,5 @@
+import { useAccountEdge } from '../../../shared/accountBackend';
+import { edgeRequest } from '../../../shared/edgeRequest';
 import { supabase } from '../../../../lib/supabase';
 import { normalizeControlPanelBase, resolveControlPanelBase } from '../../../shared/controlPanelClient';
 import { readableUiError } from '../../../shared/userFacingError';
@@ -111,6 +113,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
   }
   const trimmed = email.trim();
 
+  if (useAccountEdge) return edgeRequest<void>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: trimmed }) }, true);
   const base = await resolvePublicGatewayBase();
   if (base) {
     try {

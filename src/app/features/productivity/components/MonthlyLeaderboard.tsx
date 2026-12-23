@@ -67,13 +67,14 @@ export function MonthlyLeaderboard({ employees, tasks, facts, currentUserId, all
           </div>
           <div className="flex flex-wrap gap-2">
             <label className="relative flex items-center gap-2 rounded-[6px] border border-border bg-card px-3 py-1.5 text-[12px] text-foreground">
-              <CalendarDays size={13} className="text-muted-foreground" />
-              <select value={periodKey} onChange={(event) => { setPeriodKey(event.target.value); setDepartment("all"); }} className="appearance-none bg-transparent pr-4 outline-none">
+              <CalendarDays size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <select aria-label="Select leaderboard month" value={periodKey} onChange={(event) => { setPeriodKey(event.target.value); setDepartment("all"); }} className="appearance-none bg-transparent pr-5 outline-none cursor-pointer">
                 {periods.map((period) => <option key={period.key} value={period.key}>{period.label}{period.key === current.key ? " · Live" : ""}</option>)}
               </select>
+              <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-muted-foreground" aria-hidden="true" />
             </label>
             {allowDepartmentFilter && departmentOptions.length > 1 && (
-              <select value={department} onChange={(event) => setDepartment(event.target.value)} className="rounded-[6px] border border-border bg-card px-3 py-1.5 text-[12px] text-foreground outline-none">
+              <select aria-label="Filter leaderboard by office" value={department} onChange={(event) => setDepartment(event.target.value)} className="rounded-[6px] border border-border bg-card px-3 py-1.5 text-[12px] text-foreground outline-none">
                 <option value="all">All offices</option>
                 {departmentOptions.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>

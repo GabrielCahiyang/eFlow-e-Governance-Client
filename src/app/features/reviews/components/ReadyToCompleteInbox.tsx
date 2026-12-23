@@ -105,16 +105,29 @@ export function ReadyToCompleteInbox({
         <div className="px-3.5 py-3 border-b border-border bg-muted/40">
           <VibeSearch
             size="small"
+            className="eflow-review-search"
             value={query}
             onChange={(value) => setQuery(value)}
+            onClear={() => setQuery("")}
+            showClearIcon
+            clearIconLabel="Clear search"
             placeholder="Search approved tasks…"
             inputAriaLabel="Search tasks ready to complete"
           />
         </div>
         <div className="divide-y divide-border max-h-[68vh] overflow-y-auto">
           {filtered.length === 0 ? (
-            <div className="p-6 text-center text-xs text-muted-foreground">
-              No matching tasks.
+            <div className="p-6 text-center text-xs text-muted-foreground space-y-2">
+              <p>No matching tasks.</p>
+              {query.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="inline-flex min-h-8 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  Clear search
+                </button>
+              )}
             </div>
           ) : (
             filtered.map((item) => {

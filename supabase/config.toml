@@ -1,0 +1,7 @@
+# Public invite validation and recovery share endpoints with protected routes.
+# The handlers verify the caller with Auth before accessing any protected operation.
+[functions.admin-accounts]
+verify_jwt = false
+
+[functions.invitations-onboarding]
+verify_jwt = false

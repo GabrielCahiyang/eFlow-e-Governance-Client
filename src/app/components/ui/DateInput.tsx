@@ -104,9 +104,21 @@ export function DateInput({
   const minDate = typeof min === 'string' ? isoToLocalNoonDate(min) : undefined;
   const selectedDate = isoToLocalNoonDate(value);
 
+  const getBoundsError = (iso: string): string => {
+    if (!iso) return '';
+    if (typeof min === 'string' && min && iso < min) {
+      return `Date must be on or after ${formatIsoToUsDate(min)}.`;
+    }
+    if (typeof max === 'string' && max && iso > max) {
+      return `Date must be on or before ${formatIsoToUsDate(max)}.`;
+    }
+    return '';
+  };
+
   const emitChange = (nextIso: string) => {
-    setInvalidTextError('');
-    onInvalidTextChange?.(false);
+    const boundsError = getBoundsError(nextIso);
+    setInvalidTextError(boundsError);
+    onInvalidTextChange?.(Boolean(boundsError));
     if (!onChange) return;
     const node = inputRef.current;
     const target = {

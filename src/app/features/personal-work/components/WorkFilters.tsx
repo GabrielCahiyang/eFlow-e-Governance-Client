@@ -1,8 +1,5 @@
-import { WorkspaceTooltip } from "../../../components/ui/workspace/WorkspaceTooltip";
-import { useId, useState } from 'react';
-import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { Button } from '../../../components/ui/button';
-import { WorkspacePopover } from '../../../components/ui/workspace';
+import { Building2, Calendar as CalendarIcon, FolderKanban, Tag, UserCheck } from 'lucide-react';
+import { WorkspaceFilterBar, type WorkspaceFilterFacet } from '../../../components/ui/filters';
 import { dateFilters, type WorkDestination } from '../types';
 import type { WorkFilters as Filters } from '../workLocation';
 
@@ -23,26 +20,10 @@ export function WorkFilters({
   relations?: string[];
   onChange: (next: Partial<Filters>) => void;
 }) {
-  const [open, setOpen] = useState(false),
-    scopeId = useId(),
-    projectId = useId(),
-    statusId = useId(),
-    roleId = useId();
-  const recent = destination === 'History' && filters.recent;
-  const popoverCount =
-    Number(recent) +
-    Number(!!filters.project) +
-    Number(!!filters.status) +
-    Number(!!filters.relation);
-  const count =
-    Number(filters.date !== 'All my work') +
-    Number(!!filters.workspace) +
-    popoverCount;
-  const workspace = workspaces.find(item => item.id === filters.workspace)?.name || 'Unavailable workspace';
-  const statusLabel =
-    statuses.find(item => item.value === filters.status)?.label || filters.status;
+  const isHistory = destination === 'History';
   const clear = () =>
     onChange({
+      query: '',
       date: 'All my work',
       workspace: '',
       project: '',
@@ -50,102 +31,128 @@ export function WorkFilters({
       relation: '',
       recent: false,
     });
-  const chip = (label: string, remove: () => void) => (
-    <button type="button" className="r10-filter-chip" aria-label={`Remove ${label} filter`} onClick={remove}>
-      <span>{label}</span>
-      <X size={14} aria-hidden="true" />
-    </button>
+
+  const workspaceOptions = workspaces.map((item) => ({ value: item.id, label: item.name }));
+  if (filters.workspace && !workspaces.some((item) => item.id === filters.workspace)) {
+    workspaceOptions.push({ value: filters.workspace, label: 'Unavailable workspace' });
+  }
+
+  const statusOptions = [...statuses];
+  if (filters.status && !statuses.some((item) => item.value === filters.status)) {
+    statusOptions.push({ value: filters.status, label: filters.status });
+  }
+
+  const projectOptions = projects.map((project) => ({ value: project, label: project }));
+  if (filters.project && !projects.includes(filters.project)) {
+    projectOptions.push({ value: filters.project, label: filters.project });
+  }
+
+  const relationOptions = relations.map((role) => ({ value: role, label: role }));
+  if (filters.relation && !relations.includes(filters.relation)) {
+    relationOptions.push({ value: filters.relation, label: filters.relation });
+  }
+
+  const dueOptions = (
+    isHistory ? dateFilters.filter((d) => d !== 'All my work') : dateFilters.filter((d) => d !== 'All my work' && d !== 'Overdue')
+  ).map((d) => ({ value: d, label: d }));
+
+  const facets: WorkspaceFilterFacet[] = [
+    ...(isHistory
+      ? [
+          {
+            id: 'recent',
+            kind: 'toggle' as const,
+            label: 'Recently completed',
+            description: 'Last 7 days by last update',
+            checked: Boolean(filters.recent),
+            pinned: true,
+            onChange: (recent: boolean) => onChange({ recent }),
+          },
+        ]
+      : [
+          {
+            id: 'overdue',
+            kind: 'toggle' as const,
+            label: 'Overdue',
+            activeLabel: 'Overdue',
+            checked: filters.date === 'Overdue',
+            tone: 'danger' as const,
+            pinned: true,
+            onChange: (checked: boolean) => onChange({ date: checked ? 'Overdue' : 'All my work' }),
+          },
+        ]),
+    {
+      id: 'due',
+      kind: 'select',
+      label: 'Due date',
+      icon: <CalendarIcon size={14} aria-hidden="true" />,
+      value: !isHistory && filters.date === 'Overdue' ? 'All my work' : filters.date,
+      defaultValue: 'All my work',
+      allLabel: 'All due dates',
+      options: dueOptions,
+      onChange: (date) => onChange({ date: date as Filters['date'] }),
+    },
+    {
+      id: 'workspace',
+      kind: 'select',
+      label: 'Workspace',
+      icon: <Building2 size={14} aria-hidden="true" />,
+      value: filters.workspace,
+      allLabel: 'All workspaces',
+      options: workspaceOptions,
+      hidden: workspaces.length <= 1 && !filters.workspace,
+      onChange: (workspace) => onChange({ workspace }),
+    },
+    {
+      id: 'status',
+      kind: 'select',
+      label: 'Status',
+      icon: <Tag size={14} aria-hidden="true" />,
+      value: filters.status,
+      allLabel: 'All statuses',
+      options: statusOptions,
+      hidden: statusOptions.length === 0,
+      onChange: (status) => onChange({ status }),
+    },
+    {
+      id: 'project',
+      kind: 'select',
+      label: 'Project',
+      icon: <FolderKanban size={14} aria-hidden="true" />,
+      value: filters.project,
+      allLabel: 'All projects',
+      options: projectOptions,
+      hidden: projectOptions.length === 0,
+      onChange: (project) => onChange({ project }),
+    },
+    {
+      id: 'role',
+      kind: 'select',
+      label: 'Your role',
+      icon: <UserCheck size={14} aria-hidden="true" />,
+      value: filters.relation,
+      allLabel: 'All roles',
+      options: relationOptions,
+      hidden: relationOptions.length === 0,
+      onChange: (relation) => onChange({ relation }),
+    },
+  ];
+
+  return (
+    <WorkspaceFilterBar
+      ariaLabel="Work filters"
+      mobileTitle="Filter work"
+      search={{
+        id: 'personal-work-search',
+        value: filters.query,
+        onChange: (query) => onChange({ query }),
+        placeholder: 'Search tasks, subtasks, or projects…',
+        ariaLabel: 'Search personal work',
+        maxLength: 120,
+      }}
+      facets={facets}
+      onReset={clear}
+      resetLabel="Clear filters"
+    />
   );
-  return <>
-    <div className="r10-toolbar">
-      <label className="r10-search"><span className="sr-only">Search work</span><Search size={17} aria-hidden="true" />
-        <input id="personal-work-search" aria-label="Search personal work" type="search" maxLength={120} placeholder="Search tasks, subtasks, or projects…" value={filters.query} onChange={event => onChange({ query: event.target.value })} />
-        {filters.query && <WorkspaceTooltip content="Clear search"><button type="button" aria-label="Clear search" onClick={() => onChange({ query: '' })}><X size={16} aria-hidden="true" /></button></WorkspaceTooltip>}
-      </label>
-      <div className="r10-inline-controls">
-        {destination !== 'History' && (
-          <div className="r10-quick-filters" role="group" aria-label="Work date filters">
-            {dateFilters.map(date => (
-              <button
-                type="button"
-                key={date}
-                aria-pressed={filters.date === date}
-                className={`r10-quick-chip ${filters.date === date ? 'is-active' : ''}`}
-                onClick={() => onChange({ date })}
-              >
-                {date === 'All my work' ? 'All due dates' : date}
-              </button>
-            ))}
-          </div>
-        )}
-        {workspaces.length > 1 && (
-          <label className="r10-inline-scope" htmlFor={scopeId}>
-            <span className="sr-only">Workspace scope</span>
-            <select id={scopeId} aria-label="Workspace scope" value={filters.workspace} onChange={event => onChange({ workspace: event.target.value })}>
-              <option value="">All workspaces</option>
-              {filters.workspace && !workspaces.some(item => item.id === filters.workspace) && <option value={filters.workspace}>Unavailable workspace</option>}
-              {workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-        )}
-        <WorkspacePopover open={open} onOpenChange={setOpen} collisionPadding={16} contentClassName="r10-filter-popover"
-          trigger={<Button type="button" variant="outline" aria-label={count ? `Filters, ${count} active` : 'Filters'}><SlidersHorizontal size={16} aria-hidden="true" />Filters{popoverCount > 0 && <span className="r10-filter-count">{popoverCount}</span>}</Button>}>
-          <section aria-label="Work filters">
-            <div className="r10-filter-heading"><h2>Filter work</h2>{count > 0 && <Button type="button" variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}</div>
-            <label className="r10-scope" htmlFor={statusId}>
-              <span>Status</span>
-              <select id={statusId} aria-label="Filter by status" value={filters.status} onChange={event => onChange({ status: event.target.value })}>
-                <option value="">All statuses</option>
-                {filters.status && !statuses.some(item => item.value === filters.status) && (
-                  <option value={filters.status}>{statusLabel}</option>
-                )}
-                {statuses.map(item => (
-                  <option key={item.value} value={item.value}>{item.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="r10-scope" htmlFor={projectId}>
-              <span>Project</span>
-              <select id={projectId} aria-label="Filter by project" value={filters.project} onChange={event => onChange({ project: event.target.value })}>
-                <option value="">All projects</option>
-                {filters.project && !projects.includes(filters.project) && (
-                  <option value={filters.project}>{filters.project}</option>
-                )}
-                {projects.map(project => (
-                  <option key={project} value={project}>{project}</option>
-                ))}
-              </select>
-            </label>
-            <label className="r10-scope" htmlFor={roleId}>
-              <span>Your role</span>
-              <select id={roleId} aria-label="Filter by your role" value={filters.relation} onChange={event => onChange({ relation: event.target.value })}>
-                <option value="">All roles</option>
-                {filters.relation && !relations.includes(filters.relation) && (
-                  <option value={filters.relation}>{filters.relation}</option>
-                )}
-                {relations.map(role => (
-                  <option key={role} value={role}>{role}</option>
-                ))}
-              </select>
-            </label>
-            {destination === 'History' && (
-              <fieldset><legend>Due date</legend><div className="r10-date-filters" role="group" aria-label="Work date filters">{dateFilters.map(date => <button type="button" key={date} aria-pressed={filters.date === date} onClick={() => onChange({ date })}>{date}</button>)}</div></fieldset>
-            )}
-            {destination === 'History' && <label className="r10-recent"><input type="checkbox" checked={filters.recent} onChange={event => onChange({ recent: event.target.checked })} /><span>Recently completed<small>Last 7 days by last update</small></span></label>}
-            <p className="r10-filter-help">Dates follow each item&apos;s workspace timezone.</p>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Done</Button>
-          </section>
-        </WorkspacePopover>
-      </div>
-    </div>
-    {count > 0 && <div className="r10-active-filters" aria-label="Active work filters">
-      {filters.date !== 'All my work' && chip(filters.date, () => onChange({ date: 'All my work' }))}
-      {filters.workspace && chip(workspace, () => onChange({ workspace: '' }))}
-      {filters.status && chip(`Status: ${statusLabel}`, () => onChange({ status: '' }))}
-      {filters.project && chip(`Project: ${filters.project}`, () => onChange({ project: '' }))}
-      {filters.relation && chip(`Role: ${filters.relation}`, () => onChange({ relation: '' }))}
-      {recent && chip('Recently completed', () => onChange({ recent: false }))}
-      <Button type="button" variant="ghost" size="sm" onClick={clear}>Clear filters</Button>
-    </div>}
-  </>;
 }

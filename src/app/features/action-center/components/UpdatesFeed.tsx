@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   CheckCheck,
+  Clock3,
   ExternalLink,
   KeyRound,
-  Search,
   ShieldAlert,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react';
+import { WorkspaceFilterBar } from '../../../components/ui/filters';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useConfirmation } from '../../../components/ui/useConfirmation';
 import { requestPasswordReset } from '../../authentication/services/passwordRecovery';
@@ -41,7 +42,6 @@ import {
 } from '../../notifications/visuals';
 import { playNotificationChime } from '../../notifications/notificationSound';
 import { Button } from '../../../components/ui/button';
-import { BoundedTextInput } from '../../../components/ui/BoundedInput';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { useToast } from '../../../components/ui/Toast';
@@ -279,99 +279,89 @@ export function UpdatesFeed({ onOpen }: { onOpen: (notification: Notification) =
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2" aria-label="Notification filters">
-          <div className="relative min-w-[200px] flex-1 sm:w-64 sm:flex-initial">
-            <Search
-              size={14}
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 z-10 text-[var(--eflow-text-muted)]"
-            />
-            <BoundedTextInput
-              value={searchDraft}
-              maxLength={120}
-              compact
-              showCounter={false}
-              type="search"
-              aria-label="Search notifications"
-              placeholder="Search title, task, person…"
-              className="h-10 sm:h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] pl-8 pr-9 text-[12.5px] text-[var(--eflow-text)] focus:border-[var(--eflow-primary)] focus:outline-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
-              onChange={event => setSearchDraft(event.target.value)}
-            />
-            {searchDraft && (
-              <button
+        <WorkspaceFilterBar
+          ariaLabel="Notification filters"
+          mobileTitle="Notification filters"
+          search={{
+            value: searchDraft,
+            onChange: setSearchDraft,
+            placeholder: 'Search title, task, person…',
+            ariaLabel: 'Search notifications',
+            maxLength: 120,
+          }}
+          facets={[
+            {
+              id: 'category',
+              kind: 'select',
+              label: 'Activity type',
+              icon: <Activity size={14} aria-hidden="true" />,
+              value: filters.category,
+              defaultValue: 'all',
+              allLabel: 'All activity',
+              options: NOTIFICATION_CATEGORIES.filter(c => c.value !== 'all').map(c => ({
+                value: c.value,
+                label: c.label,
+              })),
+              onChange: category =>
+                setFilters(current => ({
+                  ...current,
+                  category: category as NotificationInboxFilters['category'],
+                })),
+            },
+            {
+              id: 'period',
+              kind: 'select',
+              label: 'Time period',
+              icon: <Clock3 size={14} aria-hidden="true" />,
+              value: filters.period,
+              defaultValue: 'all',
+              allLabel: 'All time',
+              options: [
+                { value: 'today', label: 'Today (PH)' },
+                { value: '7', label: 'Last 7 days' },
+                { value: '30', label: 'Last 30 days' },
+              ],
+              onChange: period =>
+                setFilters(current => ({
+                  ...current,
+                  period: period as NotificationInboxFilters['period'],
+                })),
+            },
+          ]}
+          resultCount={rows.length}
+          resultLabel="notifications"
+          onReset={clearAllFilters}
+          resetLabel="Clear filters"
+          trailingSlot={
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <Button
                 type="button"
-                aria-label="Clear search"
-                onClick={() => setSearchDraft('')}
-                className="inbox-search-clear absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-7 items-center justify-center rounded-md text-[var(--eflow-text-muted)] hover:bg-[var(--eflow-subtle)] hover:text-[var(--eflow-text)]"
+                variant="ghost"
+                size="sm"
+                aria-label={soundEnabled ? 'Mute notification sound' : 'Unmute notification sound'}
+                aria-pressed={!soundEnabled}
+                title={soundEnabled ? 'Mute bell chime' : 'Unmute bell chime'}
+                onClick={toggleSound}
               >
-                <X size={13} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          <select
-            aria-label="Activity type"
-            className="h-10 sm:h-9 flex-1 sm:flex-initial rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
-            value={filters.category}
-            onChange={event =>
-              setFilters(current => ({
-                ...current,
-                category: event.target.value as NotificationInboxFilters['category'],
-              }))
-            }
-          >
-            {NOTIFICATION_CATEGORIES.map(category => (
-              <option key={category.value} value={category.value}>
-                {category.label}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Time period"
-            className="h-10 sm:h-9 flex-1 sm:flex-initial rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-[12.5px] text-[var(--eflow-text)]"
-            value={filters.period}
-            onChange={event =>
-              setFilters(current => ({
-                ...current,
-                period: event.target.value as NotificationInboxFilters['period'],
-              }))
-            }
-          >
-            <option value="all">All time</option>
-            <option value="today">Today (PH)</option>
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-          </select>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={clearAllFilters}>
-              Clear filters
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={soundEnabled ? 'Mute notification sound' : 'Unmute notification sound'}
-            aria-pressed={!soundEnabled}
-            title={soundEnabled ? 'Mute bell chime' : 'Unmute bell chime'}
-            onClick={toggleSound}
-          >
-            {soundEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
-            <span className="hidden sm:inline">{soundEnabled ? 'Sound on' : 'Muted'}</span>
-          </Button>
-          <Button variant="ghost" size="sm" disabled={feed.loading || feed.refreshing} onClick={feed.retry}>
-            {feed.refreshing ? 'Refreshing…' : 'Refresh'}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={markingAll || pending !== null || feed.loading || (feed.unreadCount ?? unreadCount) === 0}
-            onClick={() => void handleMarkAllRead()}
-          >
-            <CheckCheck size={14} aria-hidden="true" />
-            <span>{markingAll ? 'Marking read…' : 'Mark all read'}</span>
-          </Button>
-        </div>
+                {soundEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                <span className="hidden sm:inline">{soundEnabled ? 'Sound on' : 'Muted'}</span>
+              </Button>
+              <Button variant="ghost" size="sm" disabled={feed.loading || feed.refreshing} onClick={feed.retry}>
+                {feed.refreshing ? 'Refreshing…' : 'Refresh'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={markingAll || pending !== null || feed.loading || (feed.unreadCount ?? unreadCount) === 0}
+                onClick={() => void handleMarkAllRead()}
+              >
+                <CheckCheck size={14} aria-hidden="true" />
+                <span>{markingAll ? 'Marking read…' : 'Mark all read'}</span>
+              </Button>
+            </div>
+          }
+        />
       </div>
 
       <p className="text-[12px] text-[var(--eflow-text-muted)]" role="status">

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { Building2, Calendar as CalendarIcon, Tag } from "lucide-react";
 import { useOrgs } from "../../../../hooks/useSupabaseData";
 import { Button } from "../../../../components/ui/button";
-import { DateInput } from "../../../../components/ui/DateInput";
+import { WorkspaceFilterBar } from "../../../../components/ui/filters";
 import { INPUT_LIMITS } from "../../../../shared/inputLimits";
 import {
   WorkspaceHeader,
@@ -210,75 +211,78 @@ export function ProjectReportsTab({
           )
         }
       />
-      <div className="eflow-analytics-filters">
-        <label>
-          Search register
-          <input
-            maxLength={INPUT_LIMITS.SEARCH}
-            value={filters.search}
-            onChange={(e) => change({ search: e.target.value })}
-          />
-        </label>
-        <label>
-          Report Office
-          <select
-            value={filters.office}
-            onChange={(e) => change({ office: e.target.value })}
-          >
-            <option value="all">All permitted Offices</option>
-            {Array.from(
+      <WorkspaceFilterBar
+        ariaLabel="Project report filters"
+        mobileTitle="Register filters"
+        search={{
+          value: filters.search,
+          onChange: (search) => change({ search }),
+          placeholder: "Search register tasks, deliverables, or owners…",
+          ariaLabel: "Search register",
+          maxLength: INPUT_LIMITS.SEARCH,
+        }}
+        facets={[
+          {
+            id: "office",
+            kind: "select",
+            label: "Office",
+            icon: <Building2 size={14} aria-hidden="true" />,
+            value: filters.office,
+            defaultValue: "all",
+            allLabel: "All permitted Offices",
+            options: Array.from(
               new Set(source.tasks.map((t) => t.orgId).filter(Boolean)),
-            ).map((id) => (
-              <option key={id} value={id}>
-                {orgs.find((org) => org.id === id)?.name ||
-                  "Office unavailable"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Report status
-          <select
-            value={filters.status}
-            onChange={(e) => change({ status: e.target.value })}
-          >
-            <option value="all">All statuses</option>
-            {Array.from(
+            ).map((id) => ({
+              value: id!,
+              label:
+                orgs.find((org) => org.id === id)?.name || "Office unavailable",
+            })),
+            hidden:
+              Array.from(new Set(source.tasks.map((t) => t.orgId).filter(Boolean))).length <= 1 &&
+              filters.office === "all",
+            onChange: (office) => change({ office }),
+          },
+          {
+            id: "status",
+            kind: "select",
+            label: "Status",
+            icon: <Tag size={14} aria-hidden="true" />,
+            value: filters.status,
+            defaultValue: "all",
+            allLabel: "All statuses",
+            options: Array.from(
               new Set(
-                [...source.tasks, ...source.facts.subtasks].map(
-                  (t) => t.status,
-                ),
+                [...source.tasks, ...source.facts.subtasks].map((t) => t.status),
               ),
             )
               .sort()
-              .map((status) => (
-                <option key={status} value={status}>
-                  {status.replace(/_/g, " ")}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Deadline from
-          <DateInput
-            value={filters.from}
-            onChange={(e) => change({ from: e.target.value })}
-          />
-        </label>
-        <label>
-          Deadline to
-          <DateInput
-            value={filters.to}
-            onChange={(e) => change({ to: e.target.value })}
-          />
-        </label>
-        <Button
-          variant="ghost"
-          onClick={() => setFilters(EMPTY_REPORT_FILTERS)}
-        >
-          Clear register filters
-        </Button>
-      </div>
+              .map((status) => {
+                const readable = status.replace(/_/g, " ");
+                return {
+                  value: status,
+                  label: readable.charAt(0).toUpperCase() + readable.slice(1),
+                };
+              }),
+            onChange: (status) => change({ status }),
+          },
+          {
+            id: "deadline",
+            kind: "date-range",
+            label: "Deadline",
+            icon: <CalendarIcon size={14} aria-hidden="true" />,
+            from: filters.from,
+            to: filters.to,
+            fromLabel: "From",
+            toLabel: "To",
+            presetMode: "upcoming",
+            onChange: ({ from, to }) => change({ from, to }),
+          },
+        ]}
+        resultCount={rows.length}
+        resultLabel="items"
+        onReset={() => setFilters(EMPTY_REPORT_FILTERS)}
+        resetLabel="Clear register filters"
+      />
       <p className="eflow-analytics-caption">
         Filters select matching task families with all descendants. Totals count
         each parent funding pool once; subtask caps and shared pools remain

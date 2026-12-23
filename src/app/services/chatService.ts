@@ -1,3 +1,5 @@
+import { useAccountEdge } from '../shared/accountBackend';
+import { edgeRequest } from '../shared/edgeRequest';
   import { supabase } from "../../lib/supabase";
   import { controlPanelFetch } from "../shared/controlPanelClient";
   import { validateOutgoingChatContent } from "../features/chat-calls/services/chatModerationService";
@@ -200,6 +202,7 @@ export async function sendMessageWithMentions(
   // ─── updateMessageContent ────────────────────────────────────────────
   export async function updateMessageContent(messageId: string, newContent: string): Promise<void> {
     validateOutgoingContent(newContent);
+    if (useAccountEdge) return edgeRequest<void>('admin/chat/messages/update', { method: 'POST', body: JSON.stringify({ messageId, newContent }) });
     const res = await controlPanelFetch("admin/chat/messages/update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

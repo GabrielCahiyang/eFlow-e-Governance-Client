@@ -1,4 +1,8 @@
 import type { AuditEvent } from "../../services/auditService";
+import {
+  parseManilaDayEndMs,
+  parseManilaDayStartMs,
+} from "../../components/ui/filters/filterDateUtils";
 import { redactAuditDisplay } from "./presentation";
 export interface AuditFilters {
   query: string;
@@ -23,12 +27,9 @@ export function filterAuditEvents(
   filters: AuditFilters,
   label: (event: AuditEvent) => string,
 ) {
-  const from = filters.from
-    ? new Date(`${filters.from}T00:00:00`).getTime()
-    : -Infinity;
-  const to = filters.to
-    ? new Date(`${filters.to}T23:59:59.999`).getTime()
-    : Infinity;
+  const from = parseManilaDayStartMs(filters.from) ?? -Infinity;
+  const to = parseManilaDayEndMs(filters.to) ?? Infinity;
+  const needle = filters.query.trim().toLowerCase();
   return events.filter(
     (event) =>
       (filters.entityType === "all" ||
@@ -39,20 +40,17 @@ export function filterAuditEvents(
       (filters.office === "all" || filters.office === event.orgId) &&
       event.createdAt >= from &&
       event.createdAt <= to &&
-      [
-        event.actorName,
-        event.action,
-        event.entityId,
-        event.targetLabel,
-        redactAuditDisplay("change_summary", event.changeSummary),
-        redactAuditDisplay("reason", event.reason),
-        label(event),
-      ]
-        .filter(Boolean)
-        .some((value) =>
-          String(value)
-            .toLowerCase()
-            .includes(filters.query.trim().toLowerCase()),
-        ),
+      (!needle ||
+        [
+          event.actorName,
+          event.action,
+          event.entityId,
+          event.targetLabel,
+          redactAuditDisplay("change_summary", event.changeSummary),
+          redactAuditDisplay("reason", event.reason),
+          label(event),
+        ]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(needle))),
   );
 }

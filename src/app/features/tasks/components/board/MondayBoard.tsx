@@ -14,16 +14,18 @@ import {
   CheckCircle2,
   ChevronDown,
   Columns,
+  FolderKanban,
   GitBranch,
   History,
   Layers,
   List,
   Plus,
+  Tag,
   UserRound,
   X,
   AlertTriangle,
 } from "lucide-react";
-import * as SelectPrimitive from "@radix-ui/react-select";
+import { WorkspaceFilterBar } from "../../../../components/ui/filters";
 import {
   buildProjectFilterOptions,
   filterTasksByRecordScope,
@@ -197,6 +199,7 @@ export function MondayBoard({
   const [recordScope, setRecordScope] = useState<TaskRecordScope>("active");
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
   const [internalProjectId, setInternalProjectId] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [enabledBoardViews, setEnabledBoardViews] = useState<BoardView[]>([
     "hierarchy",
   ]);
@@ -429,9 +432,22 @@ export function MondayBoard({
   const availableBoardViews = addableBoardViewOptions.filter(
     (view) => !enabledBoardViews.includes(view.id),
   );
-  const boardTasks = isBoardFilterView(boardView)
+  const baseBoardTasks = isBoardFilterView(boardView)
     ? filterTasksByBoardView(deptTasks, boardView, currentUserId)
     : deptTasks;
+  const boardTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return baseBoardTasks;
+    return baseBoardTasks.filter((task) => {
+      const assigneeName = task.assigneeId
+        ? employeeById[task.assigneeId]?.name || ""
+        : "";
+      const tagsText = Array.isArray(task.tags) ? task.tags.join(" ") : "";
+      return `${task.title || ""} ${task.description || ""} ${assigneeName} ${tagsText}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [baseBoardTasks, employeeById, searchQuery]);
   const openBoardView = (view: BoardView) => {
     if (
       !coreBoardViewOptions.some((item) => item.id === view) &&
@@ -497,7 +513,7 @@ export function MondayBoard({
       <h1 className="sr-only">Board</h1>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside
-          className="h-fit rounded-[10px] border border-border bg-card p-3 lg:sticky lg:top-4"
+          className="hidden h-fit rounded-[10px] border border-border bg-card p-3 lg:sticky lg:top-4 lg:block"
           aria-label="Task board context"
         >
           <div className="rounded-[8px] border border-border bg-muted/40 px-2.5 py-2.5">
@@ -583,87 +599,69 @@ export function MondayBoard({
               </FeedbackState>
             )}
             <div className="flex min-w-0 flex-col gap-2.5">
-              <div className="order-2 flex flex-wrap shrink-0 items-center justify-end gap-1.5 border-t border-border pt-2.5 text-[11.5px] text-muted-foreground">
-                <Archive size={13} className="shrink-0" />
-                <SelectPrimitive.Root
-                  value={recordScope}
-                  onValueChange={(v) => setRecordScope(v as typeof recordScope)}
-                >
-                  <SelectPrimitive.Trigger
-                    aria-label="Task record scope"
-                    className="flex h-8 w-[155px] items-center justify-between gap-1 rounded-[6px] border border-border bg-card px-2.5 text-[12.5px] text-foreground outline-none transition hover:border-primary/60 focus:border-primary data-[placeholder]:text-muted-foreground"
-                  >
-                    <SelectPrimitive.Value />
-                    <SelectPrimitive.Icon asChild>
-                      <ChevronDown
-                        size={14}
-                        className="shrink-0 text-muted-foreground"
-                      />
-                    </SelectPrimitive.Icon>
-                  </SelectPrimitive.Trigger>
-                  <SelectPrimitive.Portal>
-                    <SelectPrimitive.Content
-                      position="popper"
-                      sideOffset={4}
-                      className="z-[9999] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[8px] border border-border bg-card shadow-[var(--eflow-shadow-popover)]"
-                    >
-                      <SelectPrimitive.Viewport>
-                        {recordScopeOptions.map((opt) => (
-                          <SelectPrimitive.Item
-                            key={opt.value}
-                            value={opt.value}
-                            className="flex cursor-pointer select-none items-center px-2.5 py-1.5 text-[12.5px] text-foreground outline-none hover:bg-muted data-[state=checked]:bg-accent data-[state=checked]:font-medium data-[state=checked]:text-accent-foreground"
-                          >
-                            <SelectPrimitive.ItemText>
-                              {opt.label}
-                            </SelectPrimitive.ItemText>
-                          </SelectPrimitive.Item>
-                        ))}
-                      </SelectPrimitive.Viewport>
-                    </SelectPrimitive.Content>
-                  </SelectPrimitive.Portal>
-                </SelectPrimitive.Root>
-                <span className="ml-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                  Status
-                </span>
-                <SelectPrimitive.Root
-                  value={statusFilter}
-                  onValueChange={(v) => setStatusFilter(v as TaskStatusFilter)}
-                >
-                  <SelectPrimitive.Trigger
-                    aria-label="Filter task board by status"
-                    className="flex h-8 w-[175px] items-center justify-between gap-1 rounded-[6px] border border-border bg-card px-2.5 text-[12.5px] text-foreground outline-none transition hover:border-primary/60 focus:border-primary"
-                  >
-                    <SelectPrimitive.Value />
-                    <SelectPrimitive.Icon asChild>
-                      <ChevronDown
-                        size={14}
-                        className="shrink-0 text-muted-foreground"
-                      />
-                    </SelectPrimitive.Icon>
-                  </SelectPrimitive.Trigger>
-                  <SelectPrimitive.Portal>
-                    <SelectPrimitive.Content
-                      position="popper"
-                      sideOffset={4}
-                      className="z-[9999] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[8px] border border-border bg-card shadow-[var(--eflow-shadow-popover)]"
-                    >
-                      <SelectPrimitive.Viewport>
-                        {statusFilterOptions.map((option) => (
-                          <SelectPrimitive.Item
-                            key={option.value}
-                            value={option.value}
-                            className="flex cursor-pointer select-none items-center px-2.5 py-1.5 text-[12.5px] text-foreground outline-none hover:bg-muted data-[state=checked]:bg-accent data-[state=checked]:font-medium data-[state=checked]:text-accent-foreground"
-                          >
-                            <SelectPrimitive.ItemText>
-                              {option.label}
-                            </SelectPrimitive.ItemText>
-                          </SelectPrimitive.Item>
-                        ))}
-                      </SelectPrimitive.Viewport>
-                    </SelectPrimitive.Content>
-                  </SelectPrimitive.Portal>
-                </SelectPrimitive.Root>
+              <div className="order-2 pt-2">
+                <WorkspaceFilterBar
+                  ariaLabel="Task board filters"
+                  mobileTitle="Task board filters"
+                  search={{
+                    value: searchQuery,
+                    onChange: setSearchQuery,
+                    placeholder: "Search tasks, assignees, or tags…",
+                    ariaLabel: "Search tasks",
+                    maxLength: 120,
+                  }}
+                  facets={[
+                    {
+                      id: "project",
+                      kind: "select",
+                      label: "Project",
+                      icon: <FolderKanban size={14} aria-hidden="true" />,
+                      value: activeProjectId,
+                      defaultValue: "all",
+                      allLabel: "All projects",
+                      options: projectOptions
+                        .filter((opt) => opt.value !== "all")
+                        .map((opt) => ({
+                          value: opt.value,
+                          label: opt.label.replace(/ \(\d+\)$/, ""),
+                          hint: `${opt.count} ${opt.count === 1 ? "task" : "tasks"}`,
+                        })),
+                      hidden: projectOptions.length <= 1 && activeProjectId === "all",
+                      onChange: handleSelectProject,
+                    },
+                    {
+                      id: "scope",
+                      kind: "select",
+                      label: "Record scope",
+                      icon: <Archive size={14} aria-hidden="true" />,
+                      value: recordScope,
+                      defaultValue: "active",
+                      allLabel: "Active work",
+                      options: recordScopeOptions.filter((opt) => opt.value !== "active"),
+                      onChange: (value) => setRecordScope(value as TaskRecordScope),
+                    },
+                    {
+                      id: "status",
+                      kind: "select",
+                      label: "Status",
+                      icon: <Tag size={14} aria-hidden="true" />,
+                      value: statusFilter,
+                      defaultValue: "all",
+                      allLabel: "All statuses",
+                      options: statusFilterOptions.filter((opt) => opt.value !== "all"),
+                      onChange: (value) => setStatusFilter(value as TaskStatusFilter),
+                    },
+                  ]}
+                  resultCount={boardTasks.length}
+                  resultLabel="tasks"
+                  onReset={() => {
+                    setSearchQuery("");
+                    setRecordScope("active");
+                    setStatusFilter("all");
+                    if (activeProjectId !== "all") handleSelectProject("all");
+                  }}
+                  resetLabel="Clear filters"
+                />
               </div>
 
               <div
@@ -855,6 +853,7 @@ export function MondayBoard({
                 {boardView === "list" && (
                   <ListBoardView
                     tasks={boardTasks}
+                    hideLocalSearch
                     role={role}
                     employees={deptEmployees}
                     employeeNotes={employeeNotes}
@@ -967,6 +966,7 @@ export function MondayBoard({
                 {isBoardFilterView(boardView) && (
                   <ListBoardView
                     tasks={boardTasks}
+                    hideLocalSearch
                     role={role}
                     employees={deptEmployees}
                     employeeNotes={employeeNotes}

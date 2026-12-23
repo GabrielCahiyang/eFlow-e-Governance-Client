@@ -117,16 +117,19 @@ describe("My Work clarity, Subtask parent identification, and Filters", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "in_progress" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Status" }));
+    fireEvent.click(screen.getByRole("option", { name: "In progress" }));
     expect(onChange).toHaveBeenCalledWith({ status: "in_progress" });
 
-    fireEvent.change(screen.getByLabelText("Filter by project"), {
-      target: { value: "QA — LEDIPO Consultation Readiness" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "QA — LEDIPO Consultation Readiness" }));
     expect(onChange).toHaveBeenCalledWith({ project: "QA — LEDIPO Consultation Readiness" });
 
-    fireEvent.change(screen.getByLabelText("Filter by your role"), { target: { value: "Task Lead" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Your role" }));
+    fireEvent.click(screen.getByRole("option", { name: "Task Lead" }));
     expect(onChange).toHaveBeenCalledWith({ relation: "Task Lead" });
 
     const parsed = readWorkFilters("?page=Assigned%20work&status=in_progress&project=Ormoc&role=Contributor");

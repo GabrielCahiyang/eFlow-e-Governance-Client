@@ -1,6 +1,9 @@
 import { WorkspaceTooltip } from "./workspace/WorkspaceTooltip";
 import { EmptyState } from "./EmptyState";
-import { BoundedTextInput } from "./BoundedInput";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "./filters";
 import {
   LiveNotificationBanners,
   type LiveNotificationBannerItem,
@@ -24,7 +27,6 @@ import {
   KeyRound,
   Maximize2,
   Minimize2,
-  Search,
   ShieldAlert,
   Volume2,
   VolumeX,
@@ -429,13 +431,12 @@ export function NotificationBell({
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
     categoryFilter !== "all" ||
-    (isFullscreen && periodFilter !== "all");
+    periodFilter !== "all";
 
   const clearFilters = useCallback(() => {
     setSearchQuery("");
     setCategoryFilter("all");
     setPeriodFilter("all");
-    setFilterTab("all");
   }, []);
 
   const visibleNotifications = useMemo(
@@ -443,10 +444,45 @@ export function NotificationBell({
       filterNotificationsLocally(notifications, {
         unreadOnly: filterTab === "unread",
         category: categoryFilter,
-        period: isFullscreen ? periodFilter : "all",
+        period: periodFilter,
         query: searchQuery,
       }),
-    [categoryFilter, filterTab, isFullscreen, notifications, periodFilter, searchQuery],
+    [categoryFilter, filterTab, notifications, periodFilter, searchQuery],
+  );
+
+  const bellFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "category",
+        kind: "select",
+        label: "Category",
+        value: categoryFilter,
+        defaultValue: "all",
+        allLabel: "All activity",
+        options: NOTIFICATION_CATEGORIES.filter((c) => c.value !== "all").map(
+          (category) => ({
+            value: category.value,
+            label: category.label,
+          }),
+        ),
+        onChange: (value) => setCategoryFilter(value as NotificationCategory),
+      },
+      {
+        id: "period",
+        kind: "select",
+        label: "Period",
+        value: periodFilter,
+        defaultValue: "all",
+        allLabel: "All time",
+        options: [
+          { value: "today", label: "Today (PH)" },
+          { value: "7", label: "Last 7 days" },
+          { value: "30", label: "Last 30 days" },
+        ],
+        onChange: (value) => setPeriodFilter(value as NotificationPeriod),
+      },
+    ],
+    [categoryFilter, periodFilter],
   );
 
   const groupedFullscreenNotifications = useMemo(
@@ -1022,82 +1058,22 @@ export function NotificationBell({
 
             {/* Search & Filter Toolbar */}
             <div className="eflow-notif-panel__controls" aria-label="Search and filter notifications">
-              <div className="eflow-notif-panel__controls-inner">
-                <div className="eflow-notif-panel__search-wrap">
-                  <Search className="eflow-notif-panel__search-icon" size={14} aria-hidden="true" />
-                  <BoundedTextInput
-                    value={searchQuery}
-                    maxLength={120}
-                    compact={!isFullscreen}
-                    showCounter={isFullscreen && searchQuery.length > 0}
-                    type="search"
-                    aria-label="Search notifications"
-                    placeholder="Search title, task, person…"
-                    className="eflow-notif-panel__search-input"
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      className="eflow-notif-panel__search-clear"
-                      aria-label="Clear notification search"
-                      onClick={() => setSearchQuery("")}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="eflow-notif-panel__filter-row">
-                  <select
-                    aria-label="Filter notifications by category"
-                    className="eflow-notif-panel__select"
-                    value={categoryFilter}
-                    onChange={(event) =>
-                      setCategoryFilter(event.target.value as NotificationCategory)
-                    }
-                  >
-                    {NOTIFICATION_CATEGORIES.map((category) => (
-                      <option key={category.value} value={category.value}>
-                        {category.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {isFullscreen && (
-                    <select
-                      aria-label="Filter notifications by time period"
-                      className="eflow-notif-panel__select"
-                      value={periodFilter}
-                      onChange={(event) =>
-                        setPeriodFilter(event.target.value as NotificationPeriod)
-                      }
-                    >
-                      <option value="all">All time</option>
-                      <option value="today">Today (PH)</option>
-                      <option value="7">Last 7 days</option>
-                      <option value="30">Last 30 days</option>
-                    </select>
-                  )}
-
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      className="eflow-notif-panel__clear-btn"
-                      onClick={clearFilters}
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-
-                {isFullscreen && hasActiveFilters && (
-                  <p className="eflow-notif-panel__match-count" role="status">
-                    {visibleNotifications.length} matching{" "}
-                    {visibleNotifications.length === 1 ? "notification" : "notifications"}
-                  </p>
-                )}
-              </div>
+              <WorkspaceFilterBar
+                compact
+                disableMobileSheet
+                ariaLabel="Search and filter notifications"
+                search={{
+                  value: searchQuery,
+                  onChange: setSearchQuery,
+                  placeholder: "Search title, task, person…",
+                  ariaLabel: "Search notifications",
+                }}
+                facets={bellFacets}
+                resultCount={isFullscreen && hasActiveFilters ? visibleNotifications.length : undefined}
+                resultLabel="notifications"
+                onReset={clearFilters}
+                resetLabel="Clear"
+              />
             </div>
 
             <div className="eflow-notif-panel__list">

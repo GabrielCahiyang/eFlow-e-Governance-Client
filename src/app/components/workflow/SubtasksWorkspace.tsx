@@ -3,7 +3,10 @@
 // subtasks assigned to the user across all department projects and tasks.
 
 import { useState, useEffect, useMemo,useRef } from "react";
-import { Dropdown, Search as VibeSearch } from "@vibe/core";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../ui/filters";
 import {
   ListChecks,
   CheckCircle2,
@@ -286,6 +289,42 @@ function ActorSubtasksWorkspace() {
   const reviewCount = subtasks.filter((st) => st.status === "for_review").length;
   const overdueCount = subtasks.filter((st) => getSubtaskDeadlineState(st).tone === "overdue").length;
   const isInitialLoading = (loading || tasksLoading) && !activeSubtask && !activeTaskDetail;
+  const hasFilters = Boolean(query.trim() || statusFilter !== "all" || scopeFilter !== "all");
+  const clearFilters = () => {
+    setQuery("");
+    setStatusFilter("all");
+    setScopeFilter("all");
+  };
+  const subtaskFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "status",
+        kind: "select",
+        label: "Status",
+        value: statusFilter,
+        defaultValue: "all",
+        allLabel: "All Items",
+        options: subtaskStatusOptions
+          .filter((option) => option.value !== "all")
+          .map((option) => ({ value: option.value, label: option.label })),
+        onChange: setStatusFilter,
+      },
+      {
+        id: "scope",
+        kind: "select",
+        label: "Project / Activity",
+        value: scopeFilter,
+        defaultValue: "all",
+        allLabel: scopeOptions[0]?.label || "All projects",
+        options: scopeOptions
+          .filter((option) => option.value !== "all")
+          .map((option) => ({ value: option.value, label: option.label })),
+        hidden: scopeOptions.length <= 1 && scopeFilter === "all",
+        onChange: setScopeFilter,
+      },
+    ],
+    [scopeFilter, scopeOptions, statusFilter],
+  );
 
   return (
     <div className="eflow-operational-workspace min-h-full p-4 sm:p-8">
@@ -327,42 +366,32 @@ function ActorSubtasksWorkspace() {
           value={isInitialLoading ? <span className="inline-block h-6 w-10 animate-pulse rounded bg-muted" /> : overdueCount}
           tone={overdueCount > 0 ? "bad" : "good"}
           icon={<AlertTriangle size={15} />}
-          onClick={() => setStatusFilter(overdueCount > 0 ? "overdue" : "all")}
+          onClick={() =>
+            setStatusFilter((current) =>
+              current === "overdue" ? "all" : overdueCount > 0 ? "overdue" : "all",
+            )
+          }
           active={statusFilter === "overdue"}
         />
       </div>
 
       {/* Filters */}
-      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <VibeSearch
-          value={query}
-          onChange={setQuery}
-          onClear={() => setQuery("")}
-          placeholder="Search subtasks or tasks…"
-          inputAriaLabel="Search subtasks"
-          showClearIcon
-          size="small"
-          className="w-full sm:w-[300px]"
-        />
-        <Dropdown
-          aria-label="Filter subtasks by status"
-          className="w-full sm:w-[190px]"
-          clearable={false}
-          value={subtaskStatusOptions.find((option) => option.value === statusFilter)}
-          onChange={(option) => setStatusFilter(String(option.value))}
-          options={subtaskStatusOptions}
-          size="small"
-        />
-        <Dropdown
-          aria-label="Filter subtasks by project and activity"
-          className="w-full sm:w-[260px]"
-          clearable={false}
-          value={scopeOptions.find((option) => option.value === scopeFilter) || scopeOptions[0]}
-          onChange={(option) => setScopeFilter(String(option.value))}
-          options={scopeOptions}
-          size="small"
-        />
-      </div>
+      <WorkspaceFilterBar
+        className="mb-4"
+        ariaLabel="Filter assigned subtasks"
+        search={{
+          value: query,
+          onChange: setQuery,
+          placeholder: "Search subtasks or tasks…",
+          ariaLabel: "Search subtasks",
+        }}
+        facets={subtaskFacets}
+        resultCount={filtered.length}
+        totalCount={subtasks.length}
+        resultLabel="subtasks"
+        onReset={clearFilters}
+        resetLabel="Clear filters"
+      />
 
       {/* Subtasks Grouped List */}
       {isInitialLoading ? (
@@ -373,6 +402,17 @@ function ActorSubtasksWorkspace() {
             icon={<CheckCircle2 size={32} />}
             title="No subtasks found"
             description="You don't have any subtasks matching the current filter."
+            action={
+              hasFilters ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="inline-flex min-h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                >
+                  Clear filters
+                </button>
+              ) : undefined
+            }
           />
         </Card>
       ) : (

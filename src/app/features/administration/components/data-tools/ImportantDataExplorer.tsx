@@ -5,12 +5,14 @@ import {
   Eye,
   LoaderCircle,
   RefreshCw,
-  RotateCcw,
   ShieldAlert,
 } from "lucide-react";
 
 import { Button } from "../../../../components/ui/button";
-import { DateInput } from "../../../../components/ui/DateInput";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../../components/ui/filters";
 import { PaginationBar } from "../../../../components/ui/PaginationBar";
 import { useResizableColumns } from "../../../../components/ui/useResizableColumns";
 import {
@@ -21,11 +23,7 @@ import {
   DialogTitle,
 } from "../../../../components/ui/dialog";
 import { FeedbackState } from "../../../../components/ui/FeedbackState";
-import {
-  Card,
-  SearchInput,
-  WSelect,
-} from "../../../../components/workflow/primitives";
+import { Card, WSelect } from "../../../../components/workflow/primitives";
 import {
   QUICK_EXPLORER_TABLES,
   formatExplorerCell,
@@ -248,10 +246,106 @@ export function ImportantDataExplorer({
 
   const hasFilters = Boolean(
     searchInput.trim() ||
-      (filterCol !== "__none__" && filterVal.trim()) ||
+      filterCol !== "__none__" ||
+      filterVal.trim() ||
+      dateCol !== "__auto__" ||
       dateFrom ||
       dateTo ||
-      sortBy !== "__auto__",
+      sortBy !== "__auto__" ||
+      sortDir !== "desc",
+  );
+
+  const explorerFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "filterCol",
+        kind: "select",
+        label: "Column",
+        value: filterCol,
+        defaultValue: "__none__",
+        allLabel: "Any column",
+        options: filterableColumns.map((col) => ({
+          value: col.name,
+          label: col.name,
+        })),
+        hidden: filterableColumns.length === 0,
+        onChange: (value) => {
+          setFilterCol(value);
+          if (value === "__none__") setFilterVal("");
+        },
+      },
+      {
+        id: "filterVal",
+        kind: "text",
+        label: filterCol === "__none__" ? "Filter value" : filterCol,
+        value: filterVal,
+        placeholder:
+          filterCol === "__none__"
+            ? "Choose a column first"
+            : `Contains in ${filterCol}…`,
+        maxLength: 120,
+        hidden: filterCol === "__none__",
+        onChange: setFilterVal,
+      },
+      {
+        id: "dateCol",
+        kind: "select",
+        label: "Date field",
+        value: dateCol,
+        defaultValue: "__auto__",
+        allLabel: dateColumns.length
+          ? `Auto (${dateColumns[0].name})`
+          : "No date field",
+        options: dateColumns.map((col) => ({
+          value: col.name,
+          label: col.name,
+        })),
+        hidden: dateColumns.length <= 1,
+        onChange: (value) => {
+          setDateCol(value);
+          setPage(1);
+        },
+      },
+      {
+        id: "dateRange",
+        kind: "date-range",
+        label: dateCol !== "__auto__" ? dateCol : "Date range",
+        from: dateFrom,
+        to: dateTo,
+        fromLabel: "From",
+        toLabel: "Through",
+        presetMode: "past",
+        hidden: dateColumns.length === 0,
+        onChange: ({ from, to }) => {
+          setDateFrom(from);
+          setDateTo(to);
+          setPage(1);
+        },
+      },
+      {
+        id: "sortDir",
+        kind: "select",
+        label: "Order",
+        value: sortDir,
+        defaultValue: "desc",
+        allLabel: "Newest / Desc",
+        options: [{ value: "asc", label: "Oldest / Asc" }],
+        onChange: (value) => {
+          setSortDir(value === "asc" ? "asc" : "desc");
+          setPage(1);
+        },
+      },
+    ],
+    [
+      filterCol,
+      filterVal,
+      filterableColumns,
+      dateCol,
+      dateColumns,
+      dateFrom,
+      dateTo,
+      sortDir,
+    ],
   );
 
   const handleExport = async (format: TableExportFormat) => {
@@ -326,8 +420,8 @@ export function ImportantDataExplorer({
         }
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-medium text-[var(--eflow-text-muted)]">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+            <span className="mr-1 shrink-0 text-xs font-medium text-[var(--eflow-text-muted)]">
               Key datasets
             </span>
             {quickChips.map((chip) => {
@@ -339,6 +433,7 @@ export function ImportantDataExplorer({
                   size="sm"
                   variant={isSelected ? "default" : "outline"}
                   onClick={() => handleSelectTable(chip.table)}
+                  className="shrink-0"
                 >
                   {chip.label}
                 </Button>
@@ -346,196 +441,55 @@ export function ImportantDataExplorer({
             })}
           </div>
 
-          <div className="space-y-3 rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-subtle)]/50 p-3.5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12">
-              <div className="min-w-0 xl:col-span-3">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Table
-                </label>
-                <WSelect
-                  ariaLabel="Select database table"
-                  value={selectedTable}
-                  onChange={handleSelectTable}
-                  options={(browsableTables.length
-                    ? browsableTables
-                    : [selectedTable]
-                  ).map((table) => ({
-                    value: table,
-                    label: table,
-                  }))}
-                  className="w-full !min-w-0"
-                />
-              </div>
-
-              <div className="min-w-0 xl:col-span-4">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Search
-                </label>
-                <SearchInput
-                  value={searchInput}
-                  onChange={setSearchInput}
-                  placeholder={`Search in ${selectedTable}…`}
-                />
-              </div>
-
-              <div className="min-w-0 xl:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Column filter
-                </label>
-                <WSelect
-                  ariaLabel="Filter by column"
-                  value={filterCol}
-                  onChange={(value) => {
-                    setFilterCol(value);
-                    if (value === "__none__") setFilterVal("");
-                  }}
-                  options={[
-                    { value: "__none__", label: "Any column" },
-                    ...filterableColumns.map((col) => ({
-                      value: col.name,
-                      label: col.name,
-                    })),
-                  ]}
-                  className="w-full !min-w-0"
-                />
-              </div>
-
-              <div className="min-w-0 xl:col-span-3">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Filter value
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  disabled={filterCol === "__none__"}
-                  value={filterVal}
-                  onChange={(event) => setFilterVal(event.target.value)}
-                  placeholder={
-                    filterCol === "__none__"
-                      ? "Choose a column first"
-                      : `Contains in ${filterCol}…`
-                  }
-                  aria-label="Column filter value"
-                  className="h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-xs text-[var(--eflow-text)] outline-none disabled:opacity-50"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 items-end">
-              <div className="min-w-0">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Date field
-                </label>
-                <WSelect
-                  ariaLabel="Date filter column"
-                  value={dateCol}
-                  onChange={(value) => {
-                    setDateCol(value);
-                    setPage(1);
-                  }}
-                  options={[
-                    {
-                      value: "__auto__",
-                      label: dateColumns.length
-                        ? `Auto (${dateColumns[0].name})`
-                        : "No date field",
-                    },
-                    ...dateColumns.map((col) => ({
-                      value: col.name,
-                      label: col.name,
-                    })),
-                  ]}
-                  className="w-full !min-w-0"
-                />
-              </div>
-
-              <label className="min-w-0 text-xs font-medium text-[var(--eflow-text-muted)]">
-                From
-                <DateInput
-                  aria-label="Filter rows from date"
-                  disabled={dateColumns.length === 0}
-                  value={dateFrom}
-                  onChange={(event) => {
-                    setDateFrom(event.target.value);
-                    setPage(1);
-                  }}
-                  className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-xs"
-                />
-              </label>
-
-              <label className="min-w-0 text-xs font-medium text-[var(--eflow-text-muted)]">
-                Through
-                <DateInput
-                  aria-label="Filter rows through date"
-                  disabled={dateColumns.length === 0}
-                  value={dateTo}
-                  onChange={(event) => {
-                    setDateTo(event.target.value);
-                    setPage(1);
-                  }}
-                  className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3 text-xs"
-                />
-              </label>
-
-              <div className="min-w-0">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Sort by
-                </label>
-                <WSelect
-                  ariaLabel="Sort rows by column"
-                  value={sortBy}
-                  onChange={(value) => {
-                    setSortBy(value);
-                    setPage(1);
-                  }}
-                  options={[
-                    {
-                      value: "__auto__",
-                      label: data?.sort_by ? `Default (${data.sort_by})` : "Default",
-                    },
-                    ...sortableColumns.map((col) => ({
-                      value: col.name,
-                      label: col.name,
-                    })),
-                  ]}
-                  className="w-full !min-w-0"
-                />
-              </div>
-
-              <div className="min-w-0">
-                <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                  Order
-                </label>
-                <WSelect
-                  ariaLabel="Sort direction"
-                  value={sortDir}
-                  onChange={(value) => {
-                    setSortDir(value as "asc" | "desc");
-                    setPage(1);
-                  }}
-                  options={[
-                    { value: "desc", label: "Newest / Desc" },
-                    { value: "asc", label: "Oldest / Asc" },
-                  ]}
-                  className="w-full !min-w-0"
-                />
-              </div>
-
-              <div className="min-w-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!hasFilters}
-                  onClick={resetFiltersForTable}
-                  className="h-9 w-full whitespace-nowrap"
-                >
-                  <RotateCcw size={13} aria-hidden="true" />
-                  Clear filters
-                </Button>
-              </div>
-            </div>
-          </div>
+          <WorkspaceFilterBar
+            ariaLabel={`Filter rows in ${selectedTable}`}
+            leadingSlot={
+              <WSelect
+                ariaLabel="Select database table"
+                value={selectedTable}
+                onChange={handleSelectTable}
+                options={(browsableTables.length
+                  ? browsableTables
+                  : [selectedTable]
+                ).map((table) => ({
+                  value: table,
+                  label: table,
+                }))}
+                className="h-8 !min-w-[165px] max-w-[220px] text-xs"
+              />
+            }
+            search={{
+              value: searchInput,
+              onChange: setSearchInput,
+              placeholder: `Search in ${selectedTable}…`,
+              ariaLabel: `Search in ${selectedTable}`,
+            }}
+            facets={explorerFacets}
+            sort={{
+              label: "Sort",
+              ariaLabel: "Sort rows by column",
+              value: sortBy,
+              defaultValue: "__auto__",
+              options: [
+                {
+                  value: "__auto__",
+                  label: data?.sort_by ? `Default (${data.sort_by})` : "Default",
+                },
+                ...sortableColumns.map((col) => ({
+                  value: col.name,
+                  label: col.name,
+                })),
+              ],
+              onChange: (value) => {
+                setSortBy(value);
+                setPage(1);
+              },
+            }}
+            resultCount={data?.total}
+            resultLabel="rows"
+            onReset={resetFiltersForTable}
+            resetLabel="Clear filters"
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -694,11 +648,25 @@ export function ImportantDataExplorer({
                       colSpan={Math.max(1, visibleColumns.length + 1)}
                       className="px-4 py-10 text-center text-xs text-[var(--eflow-text-muted)]"
                     >
-                      {error
-                        ? "Table records could not be loaded."
-                        : hasFilters
-                          ? `No rows in ${selectedTable} match these filters.`
-                          : `${selectedTable} has no records yet.`}
+                      {error ? (
+                        "Table records could not be loaded."
+                      ) : hasFilters ? (
+                        <div className="flex flex-col items-center gap-2.5">
+                          <span>
+                            No rows in {selectedTable} match these filters.
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={resetFiltersForTable}
+                          >
+                            Clear filters
+                          </Button>
+                        </div>
+                      ) : (
+                        `${selectedTable} has no records yet.`
+                      )}
                     </td>
                   </tr>
                 ) : (

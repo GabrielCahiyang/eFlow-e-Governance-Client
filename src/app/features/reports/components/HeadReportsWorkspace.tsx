@@ -1,25 +1,31 @@
 import { getPhilippineCalendarDate } from '../../../shared/calendarDates';
-import { DateInput } from '../../../components/ui/DateInput';
 import { useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   BarChart3,
   BriefcaseBusiness,
+  Calendar as CalendarIcon,
   ClipboardCheck,
+  Clock3,
   FileCheck2,
   FolderKanban,
   History,
   Rows3,
+  Tag,
+  UserRound,
   Users,
 } from "lucide-react";
+import {
+  WorkspaceFilterBar,
+  parseManilaDayEndMs,
+  parseManilaDayStartMs,
+} from "../../../components/ui/filters";
 import { TaskDetailDrawer } from "../../task-inspector";
 import { useDepartmentTeamAnalytics } from "../../team-management";
 import {
   Card,
   ExportMenu,
-  SearchInput,
   SectionEmpty,
-  WSelect,
 } from "../../../components/workflow/primitives";
 import { WorkspaceLoadingSkeleton } from "../../../components/workflow/WorkspaceLoadingSkeleton";
 import { exportCsv, exportPdf } from "../../../services/reportService";
@@ -55,11 +61,8 @@ const reportIcons: Record<DepartmentReportKind, ReactNode> = {
 };
 
 const dateInputTime = (value: string, end = false): number | undefined => {
-  if (!value) return undefined;
-  const time = new Date(
-    `${value}T${end ? "23:59:59.999" : "00:00:00"}`,
-  ).getTime();
-  return Number.isFinite(time) ? time : undefined;
+  const ms = end ? parseManilaDayEndMs(value) : parseManilaDayStartMs(value);
+  return ms ?? undefined;
 };
 
 export function HeadReportsWorkspace({ embedded = false }: { embedded?: boolean } = {}) {
@@ -245,21 +248,6 @@ export function HeadReportsWorkspace({ embedded = false }: { embedded?: boolean 
           >
             Refresh reports
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setSearch("");
-              setPersonId("all");
-              setProjectId("all");
-              setStatus("all");
-              setPeriod("0");
-              setFromDate("");
-              setToDate("");
-            }}
-          >
-            Clear filters
-          </Button>
         </div>
       </div>
       {analytics.refreshing && <p role="status">Refreshing reports…</p>}
@@ -348,88 +336,116 @@ export function HeadReportsWorkspace({ embedded = false }: { embedded?: boolean 
                 subtitle={definition.description}
                 bodyClassName="p-0"
               >
-                <div className="eflow-analytics-filters lg:sticky lg:top-3 z-10 space-y-2 border-b border-border bg-card/95 p-3">
-                  <div className="flex flex-wrap gap-2">
-                    <SearchInput
-                      value={search}
-                      onChange={setSearch}
-                      placeholder="Search visible report fields…"
-                      className="min-w-[230px] flex-1"
-                    />
-                    <WSelect
-                      ariaLabel="Report person"
-                      value={personId}
-                      onChange={setPersonId}
-                      options={[
-                        { value: "all", label: "All people" },
-                        ...analytics.deptEmployees.map((employee) => ({
+                <div className="lg:sticky lg:top-3 z-10 border-b border-border bg-card/95 p-3">
+                  <WorkspaceFilterBar
+                    ariaLabel="Report filters"
+                    mobileTitle="Report filters"
+                    search={{
+                      value: search,
+                      onChange: setSearch,
+                      placeholder: "Search visible report fields…",
+                      ariaLabel: "Search visible report fields",
+                      maxLength: 120,
+                    }}
+                    facets={[
+                      {
+                        id: "person",
+                        kind: "select",
+                        label: "Person",
+                        icon: <UserRound size={14} aria-hidden="true" />,
+                        value: personId,
+                        defaultValue: "all",
+                        allLabel: "All people",
+                        options: analytics.deptEmployees.map((employee) => ({
                           value: employee.id,
                           label: employee.name,
                         })),
-                      ]}
-                    />
-                    <WSelect
-                      ariaLabel="Report project"
-                      value={projectId}
-                      onChange={setProjectId}
-                      options={[
-                        { value: "all", label: "All projects" },
-                        ...analytics.projects.map((project) => ({
+                        hidden: analytics.deptEmployees.length === 0,
+                        onChange: setPersonId,
+                      },
+                      {
+                        id: "project",
+                        kind: "select",
+                        label: "Project",
+                        icon: <FolderKanban size={14} aria-hidden="true" />,
+                        value: projectId,
+                        defaultValue: "all",
+                        allLabel: "All projects",
+                        options: analytics.projects.map((project) => ({
                           value: project.id,
                           label: project.title,
                         })),
-                      ]}
-                    />
-                    <WSelect
-                      ariaLabel="Report status"
-                      value={status}
-                      onChange={setStatus}
-                      options={[
-                        { value: "all", label: "All statuses" },
-                        ...statuses.map((value) => {
+                        hidden: analytics.projects.length === 0,
+                        onChange: setProjectId,
+                      },
+                      {
+                        id: "status",
+                        kind: "select",
+                        label: "Status",
+                        icon: <Tag size={14} aria-hidden="true" />,
+                        value: status,
+                        defaultValue: "all",
+                        allLabel: "All statuses",
+                        options: statuses.map((value) => {
                           const readable = value.replace(/_/g, " ");
                           return {
                             value,
                             label: readable.charAt(0).toUpperCase() + readable.slice(1),
                           };
                         }),
-                      ]}
-                    />
-                    <WSelect
-                      ariaLabel="Report period"
-                      value={period}
-                      onChange={setPeriod}
-                      options={[
-                        { value: "7", label: "Last 7 days" },
-                        { value: "30", label: "Last 30 days" },
-                        { value: "90", label: "Last 90 days" },
-                        { value: "0", label: "All time" },
-                        { value: "custom", label: "Custom dates" },
-                      ]}
-                    />
-                  </div>
-                  {period === "custom" && (
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-                      <label className="flex items-center gap-1.5 [&_.eflow-date-input-wrap]:w-[132px]">
-                        <span>From</span>
-                        <DateInput
-                          max={toDate || getPhilippineCalendarDate()}
-                          value={fromDate}
-                          onChange={(event) => { const day = event.target.value; if (day > getPhilippineCalendarDate()) return; setFromDate(day); if (toDate && day > toDate) setToDate(day); }}
-                          className="h-[34px] rounded-lg border border-border bg-card pl-2.5 text-[12px] text-foreground"
-                        />
-                      </label>
-                      <label className="flex items-center gap-1.5 [&_.eflow-date-input-wrap]:w-[132px]">
-                        <span>To</span>
-                        <DateInput
-                          min={fromDate || undefined} max={getPhilippineCalendarDate()}
-                          value={toDate}
-                          onChange={(event) => { const day = event.target.value; if (day > getPhilippineCalendarDate()) return; setToDate(day); if (day && fromDate > day) setFromDate(day); }}
-                          className="h-[34px] rounded-lg border border-border bg-card pl-2.5 text-[12px] text-foreground"
-                        />
-                      </label>
-                    </div>
-                  )}
+                        hidden: statuses.length === 0,
+                        onChange: setStatus,
+                      },
+                      {
+                        id: "period",
+                        kind: "select",
+                        label: "Period",
+                        icon: <Clock3 size={14} aria-hidden="true" />,
+                        value: period === "custom" ? "0" : period,
+                        defaultValue: "0",
+                        allLabel: "All time",
+                        options: [
+                          { value: "7", label: "Last 7 days" },
+                          { value: "30", label: "Last 30 days" },
+                          { value: "90", label: "Last 90 days" },
+                        ],
+                        onChange: (next) => {
+                          setPeriod(next);
+                          if (next !== "custom") {
+                            setFromDate("");
+                            setToDate("");
+                          }
+                        },
+                      },
+                      {
+                        id: "dates",
+                        kind: "date-range",
+                        label: "Date range",
+                        icon: <CalendarIcon size={14} aria-hidden="true" />,
+                        from: fromDate,
+                        to: toDate,
+                        maxDate: getPhilippineCalendarDate(),
+                        presetMode: "past",
+                        onChange: ({ from, to }) => {
+                          setFromDate(from);
+                          setToDate(to);
+                          setPeriod(from || to ? "custom" : "0");
+                        },
+                      },
+                    ]}
+                    resultCount={rows.length}
+                    resultLabel="rows"
+                    onReset={() => {
+                      setSearch("");
+                      setPersonId("all");
+                      setProjectId("all");
+                      setStatus("all");
+                      setPeriod("0");
+                      setFromDate("");
+                      setToDate("");
+                    }}
+                    resetLabel="Clear filters"
+                  />
                 </div>
                 {rows.length ? (
                   <DepartmentReportTable

@@ -20,9 +20,9 @@ if (!window.matchMedia) {
 }
 
 describe('ProjectViewFilters and TableToolbar UI controls', () => {
-  it('renders bordered select pills, grouped date range controls, and active filter indicators', () => {
+  it('renders Option B+ interactive chips, sort control, live status, and clears filters cleanly', () => {
     const onChange = vi.fn();
-    const { container } = render(
+    render(
       <ProjectViewFilters
         value={{ ...EMPTY_PROJECT_FILTERS, status: 'todo', dateFrom: '2026-10-01' }}
         onChange={onChange}
@@ -32,11 +32,9 @@ describe('ProjectViewFilters and TableToolbar UI controls', () => {
       />,
     );
 
-    expect(container.querySelectorAll('.pv-select-field')).toHaveLength(4);
-    expect(container.querySelector('.pv-date-range')).toBeTruthy();
-    expect(container.querySelectorAll('.pv-date-field')).toHaveLength(2);
-    expect(screen.getByLabelText('Filter status').closest('.pv-select-field')?.getAttribute('data-active')).toBe('true');
-    expect(screen.getByLabelText('Filter date from').closest('.pv-date-field')?.getAttribute('data-active')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Status:.*To Do/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Due date:.*From 10\/01\/2026/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sort tasks' })).toBeTruthy();
     expect(screen.getByRole('status').textContent).toBe('3 visible tasks');
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));

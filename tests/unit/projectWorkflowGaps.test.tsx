@@ -29,11 +29,11 @@ describe('project portfolio and route restoration',()=>{
     expect(screen.queryByRole('button',{name:'Archive'})).toBeNull();
     const order=()=>screen.getAllByRole('button').map(button=>button.textContent).filter(title=>['Alpha','Beta','Archive'].includes(title||''));
     expect(order()).toEqual(['Beta','Alpha']);
-    fireEvent.change(screen.getByLabelText('Sort projects'),{target:{value:'name'}});expect(order()).toEqual(['Alpha','Beta']);
-    fireEvent.change(screen.getByLabelText('Lead office'),{target:{value:'partner'}});expect(order()).toEqual(['Beta']);
+    fireEvent.click(screen.getByRole('button',{name:'Sort projects'}));fireEvent.click(screen.getByRole('option',{name:'Project name'}));expect(order()).toEqual(['Alpha','Beta']);
+    fireEvent.click(screen.getByRole('button',{name:'Filter'}));fireEvent.click(screen.getByRole('menuitem',{name:'Lead office'}));fireEvent.click(screen.getByRole('option',{name:'Partner Office'}));expect(order()).toEqual(['Beta']);
     fireEvent.click(screen.getByRole('button',{name:'Beta'}));expect(open).toHaveBeenCalledWith('b');
     fireEvent.change(screen.getByLabelText('Search projects'),{target:{value:'no match'}});expect(screen.getByText('No projects match these filters')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));fireEvent.change(screen.getByLabelText('Status'),{target:{value:'archived'}});expect(order()).toEqual(['Archive']);
+    fireEvent.click(screen.getAllByRole('button',{name:'Clear filters'})[0]);fireEvent.click(screen.getByRole('button',{name:'Filter'}));fireEvent.click(screen.getByRole('menuitem',{name:'Status'}));fireEvent.click(screen.getByRole('option',{name:'Archived'}));expect(order()).toEqual(['Archive']);
     expect(screen.queryByRole('button',{name:'Create project'})).toBeNull();
   });
   it('offers creation in a truly empty authorized portfolio',async()=>{

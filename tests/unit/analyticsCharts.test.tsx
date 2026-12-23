@@ -67,7 +67,9 @@ it("opens a real task from detailed analytics and applies a deadline range", () 
   render(
     <DeliveryAnalytics input={input} initialTable="tasks" onOpenTask={open} />,
   );
-  fireEvent.change(screen.getByLabelText("Deadline from"), {
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Deadline" }));
+  fireEvent.change(screen.getByLabelText("Deadline From"), {
     target: { value: "2026-11-04" },
   });
   const table = screen.getByRole("table", { name: "Task analytics" });
@@ -102,7 +104,9 @@ it("opens project analysis from the office selector and drills down to task reco
   const open = vi.fn();
   render(<DeliveryAnalytics input={input} projectAnalysis onOpenTask={open} />);
   expect(screen.getByRole("region", { name: "Project completion" })).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p" } });
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Project" }));
+  fireEvent.click(screen.getByRole("option", { name: "Seminar" }));
   const team = screen.getByRole("table", { name: "Team comparison" });
   fireEvent.click(within(team).getByRole("button", { name: "Tasks as lead" }));
   expect(within(team).getByRole("columnheader", { name: "Tasks as lead" }).getAttribute("aria-sort")).toBe("ascending");
@@ -115,6 +119,63 @@ it("opens project analysis from the office selector and drills down to task reco
   expect(await within(records).findByText("No lead transfers found.")).toBeTruthy();
   fireEvent.click(within(records).getByRole("button", { name: "Prepare", exact: true }));
   expect(open).toHaveBeenCalledWith(input.tasks[0]);
-  fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Project:.*Seminar/i }));
+  fireEvent.click(screen.getByRole("option", { name: "All projects" }));
   expect(screen.queryByRole("heading", { name: "Project analysis" })).toBeNull();
+});
+
+it("keeps delivery chart panels at a static scrollable height, shows more than 8 entries, and uses MM/DD/YYYY week ranges", () => {
+  const manyInput: AnalyticsInput = {
+    people: Array.from({ length: 10 }, (_, i) => ({
+      id: `person-${i + 1}`,
+      name: `Member ${String(i + 1).padStart(2, "0")}`,
+    })),
+    projects: Array.from({ length: 10 }, (_, i) => ({
+      id: `proj-${i + 1}`,
+      title: `Project ${String(i + 1).padStart(2, "0")}`,
+      status: "active",
+    })),
+    tasks: Array.from({ length: 10 }, (_, i) => ({
+      id: `task-${i + 1}`,
+      title: `Task ${i + 1}`,
+      status: "todo",
+      assigneeId: `person-${i + 1}`,
+      linkedProjectId: `proj-${i + 1}`,
+      deadline: "2026-12-30",
+      createdAt: 1,
+      updatedAt: 1,
+    })) as any,
+    facts: {
+      subtasks: [],
+      progress: [],
+      submissions: [],
+      statusHistory: [],
+      evidence: [],
+    },
+    now: Date.parse("2026-12-23T00:00:00+08:00"),
+  };
+
+  render(<DeliveryAnalytics input={manyInput} onOpenTask={vi.fn()} />);
+
+  for (const title of [
+    "Task status",
+    "Project completion",
+    "Team workload",
+    "Weekly completions",
+  ]) {
+    expect(
+      screen.getByRole("region", { name: title }).classList.contains("ea-panel--chart"),
+    ).toBe(true);
+  }
+
+  expect(
+    within(screen.getByRole("region", { name: "Project completion" })).getByText("Project 10"),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "Team workload" })).getByText("Member 10"),
+  ).toBeTruthy();
+
+  const weekly = screen.getByRole("region", { name: "Weekly completions" });
+  expect(weekly.textContent).toMatch(/\d{2}\/\d{2}\/\d{4} to \d{2}\/\d{2}\/\d{4}/);
+  expect(weekly.textContent).not.toMatch(/\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
 });

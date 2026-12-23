@@ -15,6 +15,7 @@ import './taskList.css';
 
 export function ListBoardView({
   tasks,
+  hideLocalSearch = false,
   role,
   employees,
   employeeNotes,
@@ -32,6 +33,7 @@ export function ListBoardView({
   onUndoRequest,
 }: {
   tasks: Task[];
+  hideLocalSearch?: boolean;
   role: "head" | "member";
   employees: Employee[];
   employeeNotes?: EmployeeNotesMap;
@@ -56,22 +58,24 @@ export function ListBoardView({
 
   return (
     <div className="eflow-task-list w-full min-w-0 flex flex-col">
-      {/* Search bar */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-        <VibeSearch
-          value={searchQuery}
-          onChange={setSearchQuery}
-          onClear={() => setSearchQuery("")}
-          placeholder="Search tasks, teams, tags…"
-          inputAriaLabel="Search tasks"
-          showClearIcon
-          size="small"
-          className="w-full max-w-[380px]"
-        />
-        <div className="eflow-tabular text-[12px] font-medium text-muted-foreground">
-          {filteredTasks.length} task{filteredTasks.length !== 1 ? "s" : ""}
+      {/* Search bar (hidden when MondayBoard provides the shared Option B+ toolbar) */}
+      {!hideLocalSearch && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+          <VibeSearch
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onClear={() => setSearchQuery("")}
+            placeholder="Search tasks, teams, tags…"
+            inputAriaLabel="Search tasks"
+            showClearIcon
+            size="small"
+            className="w-full max-w-[380px]"
+          />
+          <div className="eflow-tabular text-[12px] font-medium text-muted-foreground">
+            {filteredTasks.length} task{filteredTasks.length !== 1 ? "s" : ""}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Table */}
       <div className="overflow-hidden rounded-[10px] border border-border bg-card">

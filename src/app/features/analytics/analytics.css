@@ -90,6 +90,22 @@
   padding: 18px 20px;
   background: var(--eflow-surface, var(--card));
 }
+.ea-panel--chart {
+  display: flex;
+  flex-direction: column;
+  height: 320px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.ea-panel--chart > h2 {
+  flex-shrink: 0;
+}
+.ea-panel--chart > .ea-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .ea-panel h2 {
   font-size: 14px;
   font-weight: 600;
@@ -264,6 +280,95 @@
   border-radius: 4px;
   transition: width 0.25s ease;
 }
+.ea-panel--chart .ea-donut {
+  flex: 1;
+  min-height: 0;
+  flex-wrap: nowrap;
+}
+.ea-panel--chart .ea-legend {
+  max-height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 2px 6px 2px 2px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--eflow-border, var(--border)) transparent;
+}
+.ea-panel--chart .ea-legend button {
+  flex-shrink: 0;
+}
+.ea-panel--chart .ea-bars {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  gap: 8px;
+  padding: 2px 6px 4px 2px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--eflow-border, var(--border)) transparent;
+}
+.ea-panel--chart .ea-bars button {
+  flex-shrink: 0;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+}
+.ea-panel--chart .ea-attention-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--eflow-border, var(--border)) transparent;
+}
+.ea-panel--chart .ea-legend button:focus-visible,
+.ea-panel--chart .ea-bars button:focus-visible {
+  outline-offset: -2px;
+}
+.ea-panel--chart .ea-legend::-webkit-scrollbar,
+.ea-panel--chart .ea-bars::-webkit-scrollbar,
+.ea-panel--chart .ea-attention-list::-webkit-scrollbar,
+.ea-table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.ea-panel--chart .ea-legend::-webkit-scrollbar-thumb,
+.ea-panel--chart .ea-bars::-webkit-scrollbar-thumb,
+.ea-panel--chart .ea-attention-list::-webkit-scrollbar-thumb,
+.ea-table-wrap::-webkit-scrollbar-thumb {
+  background: var(--eflow-border, var(--border));
+  border-radius: 999px;
+}
+.ea-panel--chart .ea-legend::-webkit-scrollbar-track,
+.ea-panel--chart .ea-bars::-webkit-scrollbar-track,
+.ea-panel--chart .ea-attention-list::-webkit-scrollbar-track,
+.ea-table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+@container (max-width: 390px) {
+  .ea-panel--chart .ea-donut {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .ea-panel--chart .ea-donut svg {
+    width: 124px;
+    height: 124px;
+    flex: 0 0 124px;
+    align-self: center;
+  }
+  .ea-panel--chart .ea-legend {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .ea-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -336,10 +441,17 @@
 }
 .ea-table-wrap {
   overflow: auto;
+  max-height: 480px;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--card);
   max-width: 100%;
+}
+.ea-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 .ea-table {
   border-collapse: collapse;

@@ -1,19 +1,20 @@
 import { EmptyState } from '../../../components/ui/EmptyState';
-import { DateInput } from '../../../components/ui/DateInput';
 import { useEffect, useMemo, useState } from "react";
 import {
   AttentionBox,
   Button,
-  Search as VibeSearch,
 } from "@vibe/core";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import {
   BookOpenCheck,
+  Calendar as CalendarIcon,
   CheckCircle2,
+  Layers,
   Plus,
   Scale,
 } from "lucide-react";
+import { WorkspaceFilterBar } from "../../../components/ui/filters";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useGeneralJournal } from "../hooks/useGeneralJournal";
 import { DEFAULT_BUDGET_PAGE_SIZE, useBudgetPagination } from "../hooks/useBudgetPagination";
@@ -102,8 +103,8 @@ function GeneralJournalView({
       }))
       .filter(
         (entry) =>
-          entry.entryDate >= startDate &&
-          entry.entryDate <= endDate &&
+          (!startDate || entry.entryDate >= startDate) &&
+          (!endDate || entry.entryDate <= endDate) &&
           entry.lines.length > 0 &&
           (!needle ||
             `${entry.referenceNumber} ${entry.memo} ${entry.postedByName || ""} ${entry.lines.map((line) => `${line.accountCode} ${line.accountTitle}`).join(" ")}`
@@ -211,43 +212,64 @@ function GeneralJournalView({
               </Button>
             )}
         </header>
-        <div className="eflow-accounting-filter-bar">
-          <VibeSearch
-            className="eflow-budget-register-search"
-            clearIconLabel="Clear journal search"
-            inputAriaLabel="Search journal"
-            onChange={(next) => setQuery(next.slice(0, 120))}
-            onClear={() => setQuery("")}
-            placeholder="Search voucher, account, memo, or recorder…"
-            showClearIcon
-            size="small"
-            value={query}
+        <div className="border-b border-border p-3">
+          <WorkspaceFilterBar
+            ariaLabel="Journal filters"
+            mobileTitle="Journal filters"
+            search={{
+              value: query,
+              onChange: (next) => setQuery(next.slice(0, 120)),
+              placeholder: "Search voucher, account, memo, or recorder…",
+              ariaLabel: "Search journal",
+              maxLength: 120,
+            }}
+            facets={[
+              {
+                id: "dates",
+                kind: "date-range",
+                label: "Entry date",
+                icon: <CalendarIcon size={14} aria-hidden="true" />,
+                from: startDate,
+                to: endDate,
+                defaultFrom: `${fiscalYear}-01-01`,
+                defaultTo: `${fiscalYear}-12-31`,
+                fromLabel: "Start date",
+                toLabel: "End date",
+                presetMode: "past",
+                onChange: ({ from, to }) => {
+                  setStartDate(from);
+                  setEndDate(to);
+                },
+              },
+              {
+                id: "classification",
+                kind: "select",
+                label: "Account class",
+                icon: <Layers size={14} aria-hidden="true" />,
+                value: classification,
+                defaultValue: "all",
+                allLabel: "All account classes",
+                options: [
+                  { value: "asset", label: "Assets" },
+                  { value: "liability", label: "Liabilities" },
+                  { value: "equity", label: "Equity" },
+                  { value: "income", label: "Income" },
+                  { value: "expense", label: "Expenses" },
+                ],
+                onChange: setClassification,
+              },
+            ]}
+            resultCount={filteredEntries.length}
+            totalCount={journal.entries.length}
+            resultLabel="entries"
+            onReset={() => {
+              setQuery("");
+              setClassification("all");
+              setStartDate(`${fiscalYear}-01-01`);
+              setEndDate(`${fiscalYear}-12-31`);
+            }}
+            resetLabel="Clear filters"
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <JournalDateInput
-              ariaLabel="Journal start date"
-              value={startDate}
-              onChange={setStartDate}
-            />
-            <JournalDateInput
-              ariaLabel="Journal end date"
-              value={endDate}
-              onChange={setEndDate}
-            />
-            <select
-              aria-label="Account classification"
-              value={classification}
-              onChange={(event) => setClassification(event.target.value)}
-              className="h-10 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground"
-            >
-              <option value="all">All account classes</option>
-              <option value="asset">Assets</option>
-              <option value="liability">Liabilities</option>
-              <option value="equity">Equity</option>
-              <option value="income">Income</option>
-              <option value="expense">Expenses</option>
-            </select>
-          </div>
         </div>
         {journal.loading ? (
           <JournalTableSkeleton label="Loading balanced entries…" />
@@ -363,7 +385,27 @@ function GeneralJournalView({
           />
           </>
         ) : (
-          <EmptyState illustration="search" title="No journal entries match" description="Cash releases and settled liquidations post here automatically."/>
+          <EmptyState
+            illustration="search"
+            title="No journal entries match"
+            description="Cash releases and settled liquidations post here automatically."
+            action={
+              (query || classification !== "all" || startDate !== `${fiscalYear}-01-01` || endDate !== `${fiscalYear}-12-31`) ? (
+                <Button
+                  kind="secondary"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setClassification("all");
+                    setStartDate(`${fiscalYear}-01-01`);
+                    setEndDate(`${fiscalYear}-12-31`);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
         )}
       </section>
       {receipt && (
@@ -465,26 +507,5 @@ function JournalMetric({
       </div>
       <div className="eflow-accounting-kpi__note">{note}</div>
     </m.div>
-  );
-}
-
-function JournalDateInput({
-  ariaLabel,
-  value,
-  onChange,
-}: {
-  ariaLabel: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="relative block min-w-[150px] flex-1 sm:flex-none">
-      <DateInput
-        aria-label={ariaLabel}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-10 w-full min-w-0 cursor-pointer rounded-lg border border-border bg-card px-3 text-sm text-foreground"
-      />
-    </label>
   );
 }

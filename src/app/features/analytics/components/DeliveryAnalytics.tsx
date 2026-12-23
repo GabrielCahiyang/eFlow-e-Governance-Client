@@ -1,6 +1,18 @@
 import { useMemo, useState } from "react";
-import { BarChart3, FilterX, FolderKanban, UsersRound } from "lucide-react";
-import { DateInput } from "../../../components/ui/DateInput";
+import {
+  BarChart3,
+  Calendar as CalendarIcon,
+  FolderKanban,
+  Tag,
+  UserRound,
+  UsersRound,
+} from "lucide-react";
+import {
+  WorkspaceFilterBar,
+  type FilterCustomChip,
+  type WorkspaceFilterFacet,
+} from "../../../components/ui/filters";
+import { formatManilaDate } from "../../../shared/calendarDisplay";
 import { useAnalyticsFunding } from "../hooks/useAnalyticsFunding";
 import {
   deliveryRows,
@@ -95,15 +107,49 @@ export function DeliveryAnalytics({
     setShowDetails(true);
     setTable("tasks");
   };
-  const projectSelector = (
-    <label>
-      Project
-      <select aria-label="Project" value={filters.project} onChange={event => update({ project: event.target.value })}>
-        <option value="">All projects</option>
-        {input.projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
-      </select>
-    </label>
+  const projectOptions = useMemo(
+    () => input.projects.map((project) => ({ value: project.id, label: project.title })),
+    [input.projects],
   );
+  const personOptions = useMemo(
+    () => input.people.map((person) => ({ value: person.id, label: person.name })),
+    [input.people],
+  );
+  const overdueCount = useMemo(
+    () => all.filter((r) => r.overdue).length,
+    [all],
+  );
+  const SPECIAL_LABELS: Record<string, string> = {
+    prerequisites: "Prerequisites pending",
+    active: "Open work only",
+    unassigned: "Needs a task lead",
+    today: "Due today",
+    soon: "Due soon",
+  };
+  const externalChips: FilterCustomChip[] = [];
+  if (special) {
+    externalChips.push({
+      id: "special",
+      label: SPECIAL_LABELS[special] || special,
+      onRemove: () => setSpecial(""),
+    });
+  }
+  if (trendIds) {
+    externalChips.push({
+      id: "trend-week",
+      label: `Selected week (${trendIds.length})`,
+      onRemove: () => setTrendIds(null),
+    });
+  }
+  const resetAllFilters = () => {
+    setFilters({
+      ...EMPTY_ANALYTICS_FILTERS,
+      project: fixedProject || "",
+    });
+    setTrendIds(null);
+    setSpecial("");
+    setLimit(25);
+  };
   const invalidRange =
     !!filters.from && !!filters.to && filters.from > filters.to;
   const trusted = !error && !loading && !invalidRange,
@@ -221,7 +267,27 @@ export function DeliveryAnalytics({
       )}
       {showProjectAnalysis && selectedProject && (
         <>
-          {!fixedProject && <div className="ea-filters ea-project-picker">{projectSelector}</div>}
+          {!fixedProject && (
+            <WorkspaceFilterBar
+              ariaLabel="Project analysis scope"
+              facets={[
+                {
+                  id: "project",
+                  kind: "select",
+                  label: "Project",
+                  icon: <FolderKanban size={14} aria-hidden="true" />,
+                  value: filters.project,
+                  allLabel: "All projects",
+                  options: projectOptions,
+                  alwaysShowChip: true,
+                  removable: true,
+                  onChange: (value) => update({ project: value }),
+                },
+              ]}
+              onReset={() => update({ project: "" })}
+              resetLabel="All projects"
+            />
+          )}
           <ProjectAnalysis key={selectedProject.id} project={selectedProject} input={input} onOpenTask={onOpenTask}
             onOpenProject={onOpenProject && (() => onOpenProject(selectedProject.id))} />
         </>
@@ -241,86 +307,82 @@ export function DeliveryAnalytics({
         ))}
       </div>
       {!overview && (
-        <div className="ea-filters" role="group" aria-label="Analytics filters">
-          {!fixedProject && !showProjectAnalysis && projectSelector}
-          <label>
-            Person
-            <select
-              value={filters.person}
-              onChange={(e) => update({ person: e.target.value })}
-            >
-              <option value="">All people</option>
-              {input.people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Status
-            <select
-              value={filters.status}
-              onChange={(e) => update({ status: e.target.value })}
-            >
-              <option value="">All statuses</option>
-              {states.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Deadline from
-            <DateInput
-              value={filters.from}
-              max={filters.to || undefined}
-              onChange={(e) => update({ from: e.target.value })}
-            />
-          </label>
-          <label>
-            Deadline to
-            <DateInput
-              min={filters.from || undefined}
-              value={filters.to}
-              onChange={(e) => update({ to: e.target.value })}
-            />
-          </label>
-          <label>
-            Search
-            <input
-              type="search"
-              maxLength={120}
-              placeholder="Task, project or lead"
-              value={filters.query}
-              onChange={(e) => update({ query: e.target.value })}
-            />
-          </label>
-          <label className="ea-checkbox">
-            <input
-              type="checkbox"
-              checked={filters.overdue}
-              onChange={(e) => update({ overdue: e.target.checked })}
-            />
-            Overdue only
-          </label>
-          <button
-            type="button"
-            className="ea-button"
-            onClick={() => {
-              setFilters({
-                ...EMPTY_ANALYTICS_FILTERS,
-                project: fixedProject || "",
-              });
-              setTrendIds(null);
-              setSpecial("");
-            }}
-          >
-            <FilterX size={15} />
-            Clear filters
-          </button>
-        </div>
+        <WorkspaceFilterBar
+          ariaLabel="Analytics filters"
+          mobileTitle="Analytics filters"
+          search={{
+            value: filters.query,
+            onChange: (query) => update({ query }),
+            placeholder: "Search task, project, or lead…",
+            ariaLabel: "Search task, project, or lead",
+            maxLength: 120,
+          }}
+          facets={
+            [
+              {
+                id: "overdue",
+                kind: "toggle",
+                label: "Overdue",
+                activeLabel: "Overdue only",
+                checked: filters.overdue,
+                count: overdueCount,
+                tone: "danger",
+                pinned: true,
+                onChange: (overdue) => update({ overdue }),
+              },
+              {
+                id: "project",
+                kind: "select",
+                label: "Project",
+                icon: <FolderKanban size={14} aria-hidden="true" />,
+                value: filters.project,
+                allLabel: "All projects",
+                options: projectOptions,
+                hidden: Boolean(fixedProject || showProjectAnalysis || projectOptions.length === 0),
+                onChange: (project) => update({ project }),
+              },
+              {
+                id: "person",
+                kind: "select",
+                label: "Person",
+                icon: <UserRound size={14} aria-hidden="true" />,
+                value: filters.person,
+                allLabel: "All people",
+                options: personOptions,
+                hidden: personOptions.length === 0,
+                onChange: (person) => update({ person }),
+              },
+              {
+                id: "status",
+                kind: "select",
+                label: "Status",
+                icon: <Tag size={14} aria-hidden="true" />,
+                value: filters.status,
+                allLabel: "All statuses",
+                options: states.map(({ id, label }) => ({ value: id, label })),
+                onChange: (status) => update({ status }),
+              },
+              {
+                id: "deadline",
+                kind: "date-range",
+                label: "Deadline",
+                icon: <CalendarIcon size={14} aria-hidden="true" />,
+                from: filters.from,
+                to: filters.to,
+                fromLabel: "From",
+                toLabel: "To",
+                presetMode: "upcoming",
+                onChange: ({ from, to }) => update({ from, to }),
+              },
+            ] satisfies WorkspaceFilterFacet[]
+          }
+          externalChips={externalChips}
+          resultCount={shown.length}
+          totalCount={all.length}
+          resultLabel="tasks"
+          onReset={resetAllFilters}
+          resetLabel="Clear filters"
+        />
       )}
       {trusted && (
         <>
@@ -333,15 +395,13 @@ export function DeliveryAnalytics({
             <AnalyticsBars
               title="Project completion"
               unit="completed"
-              items={projects
-                .slice(0, 8)
-                .map(({ project, own, done }) => ({
-                  id: project.id,
-                  label: project.title,
-                  value: done,
-                  total: own.length,
-                  secondary: `${done} of ${own.length} tasks complete · ${own.length ? Math.round((done / own.length) * 100) : 0}%`,
-                }))}
+              items={projects.map(({ project, own, done }) => ({
+                id: project.id,
+                label: project.title,
+                value: done,
+                total: own.length,
+                secondary: `${done} of ${own.length} tasks complete · ${own.length ? Math.round((done / own.length) * 100) : 0}%`,
+              }))}
               onSelect={(id) => {
                 showTasks({ project: id, status: "" });
               }}
@@ -353,7 +413,6 @@ export function DeliveryAnalytics({
                 .sort(
                   (a, b) => b.active - a.active || a.name.localeCompare(b.name),
                 )
-                .slice(0, 8)
                 .map((p) => ({
                   id: p.id,
                   label: p.name,
@@ -372,7 +431,7 @@ export function DeliveryAnalytics({
                 id: week.from,
                 label: week.label,
                 value: week.count,
-                secondary: `${week.from} to ${week.to}`,
+                secondary: `${formatManilaDate(week.from, week.from)} to ${formatManilaDate(week.to, week.to)}`,
               }))}
               onSelect={(id) => {
                 setTrendIds(trend.find((w) => w.from === id)?.ids || []);
@@ -415,7 +474,7 @@ export function DeliveryAnalytics({
                   if (id !== "overdue") setSpecial(id);
                 }}
               />
-              <section className="ea-panel">
+              <section className="ea-panel ea-panel--chart">
                 <h2>Needs attention</h2>
                 {rows.some(
                   (r) =>

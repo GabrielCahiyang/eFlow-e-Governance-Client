@@ -361,3 +361,7 @@ For in-depth operational flow specifications, consult the companion documentatio
 - [AI Quick Tunnel & Gateway Integration](docs/ai-quick-tunnel.md): Dynamic Cloudflare tunnel discovery, JWT verification, and FIFO queuing.
 - [Feature Inventory & Compatibility Baseline](docs/feature-inventory.md): Authoritative registry of all role routes and system screens.
 - [Database Schema & Migration Order](supabase/README.md): Sequential guide for applying database migrations.
+
+## Optional LEDIPO account backend
+
+The full app still starts with `npm run dev` and uses the existing Python gateway by default. Leave `VITE_EFLOW_ACCOUNT_BACKEND` unset or set it to `gateway` for normal multi-office use. For a dedicated LEDIPO installation only, deploy `admin-accounts` and `invitations-onboarding` with their shared module and configuration, set `EFLOW_APP_URL`, `RESEND_API_KEY` and `RESEND_FROM_EMAIL` on the server, then set `VITE_EFLOW_ACCOUNT_BACKEND=edge` and restart Vite. The functions require one active office with slug `ledipo`. Account management, office invitations, activation, onboarding, team reads, recovery, moderation and notification email use Edge in that mode. Project guest invitations and full-version tools retain the gateway. To roll back, restore the default and restart. Check delivery and account state before repeating a failed write.

@@ -1,7 +1,14 @@
+import { useAccountEdge } from '../../../shared/accountBackend';
+import { edgeRequest } from '../../../shared/edgeRequest';
 import { refreshProfiles } from "../../../../lib/supabaseService";
 import { controlPanelFetch } from "../../../shared/controlPanelClient";
 
 export async function deleteManagedUser(userId: string): Promise<void> {
+  if (useAccountEdge) {
+    await edgeRequest('admin/users/' + encodeURIComponent(userId), { method: 'DELETE' });
+    await refreshProfiles();
+    return;
+  }
   const response = await controlPanelFetch(
     `admin/users/${encodeURIComponent(userId)}`,
     { method: "DELETE" },
@@ -19,6 +26,7 @@ export async function deleteManagedUser(userId: string): Promise<void> {
 export async function sendManagedUserPasswordReset(
   userId: string,
 ): Promise<{ sent: boolean; email: string }> {
+  if (useAccountEdge) return edgeRequest('admin/users/' + encodeURIComponent(userId) + '/reset-password', { method: 'POST' });
   const response = await controlPanelFetch(
     `admin/users/${encodeURIComponent(userId)}/reset-password`,
     { method: "POST" },

@@ -1,8 +1,9 @@
-import type { ComponentProps, ReactNode } from 'react';
-import { Button, Dropdown, Label, Search as VibeSearch, Tab, TabList, TabsContext } from '@vibe/core';
+import { useMemo, type ComponentProps, type ReactNode } from 'react';
+import { Button, Label, Tab, TabList, TabsContext } from '@vibe/core';
 import { Announcement, Calendar, Check, Completed, Email, Globe, Inbox, Info, NavigationChevronRight, Team, Time, Workspace } from '@vibe/icons';
 import type { Audience } from '../../../../services/announcementService';
 import { PageHeader, SectionEmpty, StatCard, formatDate } from '../../../../components/workflow/primitives';
+import { WorkspaceFilterBar, type WorkspaceFilterFacet } from '../../../../components/ui/filters';
 import { WorkspaceLoadingSkeleton } from '../../../../components/workflow/WorkspaceLoadingSkeleton';
 import { FeedbackState } from '../../../../components/ui/FeedbackState';
 import { Modal } from '../../../../components/ui/Modal';
@@ -60,7 +61,7 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
     (intent) => {
       if (loading) return false;
       setFilter("all");
-      setAudienceFilter("all");
+      setAudienceFilter("any");
       setSearchQuery("");
       const label = intent.entityLabel?.trim().toLowerCase();
       if (label) {
@@ -85,11 +86,30 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
     { id: "read", label: loading ? "Read" : `Read (${readList.length})`, icon: <Completed size={13} /> },
   ] as const;
   const activeFilter = filters.findIndex((item) => item.id === filter);
-  const audienceOptions = [
-    { value: "all", label: "All audiences" },
-    { value: "org", label: "Office" },
-    { value: "users", label: "Direct" },
-  ];
+  const audienceFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "audience",
+        kind: "select",
+        label: "Audience",
+        value: audienceFilter,
+        defaultValue: "any",
+        allLabel: "All audiences",
+        options: [
+          { value: "all", label: "Entire LGU" },
+          { value: "org", label: "Office Scope" },
+          { value: "users", label: "Direct Announcement" },
+        ],
+        onChange: setAudienceFilter,
+      },
+    ],
+    [audienceFilter, setAudienceFilter],
+  );
+  const hasSearchOrAudience = Boolean(searchQuery.trim() || audienceFilter !== "any");
+  const clearFilters = () => {
+    setSearchQuery("");
+    setAudienceFilter("any");
+  };
   const loadingBar = (
     <span className="inline-block h-6 w-10 animate-pulse rounded-md bg-neutral-200/80 align-middle" />
   );
@@ -104,21 +124,19 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
       </div>
 
       {/* ─── Search & Controls Bar ─── */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white border border-neutral-200/80 rounded-xl p-2.5 shadow-sm">
-        {/* Filter Pills */}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="w-full min-w-0 overflow-x-auto sm:w-auto"><TabsContext activeTabId={activeFilter} id="announcement-center-tabs">
-            <TabList id="announcement-center-tab-list">
-              {filters.map((item) => <Tab active={filter === item.id} id={item.id} key={item.id} onClick={() => setFilter(item.id)}><span className="inline-flex items-center gap-1.5">{item.icon}{item.label}</span></Tab>)}
-            </TabList>
-          </TabsContext></div>
-          <Dropdown aria-label="Filter announcement audience" className="w-44 max-w-full" clearable={false} onChange={(option) => setAudienceFilter(String(option.value))} options={audienceOptions} size="small" value={audienceOptions.find((option) => option.value === audienceFilter)} />
-        </div>
-
-        {/* Search Bar & Mark Read Action */}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <VibeSearch className="min-w-0 flex-1 sm:w-64" clearIconLabel="Clear announcement search" inputAriaLabel="Search announcements" onChange={setSearchQuery} onClear={() => setSearchQuery("")} placeholder="Search announcements…" showClearIcon size="small" value={searchQuery} />
-
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="w-full min-w-0 overflow-x-auto sm:w-auto">
+            <TabsContext activeTabId={activeFilter} id="announcement-center-tabs">
+              <TabList id="announcement-center-tab-list">
+                {filters.map((item) => (
+                  <Tab active={filter === item.id} id={item.id} key={item.id} onClick={() => setFilter(item.id)}>
+                    <span className="inline-flex items-center gap-1.5">{item.icon}{item.label}</span>
+                  </Tab>
+                ))}
+              </TabList>
+            </TabsContext>
+          </div>
           {unreadList.length > 0 && (
             <Button
               color="positive"
@@ -132,6 +150,22 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
             </Button>
           )}
         </div>
+
+        <WorkspaceFilterBar
+          ariaLabel="Filter announcements"
+          search={{
+            value: searchQuery,
+            onChange: setSearchQuery,
+            placeholder: "Search announcements…",
+            ariaLabel: "Search announcements",
+          }}
+          facets={audienceFacets}
+          resultCount={filteredItems.length}
+          totalCount={items.length}
+          resultLabel="announcements"
+          onReset={clearFilters}
+          resetLabel="Clear filters"
+        />
       </div>
 
       {loadError && (
@@ -145,11 +179,33 @@ export function AnnouncementCenter({ eyebrow = "My Workspace · Updates" }: { ey
         <AnnouncementCenterListSkeleton />
       ) : filteredItems.length === 0 ? (
         <div className="rounded-xl border border-neutral-200 bg-white">
-          <SectionEmpty illustration={filter === "unread" ? "complete" : searchQuery ? "search" : "inbox"} icon={<Announcement size={30} />} title={filter === "unread" ? "You're all caught up!" : "No announcements found"} description={filter === "unread"
-              ? "There are no unread announcements in your inbox right now."
-              : searchQuery
-              ? `No announcements match "${searchQuery}". Try a different term.`
-              : "New official directives and announcements will appear here."} />
+          <SectionEmpty
+            illustration={hasSearchOrAudience ? "search" : filter === "unread" ? "complete" : "inbox"}
+            icon={<Announcement size={30} />}
+            title={
+              hasSearchOrAudience
+                ? "No matching announcements"
+                : filter === "unread"
+                  ? "You're all caught up!"
+                  : "No announcements found"
+            }
+            description={
+              hasSearchOrAudience
+                ? searchQuery.trim()
+                  ? `No announcements match "${searchQuery.trim()}". Try a different term or clear filters.`
+                  : "No announcements match the selected audience filter."
+                : filter === "unread"
+                  ? "There are no unread announcements in your inbox right now."
+                  : "New official directives and announcements will appear here."
+            }
+            action={
+              hasSearchOrAudience ? (
+                <Button kind="secondary" size="small" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
       ) : (
         <div className="grid gap-3">

@@ -6,25 +6,27 @@ import {
   HardDriveDownload,
   LoaderCircle,
   LockKeyhole,
-  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 
 import { Button } from "../../../../components/ui/button";
-import { DateInput } from "../../../../components/ui/DateInput";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../../components/ui/filters";
 import {
   Card,
   SearchInput,
   WButton,
   WSelect,
 } from "../../../../components/workflow/primitives";
+import { getPhilippineCalendarDate } from "../../../../shared/calendarDates";
 import { requestNavigation } from "../../../../shared/navigationGuard";
 import { INPUT_LIMITS } from "../../../../shared/inputLimits";
 import {
   DEFAULT_BACKUP_JOB_FILTERS,
   IMPORTANT_DATA_PRESETS,
   filterBackupJobs,
-  hasBackupJobFilters,
   paginateItems,
   type BackupJobFilters,
 } from "../../selectors/backupSelectors";
@@ -159,6 +161,83 @@ export function DatabaseDumpPanel({
     setJobFilters((current) => ({ ...current, [key]: value }));
     setJobsPage(1);
   };
+
+  const resetJobFilters = () => {
+    setJobFilters(DEFAULT_BACKUP_JOB_FILTERS);
+    setJobsPage(1);
+  };
+
+  const todayPht = getPhilippineCalendarDate();
+  const jobFilterFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "status",
+        kind: "select",
+        label: "Status",
+        value: jobFilters.status,
+        defaultValue: "all",
+        allLabel: "All statuses",
+        options: [
+          { value: "completed", label: "Completed" },
+          { value: "running", label: "Running / Queued" },
+          { value: "failed", label: "Failed" },
+        ],
+        onChange: (value) =>
+          updateJobFilter("status", value as BackupJobFilters["status"]),
+      },
+      {
+        id: "mode",
+        kind: "select",
+        label: "Backup type",
+        value: jobFilters.mode,
+        defaultValue: "all",
+        allLabel: "All backup types",
+        options: [
+          { value: "operational", label: "Operational" },
+          { value: "disaster_recovery", label: "Disaster recovery" },
+        ],
+        onChange: (value) =>
+          updateJobFilter("mode", value as BackupJobFilters["mode"]),
+      },
+      {
+        id: "exportFormat",
+        kind: "select",
+        label: "Format",
+        value: jobFilters.exportFormat,
+        defaultValue: "all",
+        allLabel: "All formats",
+        options: [
+          { value: "archive", label: "ZIP Archive" },
+          { value: "sql_dump", label: "SQL Dump" },
+        ],
+        onChange: (value) =>
+          updateJobFilter(
+            "exportFormat",
+            value as BackupJobFilters["exportFormat"],
+          ),
+      },
+      {
+        id: "createdDate",
+        kind: "date-range",
+        label: "Created date",
+        from: jobFilters.dateFrom,
+        to: jobFilters.dateTo,
+        fromLabel: "From",
+        toLabel: "Through",
+        presetMode: "past",
+        maxDate: todayPht,
+        onChange: ({ from, to }) => {
+          setJobFilters((current) => ({
+            ...current,
+            dateFrom: from,
+            dateTo: to,
+          }));
+          setJobsPage(1);
+        },
+      },
+    ],
+    [jobFilters, todayPht],
+  );
 
   const handleExportHistory = (format: "csv" | "xlsx" | "json") => {
     if (!filteredJobs.length) return;
@@ -535,87 +614,23 @@ export function DatabaseDumpPanel({
           )}
 
           {allJobs.length > 0 && (
-            <div className="mb-4 space-y-2.5 rounded-xl border border-[var(--eflow-border)] bg-[var(--eflow-subtle)] p-3">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <SearchInput
-                  value={jobFilters.search}
-                  onChange={(value) => updateJobFilter("search", value)}
-                  placeholder="Search file name, job ID, or checksum…"
-                />
-                <WSelect
-                  ariaLabel="Filter backup jobs by status"
-                  value={jobFilters.status}
-                  onChange={(value) => updateJobFilter("status", value)}
-                  options={[
-                    { value: "all", label: "All statuses" },
-                    { value: "completed", label: "Completed" },
-                    { value: "running", label: "Running / Queued" },
-                    { value: "failed", label: "Failed" },
-                  ]}
-                  className="w-full !min-w-0"
-                />
-                <WSelect
-                  ariaLabel="Filter backup jobs by mode"
-                  value={jobFilters.mode}
-                  onChange={(value) => updateJobFilter("mode", value)}
-                  options={[
-                    { value: "all", label: "All backup types" },
-                    { value: "operational", label: "Operational" },
-                    { value: "disaster_recovery", label: "Disaster recovery" },
-                  ]}
-                  className="w-full !min-w-0"
-                />
-                <WSelect
-                  ariaLabel="Filter backup jobs by format"
-                  value={jobFilters.exportFormat}
-                  onChange={(value) => updateJobFilter("exportFormat", value)}
-                  options={[
-                    { value: "all", label: "All formats" },
-                    { value: "archive", label: "ZIP Archive" },
-                    { value: "sql_dump", label: "SQL Dump" },
-                  ]}
-                  className="w-full !min-w-0"
-                />
-                <label className="text-[11px] text-[var(--eflow-text-muted)]">
-                  From date
-                  <DateInput
-                    aria-label="Backup job from date"
-                    value={jobFilters.dateFrom}
-                    onChange={(event) =>
-                      updateJobFilter("dateFrom", event.target.value)
-                    }
-                    className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] px-3 text-xs"
-                  />
-                </label>
-                <label className="text-[11px] text-[var(--eflow-text-muted)]">
-                  Through date
-                  <DateInput
-                    aria-label="Backup job through date"
-                    value={jobFilters.dateTo}
-                    onChange={(event) =>
-                      updateJobFilter("dateTo", event.target.value)
-                    }
-                    className="mt-1 h-9 w-full rounded-lg border border-[var(--eflow-border)] px-3 text-xs"
-                  />
-                </label>
-              </div>
-              {hasBackupJobFilters(jobFilters) && (
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setJobFilters(DEFAULT_BACKUP_JOB_FILTERS);
-                      setJobsPage(1);
-                    }}
-                  >
-                    <RotateCcw size={12} aria-hidden="true" />
-                    Reset job filters
-                  </Button>
-                </div>
-              )}
-            </div>
+            <WorkspaceFilterBar
+              compact
+              className="mb-4"
+              ariaLabel="Backup job filters"
+              search={{
+                value: jobFilters.search,
+                onChange: (value) => updateJobFilter("search", value),
+                placeholder: "Search file name, job ID, or checksum…",
+                ariaLabel: "Search backup jobs",
+              }}
+              facets={jobFilterFacets}
+              resultCount={filteredJobs.length}
+              totalCount={allJobs.length}
+              resultLabel="backups"
+              onReset={resetJobFilters}
+              resetLabel="Reset job filters"
+            />
           )}
 
           {pagedJobs.items.length > 0 ? (
@@ -653,6 +668,16 @@ export function DatabaseDumpPanel({
               </div>
               <div className="mt-1 text-[12px] text-neutral-400">
                 Adjust or clear your filter settings to view recorded backups.
+              </div>
+              <div className="mt-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={resetJobFilters}
+                >
+                  Reset job filters
+                </Button>
               </div>
             </div>
           ) : (

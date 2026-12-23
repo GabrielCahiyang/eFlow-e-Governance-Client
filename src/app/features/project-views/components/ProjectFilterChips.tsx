@@ -11,7 +11,7 @@ export function ProjectFilterChips({ value, onChange, profiles, offices }: { val
     { key: 'dateFrom', value: value.dateFrom, label: 'From: ' + value.dateFrom },
     { key: 'dateTo', value: value.dateTo, label: 'To: ' + value.dateTo },
     { key: 'query', value: value.query, label: 'Search: ' + value.query },
-    { key: 'owner', value: value.owner, label: 'Owner: ' + (profiles.find(profile => profile.id === value.owner)?.full_name || 'Unavailable person') },
+    { key: 'owner', value: value.owner, label: 'Owner: ' + ((() => { const match = profiles.find(profile => profile.id === value.owner); return match?.full_name || match?.fullName || match?.email || 'Unavailable person'; })()) },
     { key: 'status', value: value.status, label: 'Status: ' + status.label },
     { key: 'office', value: value.office, label: 'Office: ' + (offices.find(office => office.id === value.office)?.name || 'Unavailable Office') },
   ] as const;

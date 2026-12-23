@@ -108,9 +108,13 @@ export function DataTable<T>({
 
   const handleSort = (key: string) => {
     if (sortKey === key) {
-      updateView({ sortDir: sortDir === 'asc' ? 'desc' : 'asc' });
+      if (sortDir === "asc") {
+        updateView({ sortDir: "desc" });
+      } else {
+        updateView({ sortKey: null, sortDir: "asc" });
+      }
     } else {
-      updateView({ sortKey: key, sortDir: 'asc' });
+      updateView({ sortKey: key, sortDir: "asc" });
     }
   };
 

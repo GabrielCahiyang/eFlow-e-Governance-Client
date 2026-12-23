@@ -1,14 +1,15 @@
-import { RotateCcw } from "lucide-react";
+import { useMemo } from "react";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../../components/ui/filters";
 import {
   DEFAULT_USER_DIRECTORY_FILTERS,
-  hasUserDirectoryFilters,
   type UserDirectoryFilters,
   type UserDirectorySort,
   type UserDirectoryStatus,
 } from "../../selectors/userDirectory";
 import { ROLE_OPTIONS } from "./userManagementPrimitives";
-
-const selectClass = "h-9 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-[10.5px] text-neutral-700 outline-none transition hover:bg-white focus:border-neutral-400";
 
 export function UserDirectoryFiltersBar({
   value,
@@ -19,31 +20,65 @@ export function UserDirectoryFiltersBar({
   onChange: (next: UserDirectoryFilters) => void;
   roleOptions?: { value: string; label: string }[];
 }) {
-  const update = <K extends keyof UserDirectoryFilters>(key: K, nextValue: UserDirectoryFilters[K]) => {
+  const update = <K extends keyof UserDirectoryFilters>(
+    key: K,
+    nextValue: UserDirectoryFilters[K],
+  ) => {
     onChange({ ...value, [key]: nextValue });
   };
 
+  const facets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "role",
+        kind: "select",
+        label: "Role",
+        value: value.role,
+        defaultValue: "all",
+        allLabel: "All roles",
+        options: roleOptions,
+        onChange: (nextRole) => update("role", nextRole),
+      },
+      {
+        id: "status",
+        kind: "select",
+        label: "Status",
+        value: value.status,
+        defaultValue: "all",
+        allLabel: "All statuses",
+        options: [
+          { value: "active", label: "Active" },
+          { value: "inactive", label: "Inactive" },
+        ],
+        onChange: (nextStatus) =>
+          update("status", nextStatus as UserDirectoryStatus),
+      },
+    ],
+    [value, roleOptions],
+  );
+
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="user-directory-filters">
-      <select aria-label="Filter users by role" value={value.role} onChange={(event) => update("role", event.target.value)} className={selectClass}>
-        <option value="all">All roles</option>
-        {roleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
-      </select>
-      <select aria-label="Filter users by status" value={value.status} onChange={(event) => update("status", event.target.value as UserDirectoryStatus)} className={selectClass}>
-        <option value="all">All statuses</option>
-        <option value="active">Active</option>
-        <option value="inactive">Inactive</option>
-      </select>
-      <select aria-label="Sort users" value={value.sort} onChange={(event) => update("sort", event.target.value as UserDirectorySort)} className={`${selectClass} min-w-[165px]`}>
-        <option value="name-asc">Name · A–Z</option>
-        <option value="name-desc">Name · Z–A</option>
-        <option value="workload-desc">Highest workload</option>
-      </select>
-      {hasUserDirectoryFilters(value) && (
-        <button type="button" onClick={() => onChange(DEFAULT_USER_DIRECTORY_FILTERS)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 text-[10px] font-medium text-neutral-600 transition hover:bg-neutral-50" title="Reset directory filters">
-          <RotateCcw size={12} /> Reset
-        </button>
-      )}
+    <div data-testid="user-directory-filters" className="min-w-0">
+      <WorkspaceFilterBar
+        compact
+        disableMobileSheet
+        ariaLabel="User directory filters"
+        facets={facets}
+        sort={{
+          label: "Sort",
+          ariaLabel: "Sort users",
+          value: value.sort,
+          defaultValue: "name-asc",
+          options: [
+            { value: "name-asc", label: "Name · A–Z" },
+            { value: "name-desc", label: "Name · Z–A" },
+            { value: "workload-desc", label: "Highest workload" },
+          ],
+          onChange: (nextSort) => update("sort", nextSort as UserDirectorySort),
+        }}
+        onReset={() => onChange(DEFAULT_USER_DIRECTORY_FILTERS)}
+        resetLabel="Reset"
+      />
     </div>
   );
 }

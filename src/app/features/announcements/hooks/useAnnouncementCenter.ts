@@ -16,7 +16,7 @@ export function useAnnouncementCenter() {
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const [failedReadId, setFailedReadId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
-  const [audienceFilter, setAudienceFilter] = useState<string>("all");
+  const [audienceFilter, setAudienceFilter] = useState<string>("any");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementForUser | null>(null);
 
@@ -52,7 +52,7 @@ export function useAnnouncementCenter() {
     let list = items;
     if (filter === "unread") list = unreadList;
     if (filter === "read") list = readList;
-    if (audienceFilter !== "all") {
+    if (audienceFilter !== "any") {
       list = list.filter((a) => a.audience === audienceFilter);
     }
     if (searchQuery.trim()) {

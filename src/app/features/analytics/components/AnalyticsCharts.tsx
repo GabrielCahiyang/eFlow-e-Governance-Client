@@ -21,7 +21,7 @@ export function AnalyticsDonut({
     total = items.reduce((n, item) => n + item.value, 0);
   let offset = 0;
   return (
-    <section className="ea-panel" aria-label={title}>
+    <section className="ea-panel ea-panel--chart" aria-label={title}>
       <h2>{title}</h2>
       <div className="ea-donut">
         <svg viewBox="0 0 160 160" role="img" aria-labelledby={id}>
@@ -102,7 +102,7 @@ export function AnalyticsBars({
 }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   return (
-    <section className="ea-panel" aria-label={title}>
+    <section className="ea-panel ea-panel--chart" aria-label={title}>
       <h2>{title}</h2>
       {!items.length ? (
         <p className="ea-empty">No recorded data for these filters.</p>

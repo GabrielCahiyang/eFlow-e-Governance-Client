@@ -225,14 +225,8 @@ function Activity({
       />
       <ActivityFilterControls
         filters={filters}
-        size={size}
+        resultCount={history.data?.total}
         onChange={change}
-        onSize={(value) => {
-          generation.current++;
-          setPreview("");
-          setPrinting(false);
-          setSize(value);
-        }}
       />
       <p className="eflow-analytics-caption">
         {workspace} · {timezone}. History is frozen until Refresh history; new
@@ -310,6 +304,26 @@ function Activity({
                 : "0 matching events"}{" "}
               · Page {history.data.page + 1}
             </p>
+            <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--eflow-text-secondary)]">
+              <span>Rows</span>
+              <select
+                aria-label="Events per page"
+                className="h-8 rounded-md border border-[var(--eflow-border)] bg-[var(--eflow-surface)] px-2 text-[12px] text-[var(--eflow-text)]"
+                value={size}
+                onChange={(e) => {
+                  generation.current++;
+                  setPreview("");
+                  setPrinting(false);
+                  setSize(Number(e.target.value));
+                }}
+              >
+                {[25, 50, 100].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Button
               variant="outline"
               disabled={history.data.page === 0}

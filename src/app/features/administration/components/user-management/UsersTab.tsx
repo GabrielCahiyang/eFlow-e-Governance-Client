@@ -112,10 +112,24 @@ export function UsersTab({
   const [localFilters, setLocalFilters] = useState<UserDirectoryFilters>(
     DEFAULT_USER_DIRECTORY_FILTERS,
   );
+  const [localTableView, setLocalTableView] = useState<DataTableViewState>({
+    search: "",
+    sortKey: null,
+    sortDir: "asc",
+  });
+  const activeTableView = tableViewState ?? localTableView;
+  const setActiveTableView = onTableViewStateChange ?? setLocalTableView;
   const storedFilters = directoryFilters ?? localFilters;
   // Old directory bookmarks must not invisibly keep a removed department filter.
   const filters = useMemo(() => ({ ...storedFilters, organizationId: 'all', sort: storedFilters.sort.startsWith('organization-') ? 'name-asc' as const : storedFilters.sort }), [storedFilters]);
-  const setFilters = onDirectoryFiltersChange ?? setLocalFilters;
+  const rawSetFilters = onDirectoryFiltersChange ?? setLocalFilters;
+  const setFilters = (next: UserDirectoryFilters) => {
+    rawSetFilters(next);
+    // Keep dropdown sort and table header sort as a single source of truth.
+    if (next.sort !== filters.sort && activeTableView.sortKey !== null) {
+      setActiveTableView({ ...activeTableView, sortKey: null, sortDir: "asc" });
+    }
+  };
   useEffect(() => {
     if (loading || !focusAccountId) return;
     const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-account-access-id]')).find(button => button.dataset.accountAccessId === focusAccountId);
@@ -552,7 +566,6 @@ export function UsersTab({
       )}
       <DataTable
         density="compact"
-        key={filters.sort}
         data={directoryProfiles}
         totalRecords={visibleProfiles.length}
         columns={columns}
@@ -562,8 +575,8 @@ export function UsersTab({
         }}
         loading={loading}
         searchPlaceholder="Search by name, email, or role…"
-        viewState={tableViewState}
-        onViewStateChange={onTableViewStateChange}
+        viewState={activeTableView}
+        onViewStateChange={setActiveTableView}
         searchFilter={(profile, query) =>
           profile.full_name.toLowerCase().includes(query) ||
           profile.email.toLowerCase().includes(query) ||

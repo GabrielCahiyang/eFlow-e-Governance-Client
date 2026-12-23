@@ -1,3 +1,5 @@
+import { useAccountEdge } from '../shared/accountBackend';
+import { edgeRequest } from '../shared/edgeRequest';
 // ─── eFlow Notification Service (Supabase) ───────────────────────
 // Real-time notifications from Supabase notifications table.
 
@@ -250,6 +252,7 @@ export async function createNotification(
     Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
   const row: Record<string, unknown> = {
+    ...(useAccountEdge ? { id: crypto.randomUUID() } : {}),
     user_id: userId,
     type: notification.type,
     title: notification.title,
@@ -275,6 +278,10 @@ export async function createNotification(
   invalidateQueryDomain('notifications');
   invalidateQueryDomain('personal-feed');
 
+  if (useAccountEdge) {
+    if (row.actor_id) void edgeRequest('notifications/email', { method: 'POST', body: JSON.stringify({ id: row.id }) }).catch(() => console.warn('Notification email unavailable.'));
+    return;
+  }
   // Fire-and-forget email — never let this throw into the caller. The
   // in-app notification above has already succeeded regardless of
   controlPanelFetch("notifications/email", {

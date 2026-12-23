@@ -159,8 +159,4 @@
     height: calc(100dvh - 16px);
     min-height: 0;
   }
-  .eflow-analytics-filters label {
-    flex: 1 1 140px;
-    min-width: 0;
-  }
 }

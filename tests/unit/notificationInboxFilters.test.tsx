@@ -18,8 +18,12 @@ afterEach(cleanup);
 it('combines activity, unread and time filters and exposes older pages', () => {
   render(<UpdatesFeed onOpen={() => {}} />);
   expect(screen.getByText('60 unread across your inbox')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Activity type'), { target: { value: 'reviews' } });
-  fireEvent.change(screen.getByLabelText('Time period'), { target: { value: '7' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Activity type' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Reviews' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Time period' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }));
   fireEvent.click(screen.getByRole('tab', { name: /Unread/ }));
   expect(fixture.filters).toEqual({ category: 'reviews', period: '7', unreadOnly: true });
   fireEvent.click(screen.getByRole('button', { name: 'Load older notifications' })); expect(fixture.more).toHaveBeenCalledOnce();

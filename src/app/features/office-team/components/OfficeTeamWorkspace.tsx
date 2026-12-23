@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { WorkspaceHeader, WorkspaceTabs } from '../../../components/ui/workspace';
+import { WorkspaceFilterBar, type WorkspaceFilterFacet } from '../../../components/ui/filters';
 import { FeedbackState } from '../../../components/ui/FeedbackState';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -31,6 +32,39 @@ export function OfficeTeamWorkspace() {
   const shownMembers = filterOfficeMembers(state.members, search, role);
   const shownInvitations = state.invitations.filter(i => i.email.toLowerCase().includes(search.trim().toLowerCase()) && (role === 'all' || role === i.account_role) && (status === 'all' || status === invitationValidity(i)));
   const clear = () => { setSearch(''); setRole('all'); setStatus('all'); };
+  const roleFacet: WorkspaceFilterFacet = useMemo(() => ({
+    id: 'role',
+    kind: 'select',
+    label: 'Account role',
+    value: role,
+    defaultValue: 'all',
+    allLabel: 'All roles',
+    options: [
+      { value: 'head', label: 'Head' },
+      { value: 'member', label: 'Member' },
+      { value: 'accounting_staff', label: 'Accounting Staff' },
+    ],
+    onChange: setRole,
+  }), [role]);
+  const memberFacets = useMemo<WorkspaceFilterFacet[]>(() => [roleFacet], [roleFacet]);
+  const invitationFacets = useMemo<WorkspaceFilterFacet[]>(() => [
+    roleFacet,
+    {
+      id: 'status',
+      kind: 'select',
+      label: 'Validity',
+      value: status,
+      defaultValue: 'all',
+      allLabel: 'All statuses',
+      options: [
+        { value: 'pending', label: 'Pending' },
+        { value: 'accepted', label: 'Accepted' },
+        { value: 'expired', label: 'Expired' },
+        { value: 'revoked', label: 'Revoked' },
+      ],
+      onChange: setStatus,
+    },
+  ], [roleFacet, status]);
   async function attach(item: Invitation, file: File) {
     if (!current.current.canManage || uploadPending.current || actions.busy) return;
     if (file.size > 10485760 || !file.name.toLowerCase().endsWith('.pdf')) { setUploadError('Choose a PDF smaller than 10 MB.'); return; }
@@ -43,20 +77,52 @@ export function OfficeTeamWorkspace() {
   return <section className="eflow-office-team" aria-label="Office Team" data-tour-id="office-team">
     <WorkspaceHeader title="Office Team" description={`Account members and invitations in ${state.office}.`} actions={canManage ? <button className="eflow-primary-button" onClick={() => setInvite(true)} data-tour-id="invite-member"><Plus size={17}/>Invite Member</button> : undefined}/>
     {!canManage && <p className="eflow-invite-help">Invitations are managed by the appointed Head of this Office.</p>}
-    {tab !== 'access' && (
-      <>
-        <p className="eflow-team-search-scope">{tab === 'pending' ? 'Search invitation email addresses in this Office.' : 'Search active account members by name or email in this Office.'}</p>
-        <div className="eflow-team-toolbar"><label><Search size={16}/><span className="sr-only">Search Office Team</span><input id="office-team-search" maxLength={120} value={search} onChange={e => setSearch(e.target.value)} placeholder={tab === 'pending' ? 'Search invitation email' : 'Search name or email'}/></label><label><span className="sr-only">Filter by account role</span><select value={role} onChange={e => setRole(e.target.value)}><option value="all">All roles</option><option value="head">Head</option><option value="member">Member</option><option value="accounting_staff">Accounting Staff</option></select></label>{tab === 'pending' && <label><span className="sr-only">Filter invitation validity</span><select value={status} onChange={e => setStatus(e.target.value)}>{['all', 'pending', 'accepted', 'expired', 'revoked'].map(s => <option key={s} value={s}>{s === 'all' ? 'All statuses' : s[0].toUpperCase() + s.slice(1)}</option>)}</select></label>}</div>
-      </>
-    )}
     {actions.error && <FeedbackState tone="error" title="Invitation action">{actions.error}</FeedbackState>}
     {actions.receipt && <FeedbackState tone="success" title="Invitation updated">{actions.receipt}</FeedbackState>}
     {uploadError && <FeedbackState tone="error" title="PDS upload failed">{uploadError}</FeedbackState>}
     {actions.freshLink && <div className="eflow-fresh-link"><label>Fresh invitation link<input readOnly maxLength={2048} value={actions.freshLink} onFocus={e => e.target.select()}/></label><p>Private · expires · replaces the previous link.</p><button className="eflow-text-button" onClick={actions.clearLink}>Hide link</button></div>}
-    <WorkspaceTabs value={canManage ? tab : 'active'} onValueChange={next => void requestNavigation(() => { setTab(next); actions.clearLink(); })} label="Office Team views" tabs={[
-      { id: 'active', label: state.loading ? 'Active Members' : `Active Members (${state.members.filter(m => m.is_active).length})`, content: state.loading ? <OfficeTeamTableSkeleton pending={false} /> : <>{state.teamError && <FeedbackState tone="error" title="Office members unavailable" onRetry={() => void state.refresh()}>{state.teamError}</FeedbackState>}{shownMembers.length ? <OfficeTeamTable members={shownMembers} onOpen={id => void requestNavigation(() => setDetailId(id))}/> : !state.teamError && empty(!!search || role !== 'all', true)}</> },
+    <WorkspaceTabs value={canManage ? tab : 'active'} onValueChange={next => void requestNavigation(() => { setTab(next); setStatus('all'); actions.clearLink(); })} label="Office Team views" tabs={[
+      {
+        id: 'active',
+        label: state.loading ? 'Active Members' : `Active Members (${state.members.filter(m => m.is_active).length})`,
+        content: state.loading ? <OfficeTeamTableSkeleton pending={false} /> : (
+          <div className="space-y-3">
+            <WorkspaceFilterBar
+              ariaLabel="Filter active Office members"
+              search={{ id: 'office-team-search', value: search, onChange: setSearch, placeholder: 'Search name or email…', ariaLabel: 'Search Office Team' }}
+              facets={memberFacets}
+              resultCount={shownMembers.length}
+              totalCount={state.members.filter(m => m.is_active).length}
+              resultLabel="members"
+              onReset={clear}
+              resetLabel="Clear filters"
+            />
+            {state.teamError && <FeedbackState tone="error" title="Office members unavailable" onRetry={() => void state.refresh()}>{state.teamError}</FeedbackState>}
+            {shownMembers.length ? <OfficeTeamTable members={shownMembers} onOpen={id => void requestNavigation(() => setDetailId(id))}/> : !state.teamError && empty(!!search || role !== 'all', true)}
+          </div>
+        ),
+      },
       ...(canManage ? [
-        { id: 'pending', label: state.loading ? 'Invitations' : `Invitations (${state.invitations.length})`, content: state.loading ? <OfficeTeamTableSkeleton pending={true} /> : <>{state.inviteError && <FeedbackState tone="error" title="Invitations unavailable" onRetry={() => void state.refresh()}>{state.inviteError}</FeedbackState>}{shownInvitations.length ? <InvitationTable rows={shownInvitations} busy={uploadBusy || actions.busy} canManage={canManage && !state.inviteError} onAction={(item, action) => void actions.manage(item, action, () => current.current.canManage && current.current.scope === scope && current.current.invitations.some(i => i.id === item.id && ['pending', 'expired'].includes(i.status)))} onPds={(i, f) => void attach(i, f)}/> : !state.inviteError && empty(!!search || role !== 'all' || status !== 'all', false)}</> },
+        {
+          id: 'pending',
+          label: state.loading ? 'Invitations' : `Invitations (${state.invitations.length})`,
+          content: state.loading ? <OfficeTeamTableSkeleton pending={true} /> : (
+            <div className="space-y-3">
+              <WorkspaceFilterBar
+                ariaLabel="Filter Office invitations"
+                search={{ id: 'office-team-search', value: search, onChange: setSearch, placeholder: 'Search invitation email…', ariaLabel: 'Search Office invitations' }}
+                facets={invitationFacets}
+                resultCount={shownInvitations.length}
+                totalCount={state.invitations.length}
+                resultLabel="invitations"
+                onReset={clear}
+                resetLabel="Clear filters"
+              />
+              {state.inviteError && <FeedbackState tone="error" title="Invitations unavailable" onRetry={() => void state.refresh()}>{state.inviteError}</FeedbackState>}
+              {shownInvitations.length ? <InvitationTable rows={shownInvitations} busy={uploadBusy || actions.busy} canManage={canManage && !state.inviteError} onAction={(item, action) => void actions.manage(item, action, () => current.current.canManage && current.current.scope === scope && current.current.invitations.some(i => i.id === item.id && ['pending', 'expired'].includes(i.status)))} onPds={(i, f) => void attach(i, f)}/> : !state.inviteError && empty(!!search || role !== 'all' || status !== 'all', false)}
+            </div>
+          ),
+        },
         { id: 'access', label: 'Identity & Access', content: <OfficeIdentityAccessWorkspace embedded /> },
       ] : []),
     ]}/>

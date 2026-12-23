@@ -5,18 +5,17 @@ import {
   Eye,
   LockKeyhole,
   RefreshCw,
-  RotateCcw,
 } from "lucide-react";
 
 import { Button } from "../../../../components/ui/button";
 import { FeedbackState } from "../../../../components/ui/FeedbackState";
+import {
+  WorkspaceFilterBar,
+  type WorkspaceFilterFacet,
+} from "../../../../components/ui/filters";
 import { PaginationBar } from "../../../../components/ui/PaginationBar";
 import { useResizableColumns } from "../../../../components/ui/useResizableColumns";
-import {
-  Card,
-  SearchInput,
-  WSelect,
-} from "../../../../components/workflow/primitives";
+import { Card } from "../../../../components/workflow/primitives";
 import {
   downloadTableExport,
   fetchBackupTables,
@@ -117,6 +116,53 @@ export function SchemaTablesCatalog({
     searchInput.trim() || category !== "all" || importance !== "all",
   );
 
+  const resetCatalogFilters = () => {
+    setSearchInput("");
+    setAppliedSearch("");
+    setCategory("all");
+    setImportance("all");
+    setPage(1);
+  };
+
+  const catalogFacets: WorkspaceFilterFacet[] = useMemo(
+    () => [
+      {
+        id: "category",
+        kind: "select",
+        label: "Domain",
+        value: category,
+        defaultValue: "all",
+        allLabel: "All domains",
+        options: (catalog?.domains || []).map((domain) => ({
+          value: domain.id,
+          label: domain.label,
+        })),
+        onChange: (value) => {
+          setCategory(value);
+          setPage(1);
+        },
+      },
+      {
+        id: "importance",
+        kind: "select",
+        label: "Importance",
+        value: importance,
+        defaultValue: "all",
+        allLabel: "All tables",
+        options: [
+          { value: "important", label: "Key operational data" },
+          { value: "supporting", label: "Supporting tables" },
+          { value: "excluded", label: "Protected config tables" },
+        ],
+        onChange: (value) => {
+          setImportance(value);
+          setPage(1);
+        },
+      },
+    ],
+    [catalog?.domains, category, importance],
+  );
+
   const catalogColumnSpecs = useMemo(
     () => [
       { key: "select", defaultWidth: 48, minWidth: 44, maxWidth: 64 },
@@ -181,81 +227,20 @@ export function SchemaTablesCatalog({
         }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4 items-end">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                Search tables
-              </label>
-              <SearchInput
-                value={searchInput}
-                onChange={setSearchInput}
-                placeholder="Search table or domain…"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                Domain
-              </label>
-              <WSelect
-                ariaLabel="Filter tables by domain"
-                value={category}
-                onChange={(value) => {
-                  setCategory(value);
-                  setPage(1);
-                }}
-                options={[
-                  { value: "all", label: "All domains" },
-                  ...(catalog?.domains || []).map((domain) => ({
-                    value: domain.id,
-                    label: domain.label,
-                  })),
-                ]}
-                className="w-full !min-w-0"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-[var(--eflow-text-muted)]">
-                Importance
-              </label>
-              <WSelect
-                ariaLabel="Filter tables by importance"
-                value={importance}
-                onChange={(value) => {
-                  setImportance(value);
-                  setPage(1);
-                }}
-                options={[
-                  { value: "all", label: "All tables" },
-                  { value: "important", label: "Key operational data" },
-                  { value: "supporting", label: "Supporting tables" },
-                  { value: "excluded", label: "Protected config tables" },
-                ]}
-                className="w-full !min-w-0"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!hasFilters}
-                onClick={() => {
-                  setSearchInput("");
-                  setAppliedSearch("");
-                  setCategory("all");
-                  setImportance("all");
-                  setPage(1);
-                }}
-                className="h-9 w-full whitespace-nowrap"
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-                Reset table filters
-              </Button>
-            </div>
-          </div>
+          <WorkspaceFilterBar
+            ariaLabel="Filter database tables"
+            search={{
+              value: searchInput,
+              onChange: setSearchInput,
+              placeholder: "Search table or domain…",
+              ariaLabel: "Search database tables",
+            }}
+            facets={catalogFacets}
+            resultCount={catalog?.total}
+            resultLabel="tables"
+            onReset={resetCatalogFilters}
+            resetLabel="Reset table filters"
+          />
 
           {error && (
             <FeedbackState
@@ -341,7 +326,19 @@ export function SchemaTablesCatalog({
                       colSpan={7}
                       className="px-4 py-10 text-center text-xs text-[var(--eflow-text-muted)]"
                     >
-                      No tables match your current search and filter criteria.
+                      <div className="flex flex-col items-center gap-2.5">
+                        <span>No tables match your current search and filter criteria.</span>
+                        {hasFilters && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={resetCatalogFilters}
+                          >
+                            Reset table filters
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ) : (

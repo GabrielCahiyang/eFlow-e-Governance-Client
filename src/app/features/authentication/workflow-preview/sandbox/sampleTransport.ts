@@ -52,7 +52,7 @@ export function installSampleTransport(records: SampleRecords) {
       }
       return json(result, single);
     }
-    if (url.pathname.includes("/controlpanelEflow/") || url.pathname.startsWith("/api/")) return json(gateway(records, url.pathname));
+    if (url.pathname.includes("/controlpanelEflow/") || url.pathname.startsWith("/api/") || url.pathname.includes("/functions/v1/")) return json(gateway(records, url.pathname));
     // No data, authentication or mutation can fall through to a real service.
     return new Response(JSON.stringify({ message: "This is a walkthrough preview." }), { status: 403, headers: { "Content-Type": "application/json" } });
   };
