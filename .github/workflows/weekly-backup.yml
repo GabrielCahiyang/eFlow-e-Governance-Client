@@ -231,6 +231,83 @@ jobs:
           fi
           echo "Backup uploaded successfully to ${SNAPSHOT_DIR} (retaining up to ${RETENTION_COUNT} snapshots)."
 
+      - name: Record completed backup telemetry in Supabase (Admin Backup Health)
+        if: success()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TRIGGER_SOURCE: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+            if (!key) process.exit(0);
+            const manifest = JSON.parse(fs.readFileSync(process.env.WORK_DIR + "/db/manifest.json", "utf8"));
+            const payload = {
+              snapshot_id: manifest.snapshotId,
+              trigger_source: process.env.TRIGGER_SOURCE === "schedule" ? "schedule" : "manual",
+              status: "completed",
+              destination: "Google Drive (" + (process.env.GDRIVE_ROOT || "eFlow-Backups") + ")",
+              db_plain_bytes: manifest.database?.plainBytes || 0,
+              db_encrypted_bytes: manifest.database?.encryptedBytes || 0,
+              db_sha256: manifest.database?.plainSha256 || null,
+              toc_entries: manifest.database?.tocEntries || 0,
+              storage_total_objects: manifest.storage?.totalObjects || 0,
+              storage_delta_objects: manifest.storage?.deltaObjects || 0,
+              storage_total_bytes: manifest.storage?.totalBytes || 0,
+              workflow_run_url: process.env.WORKFLOW_RUN_URL || null,
+              started_at: process.env.CREATED_UTC || new Date().toISOString(),
+              completed_at: new Date().toISOString(),
+            };
+            const res = await fetch(process.env.SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1/cloud_backup_runs", {
+              method: "POST",
+              headers: {
+                apikey: key,
+                Authorization: "Bearer " + key,
+                "Content-Type": "application/json",
+                Prefer: "resolution=merge-duplicates",
+              },
+              body: JSON.stringify(payload),
+            });
+            if (!res.ok) {
+              console.warn("Could not log backup run telemetry:", res.status);
+            }
+          ' || true
+
+      - name: Record failed backup telemetry in Supabase (Admin Backup Health)
+        if: failure()
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TRIGGER_SOURCE: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node --input-type=module -e '
+            const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+            if (!key) process.exit(0);
+            const stamp = process.env.STAMP_PHT || new Date().toISOString().replace(/[:.]/g, "-");
+            const payload = {
+              snapshot_id: "eflow-db-" + stamp + "-failed",
+              trigger_source: process.env.TRIGGER_SOURCE === "schedule" ? "schedule" : "manual",
+              status: "failed",
+              destination: "Google Drive (" + (process.env.GDRIVE_ROOT || "eFlow-Backups") + ")",
+              error_message: "Backup workflow did not complete. Open the GitHub Actions run log for details.",
+              workflow_run_url: process.env.WORKFLOW_RUN_URL || null,
+              started_at: process.env.CREATED_UTC || new Date().toISOString(),
+              completed_at: new Date().toISOString(),
+            };
+            await fetch(process.env.SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1/cloud_backup_runs", {
+              method: "POST",
+              headers: {
+                apikey: key,
+                Authorization: "Bearer " + key,
+                "Content-Type": "application/json",
+                Prefer: "resolution=merge-duplicates",
+              },
+              body: JSON.stringify(payload),
+            });
+          ' || true
+
       - name: Wipe temporary backup files from runner
         if: always()
         run: |

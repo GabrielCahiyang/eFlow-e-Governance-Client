@@ -36,10 +36,12 @@ import {
   type BackupScope,
 } from "../../services/backupService";
 import { BackupGatewayUnavailable } from "./BackupGatewayUnavailable";
+import { CloudBackupHealthWorkspace } from "./CloudBackupHealthWorkspace";
 import { DatabaseDumpPanel } from "./DatabaseDumpPanel";
 import { ImportantDataExplorer } from "./ImportantDataExplorer";
 import { SchemaTablesCatalog } from "./SchemaTablesCatalog";
 import { useAuth } from "../../../../contexts/AuthContext";
+import { useAccountEdge } from "../../../../shared/accountBackend";
 import { useExplicitDraft } from "../../../../shared/useExplicitDraft";
 import { useConfirmation } from "../../../../components/ui/useConfirmation";
 import { FeedbackState } from "../../../../components/ui/FeedbackState";
@@ -49,7 +51,7 @@ const uncertainStarts = new Map<
   { ids: string[]; mode: BackupMode; after: number }
 >();
 
-type BackupWorkspaceTab = "backup" | "explorer" | "tables";
+type BackupWorkspaceTab = "backup" | "cloud" | "explorer" | "tables";
 
 function BackupExportWorkspaceSkeleton() {
   return (
@@ -92,6 +94,13 @@ function BackupExportWorkspaceSkeleton() {
 }
 
 export function BackupExportWorkspace() {
+  if (useAccountEdge) {
+    return <CloudBackupHealthWorkspace />;
+  }
+  return <GatewayBackupExportWorkspace />;
+}
+
+function GatewayBackupExportWorkspace() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [overview, setOverview] = useState<BackupOverview | null>(null);
@@ -99,6 +108,7 @@ export function BackupExportWorkspace() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [gatewayUnavailable, setGatewayUnavailable] = useState(false);
+  const [showCloudFallback, setShowCloudFallback] = useState(false);
 
   const [activeTab, setActiveTab] = useState<BackupWorkspaceTab>("backup");
   const [mode, setMode] = useState<BackupMode>("operational");
@@ -405,18 +415,28 @@ export function BackupExportWorkspace() {
   if (loading && !overview) return <BackupExportWorkspaceSkeleton />;
 
   if (error && !overview) {
+    if (showCloudFallback) {
+      return <CloudBackupHealthWorkspace />;
+    }
     return (
-      <div className="eflow-page-content">
+      <div className="eflow-page-content space-y-4">
         <WorkspaceHeader
           title="Backup"
           description="Create an audited, checksummed export of the live eFlow Supabase schema and operational data."
         />
         {gatewayUnavailable ? (
-          <BackupGatewayUnavailable
-            error={error}
-            refreshing={refreshing}
-            onRetry={() => void load(true)}
-          />
+          <div className="space-y-3">
+            <BackupGatewayUnavailable
+              error={error}
+              refreshing={refreshing}
+              onRetry={() => void load(true)}
+            />
+            <div className="mx-auto flex max-w-2xl justify-center">
+              <WButton onClick={() => setShowCloudFallback(true)}>
+                Open Cloud Backup &amp; Storage Health
+              </WButton>
+            </div>
+          </div>
         ) : (
           <FeedbackState
             tone="error"
@@ -470,6 +490,11 @@ export function BackupExportWorkspace() {
           onNotify={(message, tone) => toast(message, tone || "success")}
         />
       ),
+    },
+    {
+      id: "cloud",
+      label: "Cloud Backup & Storage",
+      content: <CloudBackupHealthWorkspace embedded />,
     },
     {
       id: "explorer",

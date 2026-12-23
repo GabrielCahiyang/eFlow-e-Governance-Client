@@ -129,6 +129,80 @@ export async function route(ctx: Context) {
     );
     return { success: true };
   }
+  if (path === "admin/backups/trigger-status" && method === "GET") {
+    requireThat(admin);
+    const repo = Deno.env.get("GITHUB_BACKUP_REPO")?.trim() ||
+      "Rivaly-Kun/eFlow-e-Governance-Project";
+    const workflow = Deno.env.get("GITHUB_BACKUP_WORKFLOW")?.trim() ||
+      "weekly-backup.yml";
+    const ref = Deno.env.get("GITHUB_BACKUP_REF")?.trim() || "main";
+    return {
+      configured: Boolean(Deno.env.get("GITHUB_BACKUP_TOKEN")?.trim()),
+      repo,
+      workflow,
+      ref,
+      workflowUrl: `https://github.com/${repo}/actions/workflows/${workflow}`,
+    };
+  }
+  if (path === "admin/backups/trigger" && method === "POST") {
+    requireThat(admin);
+    const token = Deno.env.get("GITHUB_BACKUP_TOKEN")?.trim();
+    requireThat(
+      token,
+      "One-click backup dispatch is not configured yet. Add GITHUB_BACKUP_TOKEN to Supabase Edge Function secrets or run the workflow directly in GitHub Actions.",
+      503,
+    );
+    const repo = Deno.env.get("GITHUB_BACKUP_REPO")?.trim() ||
+      "Rivaly-Kun/eFlow-e-Governance-Project";
+    const workflow = Deno.env.get("GITHUB_BACKUP_WORKFLOW")?.trim() ||
+      "weekly-backup.yml";
+    const ref = Deno.env.get("GITHUB_BACKUP_REF")?.trim() || "main";
+    const includeStorage = body.include_storage !== false;
+    await limit(db, "cloud-backup-trigger:" + office.id, 3);
+    const dispatchUrl =
+      `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`;
+    const response = await fetch(dispatchUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "eFlow-Admin-Backup-Dispatcher",
+      },
+      body: JSON.stringify({
+        ref,
+        inputs: { include_storage: includeStorage ? "true" : "false" },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status !== 204 && !response.ok) {
+      throw new Problem(
+        `GitHub Actions refused the backup dispatch (${response.status}). Check GITHUB_BACKUP_TOKEN permissions.`,
+        502,
+      );
+    }
+    try {
+      await db.from("audit_events").insert({
+        actor_id: user.id,
+        action: "backup.cloud_triggered",
+        entity_type: "system",
+        entity_id: office.id,
+        org_id: office.id,
+        after_data: { repo, workflow, ref, include_storage: includeStorage },
+      });
+    } catch {
+      // Dispatch already succeeded; never fail the receipt on secondary audit insert.
+    }
+    return {
+      dispatched: true,
+      repo,
+      workflow,
+      ref,
+      include_storage: includeStorage,
+      workflowUrl: `https://github.com/${repo}/actions/workflows/${workflow}`,
+    };
+  }
   requireThat(await can("users.manage"));
   if (path === "admin/users/invite-options" && method === "GET") {
     return { offices: [{ id: office.id, name: office.name, slug: "ledipo" }] };

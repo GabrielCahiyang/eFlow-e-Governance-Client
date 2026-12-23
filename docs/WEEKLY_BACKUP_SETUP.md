@@ -37,6 +37,14 @@ Open **GitHub → Repository → Settings → Secrets and variables → Actions 
 
 *(Optional repository variable: `BACKUP_GDRIVE_FOLDER`, defaults to `eFlow-Backups`.)*
 
+### 2b. Optional: Enable the 1-Click "Run Backup Now" Button Inside eFlow Admin
+Even without this step, Admin → **Backup** displays live Supabase DB & Storage meters plus every completed/failed weekly backup logged by GitHub Actions.
+
+To also let an Admin trigger a cloud backup directly from eFlow's Admin → **Backup** screen:
+1. Create a GitHub **Fine-grained Personal Access Token** scoped **only** to `Rivaly-Kun/eFlow-e-Governance-Project` with **Actions: Read and write** (zero code/repo write access).
+2. Add it to **Supabase Dashboard → Edge Functions → Secrets** as:
+   - `GITHUB_BACKUP_TOKEN` = your fine-grained token.
+
 ### 3. Trigger & Verify the First Backup
 1. Go to **GitHub → Actions → Weekly eFlow Backup (Supabase -> Google Drive) → Run workflow**.
 2. Confirm the job turns green and check `eFlow-Backups/db-snapshots/eflow-db-<date>_<time>PHT/` + `eFlow-Backups/storage-mirror/` in Google Drive.
